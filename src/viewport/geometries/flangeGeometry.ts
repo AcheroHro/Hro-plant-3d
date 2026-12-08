@@ -100,10 +100,16 @@ export function createStudsGeometry(boltCircle: number, count: number, studDiame
   const n = Math.max(2, Math.round(count));
   const r = Math.max(1, studDiameter / 2);
   const positions: number[] = [];
+  const uvs: number[] = [];
   const push = (g: THREE.BufferGeometry) => {
     const flat = g.index ? g.toNonIndexed() : g;
     const pos = flat.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+    const uv = flat.getAttribute('uv');
+    for (let i = 0; i < pos.count; i++) {
+      positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      if (uv) uvs.push(uv.getX(i), uv.getY(i));
+      else uvs.push(0, 0);
+    }
     if (flat !== g) flat.dispose();
     g.dispose();
   };
@@ -126,6 +132,7 @@ export function createStudsGeometry(boltCircle: number, count: number, studDiame
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   out.computeVertexNormals();
   return out;
 }

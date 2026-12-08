@@ -47,6 +47,12 @@ function rawArray(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute
   return (attr as THREE.BufferAttribute).array;
 }
 
+/** Arreglo de floats de un atributo de 2 componentes (UV), si se puede leer directo */
+function rawArray2(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined): ArrayLike<number> | null {
+  if (!attr || (attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute || attr.itemSize !== 2 || attr.normalized) return null;
+  return (attr as THREE.BufferAttribute).array;
+}
+
 interface Piece {
   owner: string | null;
   geometry: THREE.BufferGeometry;
@@ -133,6 +139,7 @@ function mergePieces(material: THREE.Material, pieces: Piece[]): THREE.Mesh {
   }
   const positions = new Float32Array(vertexCount * 3);
   const normals = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
   const indices = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
   const owners: Owner[] = [];
   const byId = new Map<string, Owner>();
@@ -143,6 +150,7 @@ function mergePieces(material: THREE.Material, pieces: Piece[]): THREE.Mesh {
   for (const p of pieces) {
     const pos = p.geometry.getAttribute('position');
     const nor = p.geometry.getAttribute('normal');
+    const uv = p.geometry.getAttribute('uv');
     const e = p.matrix.elements;
     nm.getNormalMatrix(p.matrix);
     const n = nm.elements;
@@ -153,6 +161,7 @@ function mergePieces(material: THREE.Material, pieces: Piece[]): THREE.Mesh {
     // que más pesa con modelos grandes
     const pa = rawArray(pos);
     const na = rawArray(nor);
+    const ua = rawArray2(uv);
     for (let k = 0; k < pos.count; k++) {
       const x = pa ? pa[k * 3] : pos.getX(k);
       const y = pa ? pa[k * 3 + 1] : pos.getY(k);
@@ -182,6 +191,12 @@ function mergePieces(material: THREE.Material, pieces: Piece[]): THREE.Mesh {
       normals[o] = tx / len;
       normals[o + 1] = ty / len;
       normals[o + 2] = tz / len;
+
+      if (uv) {
+        const uo = (v + k) * 2;
+        uvs[uo] = ua ? ua[k * 2] : uv.getX(k);
+        uvs[uo + 1] = ua ? ua[k * 2 + 1] : uv.getY(k);
+      }
     }
     if (p.geometry.index) {
       const src = p.geometry.index.array;
@@ -213,6 +228,7 @@ function mergePieces(material: THREE.Material, pieces: Piece[]): THREE.Mesh {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();

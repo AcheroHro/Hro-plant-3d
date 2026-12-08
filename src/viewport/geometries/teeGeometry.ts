@@ -54,12 +54,14 @@ export function createTeeGeometry(
 
   const combinedPositions: number[] = [];
   const combinedNormals: number[] = [];
+  const combinedUvs: number[] = [];
   const combinedIndices: number[] = [];
 
   let vertexOffset = 0;
   for (const part of parts) {
     const pos = part.getAttribute('position');
     const norm = part.getAttribute('normal');
+    const uv = part.getAttribute('uv');
     const idx = part.getIndex();
 
     for (let i = 0; i < pos.count; i++) {
@@ -68,6 +70,11 @@ export function createTeeGeometry(
         combinedNormals.push(norm.getX(i), norm.getY(i), norm.getZ(i));
       } else {
         combinedNormals.push(0, 1, 0);
+      }
+      if (uv) {
+        combinedUvs.push(uv.getX(i), uv.getY(i));
+      } else {
+        combinedUvs.push(0, 0);
       }
     }
 
@@ -90,6 +97,7 @@ export function createTeeGeometry(
   const combined = new THREE.BufferGeometry();
   combined.setAttribute('position', new THREE.Float32BufferAttribute(combinedPositions, 3));
   combined.setAttribute('normal', new THREE.Float32BufferAttribute(combinedNormals, 3));
+  combined.setAttribute('uv', new THREE.Float32BufferAttribute(combinedUvs, 2));
   combined.setIndex(combinedIndices);
   combined.computeVertexNormals();
 

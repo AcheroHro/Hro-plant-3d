@@ -8,6 +8,7 @@ import { disposeObject } from './geometries/geometryUtils';
 import { setPieceHidden, SUPPORT_KEY, visibleBounds } from './meshBatches';
 import { IncrementalBatches } from './incrementalBatches';
 import { buildSupportObject, createModelMaterials, modelPieces, ModelMaterials } from './modelPieces';
+import { applyIndustrialEnvironment } from './pbrTextures';
 import { computeSpools } from '../core/spools/spoolEngine';
 import { SPOOL_COLORS, ERECTION_COLOR, FIELD_COLORS, FIELD_UNCHANGED_COLOR } from './spoolColors';
 import { useProjectStore } from '../store/useProjectStore';
@@ -145,7 +146,7 @@ export const CanvasViewer: React.FC = () => {
     camera.up.set(0, 0, 1);
     cameraRef.current = camera;
 
-    // 3. Inicializar Renderizador WebGL
+    // 3. Inicializar Renderizador WebGL con tone mapping ACES para materiales PBR metálicos
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -153,22 +154,31 @@ export const CanvasViewer: React.FC = () => {
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
     rendererRef.current = renderer;
 
-    // 4. Iluminación Técnica Industrial (Shaded with Edges look)
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+    // 4. Entorno industrial (reflejos metálicos) e iluminación técnica de 3 puntos
+    const disposeEnv = applyIndustrialEnvironment(renderer, scene);
+
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x16202e, 0.72);
+    hemiLight.position.set(0, 0, 5000);
+    scene.add(hemiLight);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.25);
     scene.add(ambientLight);
 
-    const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.35);
-    dirLight1.position.set(2500, 3500, 4500);
+    const dirLight1 = new THREE.DirectionalLight(0xfff8f0, 1.45);
+    dirLight1.position.set(2800, 3600, 4800);
     scene.add(dirLight1);
 
-    const dirLight2 = new THREE.DirectionalLight(0x38bdf8, 0.55);
-    dirLight2.position.set(-2500, -2000, 1500);
+    const dirLight2 = new THREE.DirectionalLight(0x38bdf8, 0.65);
+    dirLight2.position.set(-2800, -2200, 1800);
     scene.add(dirLight2);
 
-    const dirLight3 = new THREE.DirectionalLight(0xffffff, 0.4);
-    dirLight3.position.set(0, 2000, -3000);
+    const dirLight3 = new THREE.DirectionalLight(0xe0f2fe, 0.45);
+    dirLight3.position.set(0, 2200, -3200);
     scene.add(dirLight3);
 
     // 5. Cuadrícula de Referencia CAD (Plano XY Z=0)
@@ -352,6 +362,7 @@ export const CanvasViewer: React.FC = () => {
       window.removeEventListener('resize', handleResize);
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      disposeEnv();
       disposeObject(scene);
       renderer.dispose();
     };

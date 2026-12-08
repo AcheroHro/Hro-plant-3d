@@ -33,7 +33,10 @@ export function createReducerGeometry(
   const n = Math.max(8, Math.round(radialSegments));
 
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
+  const uTiles = Math.max(1, Math.round((Math.PI * Math.max(odStart, odEnd)) / 300));
+  const vTile = 300;
 
   /** Anillo de n + 1 vértices (el último repite el primero para cerrar la costura) */
   const ring = (radius: number, cx: number, z: number): number => {
@@ -41,6 +44,7 @@ export function createReducerGeometry(
     for (let i = 0; i <= n; i++) {
       const a = (i / n) * Math.PI * 2;
       positions.push(cx + radius * Math.cos(a), radius * Math.sin(a), z);
+      uvs.push((i / n) * uTiles, z / vTile);
     }
     return first;
   };
@@ -65,6 +69,7 @@ export function createReducerGeometry(
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;

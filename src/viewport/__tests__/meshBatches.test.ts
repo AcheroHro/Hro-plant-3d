@@ -142,4 +142,24 @@ describe('Mallas fusionadas', () => {
     expect(ray.intersectObjects(batches, true)[0].object.userData.componentId).toBe('B');
     expect(setPieceHidden(batches, 'nadie', true)).toEqual([]);
   });
+
+  it('conserva las coordenadas UV al fusionar mallas y separa materiales por spec', async () => {
+    const { createModelMaterials, specMaterialFamily } = await import('../modelPieces');
+    const g = await model();
+    const { batches } = buildMeshBatches(buildAll(g), (m) => m.userData.componentId ?? null);
+    for (const batch of batches) {
+      const pos = batch.geometry.getAttribute('position');
+      const uv = batch.geometry.getAttribute('uv');
+      expect(uv).toBeDefined();
+      expect(uv.count).toBe(pos.count);
+    }
+
+    expect(specMaterialFamily('CS150')).toBe('carbon');
+    expect(specMaterialFamily('SS150')).toBe('stainless');
+    expect(specMaterialFamily('RCI1')).toBe('fire');
+    const mats = createModelMaterials();
+    expect(mats.bySpec.carbon.pipe).not.toBe(mats.bySpec.stainless.pipe);
+    expect(mats.bySpec.fire.pipe).not.toBe(mats.bySpec.carbon.pipe);
+    mats.dispose();
+  });
 });

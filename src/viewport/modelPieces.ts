@@ -4,6 +4,7 @@ import type { Component, Joint, SupportKind, SupportMark } from '../types/piping
 import { buildComponentObject, faceThicknessOf, PieceMaterials } from './buildComponentMesh';
 import { createStudsGeometry } from './geometries/flangeGeometry';
 import { supportFrame } from '../core/graph/supportFrame';
+import { loadPbrTextures } from './pbrTextures';
 
 /**
  * Todo lo que el visor dibuja del modelo, pieza por pieza, con una firma de lo que define su
@@ -22,9 +23,20 @@ export interface PieceSpec {
   build: () => THREE.Object3D | null;
 }
 
+/** Familia visual según la spec de cañería (acero al carbono, inoxidable o incendio) */
+export type SpecMaterialFamily = 'carbon' | 'stainless' | 'fire';
+
+export function specMaterialFamily(specCode?: string): SpecMaterialFamily {
+  const s = (specCode || '').toUpperCase();
+  if (/(^|[^A-Z])(SS|INOX|304|316)/.test(s)) return 'stainless';
+  if (/(^|[^A-Z])(RCI|FIRE|INC)/.test(s)) return 'fire';
+  return 'carbon';
+}
+
 /** Materiales del modelo. Viven mientras vive el visor, para que las mallas guardadas sigan siendo válidas */
 export interface ModelMaterials {
   pieces: PieceMaterials;
+  bySpec: Record<SpecMaterialFamily, PieceMaterials>;
   collision: THREE.Material;
   gasket: THREE.Material;
   stud: THREE.Material;
@@ -37,42 +49,250 @@ export interface ModelMaterials {
 }
 
 export function createModelMaterials(): ModelMaterials {
+  const tex = loadPbrTextures();
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
-  const pieces: PieceMaterials = {
-    pipe: std({ color: 0x829ab1, roughness: 0.32, metalness: 0.72, side: THREE.DoubleSide }),
-    fitting: std({ color: 0x4da8da, roughness: 0.26, metalness: 0.78, side: THREE.DoubleSide }),
-    tee: std({ color: 0x38bdf8, roughness: 0.24, metalness: 0.8, side: THREE.DoubleSide }),
-    flange: std({ color: 0x94a3b8, roughness: 0.24, metalness: 0.85, side: THREE.DoubleSide }),
-    valve: std({ color: 0xef4444, roughness: 0.35, metalness: 0.65, side: THREE.DoubleSide }),
+
+  const carbon: PieceMaterials = {
+    pipe: std({
+      color: 0x738fa8,
+      roughness: 0.42,
+      metalness: 0.72,
+      roughnessMap: tex?.carbon ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.55,
+      envMapIntensity: 1.15,
+      side: THREE.DoubleSide
+    }),
+    fitting: std({
+      color: 0x4599c9,
+      roughness: 0.34,
+      metalness: 0.78,
+      roughnessMap: tex?.carbon ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.45,
+      envMapIntensity: 1.25,
+      side: THREE.DoubleSide
+    }),
+    tee: std({
+      color: 0x38b2e8,
+      roughness: 0.32,
+      metalness: 0.8,
+      roughnessMap: tex?.carbon ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.45,
+      envMapIntensity: 1.25,
+      side: THREE.DoubleSide
+    }),
+    flange: std({
+      color: 0xa3b6c9,
+      roughness: 0.28,
+      metalness: 0.88,
+      roughnessMap: tex?.stainless ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.3,
+      envMapIntensity: 1.35,
+      side: THREE.DoubleSide
+    }),
+    valve: std({
+      color: 0xdc3545,
+      roughness: 0.48,
+      metalness: 0.55,
+      roughnessMap: tex?.castIron ?? null,
+      bumpMap: tex?.castIron ?? null,
+      bumpScale: 1.1,
+      envMapIntensity: 1.05,
+      side: THREE.DoubleSide
+    }),
     // Volantes y palancas
-    trim: std({ color: 0x1f2937, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide })
+    trim: std({
+      color: 0x1e293b,
+      roughness: 0.55,
+      metalness: 0.52,
+      bumpMap: tex?.castIron ?? null,
+      bumpScale: 0.5,
+      side: THREE.DoubleSide
+    })
   };
+
+  const stainless: PieceMaterials = {
+    pipe: std({
+      color: 0xd0dae5,
+      roughness: 0.28,
+      metalness: 0.88,
+      roughnessMap: tex?.stainless ?? null,
+      bumpMap: tex?.stainless ?? null,
+      bumpScale: 0.55,
+      envMapIntensity: 1.35,
+      side: THREE.DoubleSide
+    }),
+    fitting: std({
+      color: 0xe0e9f2,
+      roughness: 0.24,
+      metalness: 0.9,
+      roughnessMap: tex?.stainless ?? null,
+      bumpMap: tex?.stainless ?? null,
+      bumpScale: 0.4,
+      envMapIntensity: 1.4,
+      side: THREE.DoubleSide
+    }),
+    tee: std({
+      color: 0xc4d6e8,
+      roughness: 0.25,
+      metalness: 0.9,
+      roughnessMap: tex?.stainless ?? null,
+      bumpMap: tex?.stainless ?? null,
+      bumpScale: 0.4,
+      envMapIntensity: 1.4,
+      side: THREE.DoubleSide
+    }),
+    flange: std({
+      color: 0xe5ecf4,
+      roughness: 0.2,
+      metalness: 0.92,
+      roughnessMap: tex?.stainless ?? null,
+      bumpMap: tex?.stainless ?? null,
+      bumpScale: 0.3,
+      envMapIntensity: 1.45,
+      side: THREE.DoubleSide
+    }),
+    valve: std({
+      color: 0x0f969c,
+      roughness: 0.4,
+      metalness: 0.65,
+      roughnessMap: tex?.castIron ?? null,
+      bumpMap: tex?.castIron ?? null,
+      bumpScale: 0.9,
+      envMapIntensity: 1.15,
+      side: THREE.DoubleSide
+    }),
+    trim: carbon.trim
+  };
+
+  const fire: PieceMaterials = {
+    pipe: std({
+      color: 0xc9252d,
+      roughness: 0.32,
+      metalness: 0.32,
+      roughnessMap: tex?.carbon ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.35,
+      envMapIntensity: 1.1,
+      side: THREE.DoubleSide
+    }),
+    fitting: std({
+      color: 0xb01b23,
+      roughness: 0.3,
+      metalness: 0.38,
+      roughnessMap: tex?.carbon ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.4,
+      envMapIntensity: 1.15,
+      side: THREE.DoubleSide
+    }),
+    tee: std({
+      color: 0xd93840,
+      roughness: 0.3,
+      metalness: 0.38,
+      roughnessMap: tex?.carbon ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.4,
+      envMapIntensity: 1.15,
+      side: THREE.DoubleSide
+    }),
+    flange: std({
+      color: 0x6b7c90,
+      roughness: 0.28,
+      metalness: 0.85,
+      roughnessMap: tex?.stainless ?? null,
+      bumpMap: tex?.carbon ?? null,
+      bumpScale: 0.35,
+      envMapIntensity: 1.35,
+      side: THREE.DoubleSide
+    }),
+    valve: std({
+      color: 0x8f1820,
+      roughness: 0.46,
+      metalness: 0.52,
+      roughnessMap: tex?.castIron ?? null,
+      bumpMap: tex?.castIron ?? null,
+      bumpScale: 1.1,
+      envMapIntensity: 1.05,
+      side: THREE.DoubleSide
+    }),
+    trim: std({
+      color: 0xfacc15,
+      roughness: 0.42,
+      metalness: 0.35,
+      bumpMap: tex?.castIron ?? null,
+      bumpScale: 0.4,
+      side: THREE.DoubleSide
+    })
+  };
+
+  const bySpec: Record<SpecMaterialFamily, PieceMaterials> = { carbon, stainless, fire };
   const supportColors: Record<SupportKind, number> = { APOYO: 0xfacc15, GUIA: 0x22d3ee, ANCLAJE: 0xf87171, COLGANTE: 0xfb923c };
   const support = Object.fromEntries(
-    Object.entries(supportColors).map(([k, color]) => [k, std({ color, roughness: 0.6, metalness: 0.2 })])
+    Object.entries(supportColors).map(([k, color]) => [
+      k,
+      std({ color, roughness: 0.52, metalness: 0.35, bumpMap: tex?.carbon ?? null, bumpScale: 0.35 })
+    ])
   ) as unknown as Record<SupportKind, THREE.Material>;
   const colors = new Map<number, THREE.Material>();
-  const all: THREE.Material[] = [];
+  const all = new Set<THREE.Material>();
   const m: ModelMaterials = {
-    pieces,
-    collision: std({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 0.35, roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide }),
-    gasket: std({ color: 0xf59e0b, roughness: 0.3, metalness: 0.85, side: THREE.DoubleSide }),
-    stud: std({ color: 0x334155, roughness: 0.45, metalness: 0.8 }),
-    fieldWeld: std({ color: 0xf97316, emissive: 0x7c2d12, emissiveIntensity: 0.5, roughness: 0.4 }),
-    weldBead: std({ color: 0xf97316, roughness: 0.4, metalness: 0.7, side: THREE.DoubleSide }),
+    pieces: carbon,
+    bySpec,
+    collision: std({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 0.4, roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide }),
+    gasket: std({
+      color: 0xf59e0b,
+      roughness: 0.28,
+      metalness: 0.88,
+      bumpMap: tex?.stainless ?? null,
+      bumpScale: 0.3,
+      envMapIntensity: 1.3,
+      side: THREE.DoubleSide
+    }),
+    stud: std({
+      color: 0x3b4758,
+      roughness: 0.38,
+      metalness: 0.85,
+      bumpMap: tex?.castIron ?? null,
+      bumpScale: 0.6,
+      envMapIntensity: 1.25
+    }),
+    fieldWeld: std({ color: 0xf97316, emissive: 0x7c2d12, emissiveIntensity: 0.5, roughness: 0.38, metalness: 0.65 }),
+    weldBead: std({
+      color: 0xea7a2a,
+      roughness: 0.35,
+      metalness: 0.78,
+      bumpMap: tex?.castIron ?? null,
+      bumpScale: 0.8,
+      side: THREE.DoubleSide
+    }),
     support,
     color: (color) => {
       let mat = colors.get(color);
       if (!mat) {
-        mat = std({ color, roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide });
+        mat = std({
+          color,
+          roughness: 0.42,
+          metalness: 0.35,
+          roughnessMap: tex?.carbon ?? null,
+          envMapIntensity: 1.0,
+          side: THREE.DoubleSide
+        });
         colors.set(color, mat);
-        all.push(mat);
+        all.add(mat);
       }
       return mat;
     },
-    dispose: () => all.forEach((mat) => mat.dispose())
+    dispose: () => {
+      all.forEach((mat) => mat.dispose());
+      tex?.dispose();
+    }
   };
-  all.push(...Object.values(pieces), m.collision, m.gasket, m.stud, m.fieldWeld, m.weldBead, ...Object.values(support));
+  for (const fam of Object.values(bySpec)) Object.values(fam).forEach((mat) => all.add(mat));
+  [m.collision, m.gasket, m.stud, m.fieldWeld, m.weldBead, ...Object.values(support)].forEach((mat) => all.add(mat));
   return m;
 }
 
@@ -105,12 +325,13 @@ export function modelPieces(graph: PipingGraph, opts: ModelPiecesOptions): Piece
     const isColliding = colliding.has(comp.id);
     const color = isColliding ? null : colorOf(comp.id);
     const override = isColliding ? materials.collision : color !== null ? materials.color(color) : null;
+    const family = specMaterialFamily(comp.specCode);
     const host = comp.type === 'OLET' ? graph.oletHost(comp)?.parameters.outerDiameter : undefined;
     specs.push({
       key: comp.id,
       pickable: true,
-      sig: componentSignature(comp, isColliding ? 'c' : color !== null ? `m${color}` : 'd', host),
-      build: () => buildComponentObject(comp, { materials: materials.pieces, pick: (m) => override ?? m, hostOuterDiameter: host })
+      sig: componentSignature(comp, isColliding ? 'c' : color !== null ? `m${color}` : `d:${family}`, host),
+      build: () => buildComponentObject(comp, { materials: materials.bySpec[family], pick: (m) => override ?? m, hostOuterDiameter: host })
     });
   }
 

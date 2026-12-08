@@ -126,4 +126,28 @@ describe('Geometrías Paramétricas Procedurales Three.js', () => {
     expect(bbox.max.z - bbox.min.z).toBeCloseTo(38.1, 1);
     geom.dispose();
   });
+
+  it('Todas las geometrías de cañería y accesorios exponen coordenadas UV válidas para texturas PBR', async () => {
+    const { createStudsGeometry } = await import('../flangeGeometry');
+    const { createValveGeometries } = await import('../valveGeometry');
+    const valve = createValveGeometries(114.3, 229, { kind: 'gate', ends: 'flanged' });
+    const geoms = [
+      createPipeGeometry(114.3, 6.02, 1500),
+      createElbowGeometry(114.3, 6.02, 152.4, 90),
+      createFlangeGeometry(114.3, 228.6, 6.02, 76.2),
+      createStudsGeometry(190.5, 8, 16, 120),
+      createTeeGeometry(114.3, 6.02, 105, 105),
+      createReducerGeometry(114.3, 60.3, 6.02, 102),
+      valve.body,
+      ...(valve.trim ? [valve.trim] : [])
+    ];
+    for (const g of geoms) {
+      const pos = g.getAttribute('position');
+      const uv = g.getAttribute('uv');
+      expect(uv).toBeDefined();
+      expect(uv.itemSize).toBe(2);
+      expect(uv.count).toBe(pos.count);
+      g.dispose();
+    }
+  });
 });

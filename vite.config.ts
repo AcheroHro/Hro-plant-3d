@@ -1,11 +1,11 @@
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /**
  * Genera /sw.js en el build con la lista de archivos a guardar en el teléfono para trabajar sin
- * señal: el JS/CSS del build, el motor SQLite (wasm), las specs integradas y los íconos.
+ * señal: el JS/CSS del build, el motor SQLite (wasm), las specs integradas, texturas PBR y los íconos.
  */
 function serviceWorker(): Plugin {
   return {
@@ -13,10 +13,17 @@ function serviceWorker(): Plugin {
     apply: 'build',
     generateBundle(_options, bundle) {
       const built = Object.keys(bundle).filter((f) => !f.endsWith('.map'));
-      const pub = readdirSync(resolve(__dirname, 'public')).filter(
+      const pubDir = resolve(__dirname, 'public');
+      const pub = readdirSync(pubDir).filter(
         (f) => !f.includes('-debug') && /\.(wasm|pspc|pspx|json|png|svg|ico)$/.test(f)
       );
-      const urls = ['/', '/index.html', ...pub.map((f) => `/${f}`), ...built.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
+      const texDir = resolve(pubDir, 'textures');
+      const textures = existsSync(texDir)
+        ? readdirSync(texDir)
+            .filter((f) => /\.(jpg|jpeg|png|webp)$/.test(f))
+            .map((f) => `/textures/${f}`)
+        : [];
+      const urls = ['/', '/index.html', ...pub.map((f) => `/${f}`), ...textures, ...built.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
       const version = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
       const source = readFileSync(resolve(__dirname, 'pwa/sw.js'), 'utf8')
         .replace('__VERSION__', version)

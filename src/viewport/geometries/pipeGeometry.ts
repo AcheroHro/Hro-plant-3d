@@ -26,9 +26,20 @@ export function createPipeGeometry(
 
   const positions: number[] = [];
   const normals: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
+  // Escala UV en pasos de ~300 mm para que la textura metálica no se estire con el largo del caño
+  const uTiles = Math.max(1, Math.round((Math.PI * outerDiameter) / 300));
+  const vTile = 300;
 
-  const ring = (r: number, z: number, nx: (c: number) => number, ny: (s: number) => number, nz: number) => {
+  const ring = (
+    r: number,
+    z: number,
+    nx: (c: number) => number,
+    ny: (s: number) => number,
+    nz: number,
+    capUv = false
+  ) => {
     const start = positions.length / 3;
     for (let j = 0; j <= n; j++) {
       const a = (j / n) * Math.PI * 2;
@@ -36,6 +47,8 @@ export function createPipeGeometry(
       const s = Math.sin(a);
       positions.push(r * c, r * s, z);
       normals.push(nx(c), ny(s), nz);
+      if (capUv) uvs.push((r * c) / vTile + 0.5, (r * s) / vTile + 0.5);
+      else uvs.push((j / n) * uTiles, z / vTile);
     }
     return start;
   };
@@ -51,10 +64,10 @@ export function createPipeGeometry(
   }
 
   // Coronas planas en las dos puntas (vértices propios, para que la normal sea la del plano)
-  const capOut0 = ring(rOut, 0, () => 0, () => 0, -1);
-  const capIn0 = ring(rIn, 0, () => 0, () => 0, -1);
-  const capOut1 = ring(rOut, safeLength, () => 0, () => 0, 1);
-  const capIn1 = ring(rIn, safeLength, () => 0, () => 0, 1);
+  const capOut0 = ring(rOut, 0, () => 0, () => 0, -1, true);
+  const capIn0 = ring(rIn, 0, () => 0, () => 0, -1, true);
+  const capOut1 = ring(rOut, safeLength, () => 0, () => 0, 1, true);
+  const capIn1 = ring(rIn, safeLength, () => 0, () => 0, 1, true);
   for (let j = 0; j < n; j++) {
     indices.push(capOut0 + j, capIn0 + j, capIn0 + j + 1, capOut0 + j, capIn0 + j + 1, capOut0 + j + 1);
     indices.push(capOut1 + j, capOut1 + j + 1, capIn1 + j + 1, capOut1 + j, capIn1 + j + 1, capIn1 + j);
@@ -63,6 +76,7 @@ export function createPipeGeometry(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   return geometry;
 }

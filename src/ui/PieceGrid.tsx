@@ -110,8 +110,8 @@ export const PieceGrid: React.FC<PieceGridProps> = ({ variant, onInserted, showR
       }}
       className={
         sheet
-          ? 'relative min-h-[62px] min-w-0 px-1 pt-1.5 pb-1 rounded-xl bg-[#212631] border border-[#343c4c] active:border-[#38bdf8] active:bg-[#0696d7]/25 flex flex-col items-center justify-center gap-0.5 text-slate-100 active:scale-95 transition-all select-none'
-          : 'relative py-1 px-1 rounded bg-[#212631] hover:bg-[#0696d7]/25 border border-[#343c4c] hover:border-[#38bdf8] flex flex-col items-center justify-center text-slate-200 active:scale-95 transition-all shrink-0 min-w-[52px] select-none'
+          ? 'relative min-h-[64px] min-w-0 px-1 pt-1.5 pb-1 rounded-xl bg-gradient-to-b from-[#262d3b] to-[#1a1f29] border border-[#3a4457] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_2px_6px_rgba(0,0,0,0.35)] active:border-[#38bdf8] active:from-[#17334a] active:to-[#112233] flex flex-col items-center justify-center gap-0.5 text-slate-100 active:scale-95 transition-all select-none'
+          : 'relative py-1 px-1 rounded-md bg-gradient-to-b from-[#262d3b] to-[#1a1f29] hover:from-[#1f3448] hover:to-[#162331] border border-[#384255] hover:border-[#38bdf8]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] flex flex-col items-center justify-center text-slate-200 active:scale-95 transition-all shrink-0 min-w-[52px] select-none'
       }
       style={{ touchAction: 'manipulation', WebkitTouchCallout: 'none' }}
     >
@@ -173,7 +173,7 @@ export const PieceGrid: React.FC<PieceGridProps> = ({ variant, onInserted, showR
                   type="button"
                   data-piece={v.id}
                   onClick={() => run(v)}
-                  className="w-full min-h-[52px] px-2.5 py-1.5 rounded-lg bg-[#1b2029] border border-[#2b313d] active:border-[#38bdf8] hover:border-[#38bdf8] flex items-center gap-2.5 text-left active:scale-[0.99] transition-all"
+                  className="w-full min-h-[54px] px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-[#212734] to-[#181d27] border border-[#323b4c] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] active:border-[#38bdf8] hover:border-[#38bdf8] flex items-center gap-2.5 text-left active:scale-[0.99] transition-all"
                 >
                   <PieceIcon kind={v.icon} className="w-10 h-7 shrink-0" />
                   <span className="flex-1 min-w-0">
