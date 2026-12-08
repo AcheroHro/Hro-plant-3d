@@ -23,6 +23,8 @@ export interface PieceSpec {
   build: () => THREE.Object3D | null;
 }
 
+import type { VisualStyle } from '../store/useUiConfigStore';
+
 /** Familia visual según la spec de cañería (acero al carbono, inoxidable o incendio) */
 export type SpecMaterialFamily = 'carbon' | 'stainless' | 'fire';
 
@@ -43,9 +45,22 @@ export interface ModelMaterials {
   fieldWeld: THREE.Material;
   weldBead: THREE.Material;
   support: Record<SupportKind, THREE.Material>;
-  /** Material liso de un color (vista por spools o de cambios de campo), uno por color */
+  /** Material liso de un color (vista por spools, líneas o cambios de campo), uno por color */
   color: (color: number) => THREE.Material;
+  /** Aplica estilo visual CAD (sombreado, rayos X, alámbrico o exterior) sin rehacer geometría */
+  setVisualStyle: (style: VisualStyle) => void;
   dispose: () => void;
+}
+
+function applyStyleToMaterial(mat: THREE.Material, style: VisualStyle): void {
+  const std = mat as THREE.MeshStandardMaterial;
+  const isXray = style === 'xray';
+  const isWire = style === 'wireframe';
+  std.transparent = isXray;
+  std.opacity = isXray ? 0.34 : 1;
+  std.depthWrite = !isXray;
+  std.wireframe = isWire;
+  std.needsUpdate = true;
 }
 
 export function createModelMaterials(): ModelMaterials {
@@ -239,6 +254,7 @@ export function createModelMaterials(): ModelMaterials {
   ) as unknown as Record<SupportKind, THREE.Material>;
   const colors = new Map<number, THREE.Material>();
   const all = new Set<THREE.Material>();
+  let activeStyle: VisualStyle = 'shaded';
   const m: ModelMaterials = {
     pieces: carbon,
     bySpec,
@@ -281,10 +297,16 @@ export function createModelMaterials(): ModelMaterials {
           envMapIntensity: 1.0,
           side: THREE.DoubleSide
         });
+        if (activeStyle !== 'shaded') applyStyleToMaterial(mat, activeStyle);
         colors.set(color, mat);
         all.add(mat);
       }
       return mat;
+    },
+    setVisualStyle: (style) => {
+      if (style === activeStyle) return;
+      activeStyle = style;
+      for (const mat of all) applyStyleToMaterial(mat, style);
     },
     dispose: () => {
       all.forEach((mat) => mat.dispose());
