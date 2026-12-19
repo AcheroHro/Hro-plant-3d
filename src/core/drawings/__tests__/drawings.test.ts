@@ -128,4 +128,23 @@ describe('Isométricos', () => {
     const svgMono = sheetToSvg(sheetMono);
     expect(svgMono).not.toContain('rgb(199,48,20)');
   });
+
+  it('diferencia soldaduras SW (copa en U Plant 3D), BW (punto a tope) y bridas Slip-On vs Weld Neck', async () => {
+    const g = await l01();
+    // SP02 tiene TEE SW (TESW) + 2 bridas Slip-On (FLSO)
+    const [sp02] = buildIsoSheets(g, { includeLine: false, spoolIds: ['SKA-L01-SP02'] });
+    const swCups = sp02.prims.filter((p) => p.k === 'poly' && p.layer === 'WELD' && !p.closed && p.pts.length === 4);
+    expect(swCups.length).toBeGreaterThanOrEqual(3); // 3 bocas SW de la Tee TESW
+    const soFillets = sp02.prims.filter((p) => p.k === 'poly' && p.layer === 'WELD' && p.closed && p.fill && p.pts.length === 3);
+    expect(soFillets.length).toBeGreaterThanOrEqual(4); // 2 triángulos de filete por cada brida Slip-On
+    const swDots = sp02.prims.filter((p) => p.k === 'circle' && p.layer === 'WELD' && p.fill && Math.abs(p.r - 0.55) < 0.05);
+    expect(swDots.length).toBeGreaterThanOrEqual(2);
+
+    // SP06 tiene una brida Weld Neck (FLWN -> punto BW) y una brida Slip-On (FLSO -> doble filete)
+    const [sp06] = buildIsoSheets(g, { includeLine: false, spoolIds: ['SKA-L01-SP06'] });
+    const bwDotsSp06 = sp06.prims.filter((p) => p.k === 'circle' && p.layer === 'WELD' && p.fill && p.r >= 0.8);
+    const soFilletsSp06 = sp06.prims.filter((p) => p.k === 'poly' && p.layer === 'WELD' && p.closed && p.fill && p.pts.length === 3);
+    expect(bwDotsSp06.length).toBe(1); // solo la soldadura BW de la brida WN
+    expect(soFilletsSp06.length).toBe(2); // par de triángulos de filete de la brida SO
+  });
 });

@@ -5,7 +5,7 @@ import { supportFrame } from '../graph/supportFrame';
 import { PcfImporter } from '../importers/PcfImporter';
 import { valveKindFrom } from '../specs/valveKind';
 import { computeSpools, Spool, SpoolResult } from '../spools/spoolEngine';
-import { Component, ComponentType, SupportKind, SupportMark } from '../../types/piping';
+import { Component, ComponentType, Port, SupportKind, SupportMark } from '../../types/piping';
 import { buildLayout } from './isoLayout';
 import { IsoTheme, Layer, PAPER, PaperSize, Prim, Pt, Sheet, fitText, textWidth } from './sheet';
 
@@ -287,13 +287,41 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, spool: Spool | null, o
     drawSupport(b, mark, host, P, iso, supportItemOf.get(mark.id));
   }
 
-  // Soldaduras (SW taller / FW y FFW campo)
+  // Soldaduras (taller: BW punto lleno, SW copa + punto central, SO doble filete; campo: FW/FFW círculo con X)
   const welds = spool ? [...spool.shopWelds, ...spool.fieldWelds] : res.welds;
   for (const w of welds) {
     const p = P(w.position);
     if (w.kind === 'SHOP') {
-      b.circle(p, 0.8, 0.22, 'WELD', true);
-      placeLabel(b, p, w.number, 1.75, 'WELD', false, 3.2);
+      if (w.type === 'SW') {
+        // Socket Weld estilo AutoCAD Plant 3D: punto central chico sobre la barra de la copa en U
+        b.circle(p, 0.55, 0.2, 'WELD', true);
+        placeLabel(b, p, w.number, 1.75, 'WELD', false, 3.6);
+      } else if (w.type === 'SO') {
+        // Brida Slip-On: doble filete (triángulos de filete externos en el borde del collarín + punto de filete interno)
+        const fl = w.componentIds.map((id) => graph.components.get(id)).find((c) => c?.type === 'FLANGE');
+        if (fl && fl.ports.length >= 2) {
+          const face = fl.ports.find((q) => isFaceEnd(q)) ?? fl.ports[fl.ports.length - 1];
+          const other = fl.ports.find((q) => q !== face)!;
+          const fPt = P(face.position);
+          const oPt = P(other.position);
+          const dPipe = norm(sub(oPt, fPt));
+          const seg = len(sub(oPt, fPt));
+          const sFl = symSize(fl.parameters.nominalDiameter);
+          const backPt = seg >= 1.8 ? oPt : add(fPt, mul(dPipe, 1.8));
+          // Filete externo (doble triángulo relleno al dorso del collarín apuntando al caño)
+          drawFilletPair(b, backPt, dPipe, sFl, 'WELD');
+          // Filete interno (pequeño punto de sello detrás de la cara de la brida)
+          const innerPt = add(fPt, mul(dPipe, Math.min(seg * 0.35, 1.0)));
+          b.circle(innerPt, 0.45, 0.16, 'WELD', true);
+        } else {
+          drawFilletPair(b, p, [1, 0], symSize(w.nominalDiameter), 'WELD');
+        }
+        placeLabel(b, p, w.number, 1.75, 'WELD', false, 3.8);
+      } else {
+        // Butt Weld (BW), Olet o Termofusión: punto relleno clásico
+        b.circle(p, 0.85, 0.22, 'WELD', true);
+        placeLabel(b, p, w.number, 1.75, 'WELD', false, 3.2);
+      }
     } else {
       b.circle(p, 1.8, 0.35, 'FIELD');
       b.line([p[0] - 1.25, p[1] - 1.25], [p[0] + 1.25, p[1] + 1.25], 0.35, 'FIELD');
@@ -479,10 +507,92 @@ function filledArrow(b: SheetBuilder, tip: Pt, dir: Pt, length: number, halfWidt
   b.poly([tip, add(base, mul(n, halfWidth)), add(base, mul(n, -halfWidth))], true, 0.12, layer, true);
 }
 
-/** Pequeño tick de soldadura/conexión en una boca de accesorio */
+/** Pequeño tick de soldadura/conexión en una boca de accesorio BW o roscada */
 function weldTick(b: SheetBuilder, p: Pt, dir: Pt, halfLen: number, layer: Layer) {
   const n = perp(norm(dir));
   b.line(add(p, mul(n, halfLen)), add(p, mul(n, -halfLen)), 0.3, layer);
+}
+
+/** Copa / corchete en U de Socket Weld (SW) estilo AutoCAD Plant 3D abriendo hacia el caño entrante */
+function drawSocketCup(b: SheetBuilder, p: Pt, dirToPipe: Pt, size: number, layer: Layer) {
+  const d = norm(dirToPipe);
+  const n = perp(d);
+  const h = clamp(size * 0.62, 1.35, 2.05);
+  const leg = h * 0.9;
+  const p1 = add(add(p, mul(n, h)), mul(d, leg));
+  const p2 = add(p, mul(n, h));
+  const p3 = add(p, mul(n, -h));
+  const p4 = add(add(p, mul(n, -h)), mul(d, leg));
+  b.poly([p1, p2, p3, p4], false, layer === 'FADED' ? 0.2 : 0.36, layer);
+}
+
+/** Doble triángulo relleno de soldadura de filete (dorso de brida Slip-On apuntando al caño) */
+function drawFilletPair(b: SheetBuilder, p: Pt, dirToPipe: Pt, size: number, layer: Layer) {
+  const d = norm(dirToPipe);
+  const n = perp(d);
+  const h = clamp(size * 0.44, 0.85, 1.3);
+  const l = h * 1.15;
+  const lw = layer === 'FADED' ? 0.14 : 0.18;
+  b.poly([p, add(p, mul(n, h)), add(p, mul(d, l))], true, lw, layer, true);
+  b.poly([p, add(p, mul(n, -h)), add(p, mul(d, l))], true, lw, layer, true);
+}
+
+/** Tipo de extremo de una boca según junta, catálogo, SKEY o descripción */
+function portEndKind(c: Component, port: Port, graph: PipingGraph): 'SW' | 'SO' | 'THD' | 'BW' | 'FL' {
+  if (isFaceEnd(port)) return 'FL';
+  const j = port.connectedJointId ? graph.joints.get(port.connectedJointId) : undefined;
+  if (j?.type === 'SOCKETWELD') return 'SW';
+  if (j?.type === 'SLIPON') return 'SO';
+  if (j?.type === 'THREADED') return 'THD';
+  if (port.plantEndType === 'SO') return 'SO';
+  if (port.plantEndType === 'SW' || port.endType === 'SW') return 'SW';
+  if (port.plantEndType === 'THD' || port.endType === 'THD') return 'THD';
+  const sk = (c.parameters.skey ?? '').toUpperCase();
+  if (sk.endsWith('SO')) return 'SO';
+  if (sk.endsWith('SW') || sk.endsWith('SI')) return 'SW';
+  if (sk.endsWith('SC') || sk.endsWith('TH')) return 'THD';
+  if (c.type !== 'PIPE') {
+    const desc = `${c.parameters.familyDescription ?? ''} ${c.parameters.description ?? ''}`;
+    if (/\bSW\b|SOCKET/i.test(desc)) return 'SW';
+    if (/\bSO\b|SLIP[\s-]?ON/i.test(desc)) return 'SO';
+    if (/\bTHD\b|\bNPT\b|ROSC/i.test(desc)) return 'THD';
+  }
+  return 'BW';
+}
+
+/** Clasifica una brida para su símbolo isométrico estilo AutoCAD Plant 3D */
+function flangeKindOf(c: Component, graph: PipingGraph): 'BLIND' | 'SO' | 'SW' | 'THD' | 'WN' {
+  const sk = (c.parameters.skey ?? '').toUpperCase();
+  const desc = `${c.parameters.familyDescription ?? ''} ${c.parameters.description ?? ''}`;
+  if (c.ports.length <= 1 || sk === 'FLBL' || /CIEGA|BLIND/i.test(desc)) return 'BLIND';
+  const other = c.ports.find((p) => !isFaceEnd(p)) ?? c.ports[0];
+  const ek = other ? portEndKind(c, other, graph) : 'BW';
+  if (sk === 'FLSO' || ek === 'SO' || /\bSO\b|SLIP[\s-]?ON/i.test(desc)) return 'SO';
+  if (sk === 'FLSW' || sk === 'FLSI' || ek === 'SW' || /\bSW\b|SOCKET/i.test(desc)) return 'SW';
+  if (sk === 'FLSC' || ek === 'THD' || /\bTHD\b|\bNPT\b|ROSC/i.test(desc)) return 'THD';
+  return 'WN';
+}
+
+/** Marca de extremo de accesorio: copa SW estilo Plant 3D, tick roscado o tick BW */
+function drawFittingEnd(
+  b: SheetBuilder,
+  graph: PipingGraph,
+  c: Component,
+  port: Port,
+  p: Pt,
+  dirToPipe: Pt,
+  size: number,
+  symLayer: Layer,
+  isFaded: boolean
+) {
+  const ek = portEndKind(c, port, graph);
+  if (ek === 'SW') {
+    drawSocketCup(b, p, dirToPipe, size, isFaded ? 'FADED' : 'WELD');
+  } else if (ek === 'THD') {
+    weldTick(b, p, dirToPipe, 1.05, symLayer);
+  } else if (ek === 'BW') {
+    weldTick(b, p, dirToPipe, 0.75, symLayer);
+  }
 }
 
 /** Triángulo rayado de desvío (Rolling Offset / pendiente) estilo AutoCAD Plant 3D */
@@ -530,10 +640,12 @@ function drawRollingOffset(b: SheetBuilder, a3: THREE.Vector3, b3: THREE.Vector3
   }
 }
 
-function drawComponent(b: SheetBuilder, _graph: PipingGraph, c: Component, P: (v: THREE.Vector3) => Pt, layer: 'PIPE' | 'FADED') {
-  const pipeW = layer === 'FADED' ? 0.26 : 0.75;
-  const symW = layer === 'FADED' ? 0.2 : 0.38;
-  const symLayer: Layer = layer === 'FADED' ? 'FADED' : 'SYMBOL';
+function drawComponent(b: SheetBuilder, graph: PipingGraph, c: Component, P: (v: THREE.Vector3) => Pt, layer: 'PIPE' | 'FADED') {
+  const isFaded = layer === 'FADED';
+  const pipeW = isFaded ? 0.26 : 0.75;
+  const symW = isFaded ? 0.2 : 0.38;
+  const symLayer: Layer = isFaded ? 'FADED' : 'SYMBOL';
+  const weldLayer: Layer = isFaded ? 'FADED' : 'WELD';
   const s = symSize(c.parameters.nominalDiameter);
   const ports = c.ports.map((p) => P(p.position));
 
@@ -545,17 +657,17 @@ function drawComponent(b: SheetBuilder, _graph: PipingGraph, c: Component, P: (v
       if (c.ports.length < 2) return;
       const v = P(PcfImporter.elbowVertex(c.ports[0], c.ports[1]));
       b.poly([ports[0], v, ports[1]], false, pipeW, layer);
-      // Ticks de boca de codo estilo Plant 3D
-      weldTick(b, ports[0], sub(v, ports[0]), 0.85, symLayer);
-      weldTick(b, ports[1], sub(v, ports[1]), 0.85, symLayer);
+      // Extremos de codo: copa SW estilo Plant 3D o tick BW
+      drawFittingEnd(b, graph, c, c.ports[0], ports[0], sub(ports[0], v), s, symLayer, isFaded);
+      drawFittingEnd(b, graph, c, c.ports[1], ports[1], sub(ports[1], v), s, symLayer, isFaded);
       return;
     }
     case 'TEE':
     case 'CROSS': {
       const ctr = c.centerline[1] ? P(c.centerline[1]) : ports[0];
-      ports.forEach((p) => {
+      ports.forEach((p, idx) => {
         b.line(ctr, p, pipeW, layer);
-        weldTick(b, p, sub(p, ctr), 0.85, symLayer);
+        drawFittingEnd(b, graph, c, c.ports[idx], p, sub(p, ctr), s, symLayer, isFaded);
       });
       b.circle(ctr, 0.7, symW, symLayer, true);
       return;
@@ -573,6 +685,9 @@ function drawComponent(b: SheetBuilder, _graph: PipingGraph, c: Component, P: (v
         symW,
         symLayer
       );
+      if (portEndKind(c, c.ports[0], graph) === 'SW') {
+        drawSocketCup(b, e, d, s, weldLayer);
+      }
       return;
     }
     case 'REDUCER': {
@@ -587,19 +702,23 @@ function drawComponent(b: SheetBuilder, _graph: PipingGraph, c: Component, P: (v
         : [add(ports[0], mul(n, s1)), add(ports[1], mul(n, s2)), add(ports[1], mul(n, -s2)), add(ports[0], mul(n, -s1))];
       b.poly(pts, true, symW, symLayer);
       if (ecc) b.line(add(ports[0], mul(n, s1)), add(ports[1], mul(n, s1)), symW * 1.6, symLayer);
+      if (portEndKind(c, c.ports[0], graph) === 'SW') drawSocketCup(b, ports[0], mul(d, -1), s, weldLayer);
+      if (portEndKind(c, c.ports[1], graph) === 'SW') drawSocketCup(b, ports[1], d, s, weldLayer);
       return;
     }
     case 'FLANGE': {
-      if (c.ports.length === 1) {
-        // Brida ciega
+      const kind = flangeKindOf(c, graph);
+      if (kind === 'BLIND' || c.ports.length === 1) {
+        // Brida ciega: barra de cara + placa ciega cerrada
         const f = ports[0];
         const ref = c.centerline[1] ? P(c.centerline[1]) : add(f, [s, 0]);
         const d = norm(sub(ref, f));
         const n = perp(d);
-        b.line(add(f, mul(n, s * 1.35)), add(f, mul(n, -s * 1.35)), symW * 1.9, symLayer);
-        const back = add(f, mul(d, Math.max(1.2, s * 0.45)));
-        b.line(add(back, mul(n, s * 1.35)), add(back, mul(n, -s * 1.35)), symW * 1.4, symLayer);
-        b.line(f, back, symW, symLayer);
+        const back = add(f, mul(d, Math.max(1.4, s * 0.52)));
+        const h = s * 1.35;
+        b.line(add(f, mul(n, h)), add(f, mul(n, -h)), symW * 2.0, symLayer);
+        b.poly([add(f, mul(n, h)), add(back, mul(n, h)), add(back, mul(n, -h)), add(f, mul(n, -h))], true, symW * 1.1, symLayer);
+        b.line(add(f, mul(n, h * 0.65)), add(back, mul(n, -h * 0.65)), symW * 0.7, symLayer);
         return;
       }
       const face = c.ports.find((p) => isFaceEnd(p)) ?? c.ports[c.ports.length - 1];
@@ -607,11 +726,37 @@ function drawComponent(b: SheetBuilder, _graph: PipingGraph, c: Component, P: (v
       const f = P(face.position);
       const o = other ? P(other.position) : add(f, [s, 0]);
       b.line(o, f, pipeW, layer);
-      const d = norm(sub(f, o));
-      const n = perp(d);
-      const back = add(f, mul(d, -Math.min(len(sub(o, f)) * 0.55, s * 0.5)));
-      b.line(add(f, mul(n, s * 1.35)), add(f, mul(n, -s * 1.35)), symW * 1.8, symLayer);
-      b.line(add(back, mul(n, s * 0.95)), add(back, mul(n, -s * 0.95)), symW, symLayer);
+      const dToFace = norm(sub(f, o));
+      const dToPipe = mul(dToFace, -1);
+      const n = perp(dToFace);
+      const segLen = len(sub(f, o));
+
+      // Cara de brida (barra perpendicular gruesa común a todas las bridas)
+      b.line(add(f, mul(n, s * 1.35)), add(f, mul(n, -s * 1.35)), symW * 1.9, symLayer);
+
+      if (kind === 'SO') {
+        // Brida Slip-On (FLSO): cuerpo/collarín rectangular compacto detrás de la cara (sin cuello cónico)
+        // El caño se desliza dentro y lleva doble filete (el lazo de soldaduras dibuja los filetes)
+        const back = segLen >= 1.8 ? o : add(f, mul(dToPipe, 1.8));
+        const hubH = s * 0.62;
+        b.line(add(f, mul(n, hubH)), add(back, mul(n, hubH)), symW * 0.95, symLayer);
+        b.line(add(f, mul(n, -hubH)), add(back, mul(n, -hubH)), symW * 0.95, symLayer);
+        b.line(add(back, mul(n, s * 0.9)), add(back, mul(n, -s * 0.9)), symW * 1.15, symLayer);
+      } else if (kind === 'SW') {
+        // Brida Socket Weld (FLSW): cuerpo compacto + copa en U estilo Plant 3D abriendo hacia el caño
+        const back = segLen >= 1.8 ? o : add(f, mul(dToPipe, 1.8));
+        drawSocketCup(b, back, dToPipe, s, weldLayer);
+      } else if (kind === 'THD') {
+        // Brida roscada (FLSC): cuerpo compacto + tick de rosca
+        const back = segLen >= 1.8 ? o : add(f, mul(dToPipe, 1.8));
+        weldTick(b, back, dToPipe, 1.05, symLayer);
+      } else {
+        // Brida Weld Neck (FLWN): barra de cara + cuello cónico ahusado hacia la soldadura BW en `o`
+        const coneLen = Math.min(segLen, Math.max(2.4, s * 1.55));
+        const neckEnd = add(f, mul(dToPipe, coneLen));
+        b.line(add(f, mul(n, s * 0.56)), add(neckEnd, mul(n, s * 0.14)), symW * 0.95, symLayer);
+        b.line(add(f, mul(n, -s * 0.56)), add(neckEnd, mul(n, -s * 0.14)), symW * 0.95, symLayer);
+      }
       return;
     }
     case 'VALVE': {
@@ -667,6 +812,9 @@ function drawComponent(b: SheetBuilder, _graph: PipingGraph, c: Component, P: (v
       if (isFlanged) {
         b.line(add(a, mul(n, s * 1.3)), add(a, mul(n, -s * 1.3)), symW * 1.7, symLayer);
         b.line(add(e, mul(n, s * 1.3)), add(e, mul(n, -s * 1.3)), symW * 1.7, symLayer);
+      } else {
+        if (portEndKind(c, c.ports[0], graph) === 'SW') drawSocketCup(b, ports[0], mul(d, -1), s, weldLayer);
+        if (portEndKind(c, c.ports[1], graph) === 'SW') drawSocketCup(b, ports[1], d, s, weldLayer);
       }
       return;
     }
@@ -686,14 +834,24 @@ function drawComponent(b: SheetBuilder, _graph: PipingGraph, c: Component, P: (v
       const end = add(a, mul(d, Math.max(len(sub(e, a)), s * 0.85)));
       b.line(a, end, pipeW, layer);
       b.line(add(end, mul(n, s * 0.85)), add(end, mul(n, -s * 0.85)), symW * 2, symLayer);
+      if (portEndKind(c, c.ports[0], graph) === 'SW') {
+        drawSocketCup(b, a, mul(d, -1), s, weldLayer);
+      }
       return;
     }
     case 'COUPLING': {
       if (ports.length < 2) return;
       const d = norm(sub(ports[1], ports[0]));
       const n = perp(d);
-      const k = s * 0.7;
-      b.poly([add(ports[0], mul(n, k)), add(ports[1], mul(n, k)), add(ports[1], mul(n, -k)), add(ports[0], mul(n, -k))], true, symW, symLayer);
+      const isSw = portEndKind(c, c.ports[0], graph) === 'SW' || portEndKind(c, c.ports[1], graph) === 'SW';
+      if (isSw) {
+        b.line(ports[0], ports[1], pipeW, layer);
+        drawSocketCup(b, ports[0], mul(d, -1), s, weldLayer);
+        drawSocketCup(b, ports[1], d, s, weldLayer);
+      } else {
+        const k = s * 0.7;
+        b.poly([add(ports[0], mul(n, k)), add(ports[1], mul(n, k)), add(ports[1], mul(n, -k)), add(ports[0], mul(n, -k))], true, symW, symLayer);
+      }
       return;
     }
     default:
@@ -798,9 +956,12 @@ function drawLineTagAndFlow(
   if (ang > 90) ang -= 180;
   if (ang <= -90) ang += 180;
   const up = n[1] >= 0 ? n : mul(n, -1);
-  for (const off of [4.8, -5.8, 8.5, -9.2]) {
+  const rad = (ang * Math.PI) / 180;
+  const halfX = Math.abs(Math.cos(rad)) * (w / 2) + Math.abs(Math.sin(rad)) * (size / 2) + 0.8;
+  const halfY = Math.abs(Math.sin(rad)) * (w / 2) + Math.abs(Math.cos(rad)) * (size / 2) + 0.8;
+  for (const off of [5.2, -6.2, 9.0, -9.8]) {
     const pos = add(mid, mul(up, off));
-    const box: Box = [pos[0] - w / 2 - 0.5, pos[1] - 1.5, pos[0] + w / 2 + 0.5, pos[1] + size + 1.5];
+    const box: Box = [pos[0] - halfX, pos[1] - halfY, pos[0] + halfX, pos[1] + halfY];
     if (b.free(box)) {
       b.reserve(box);
       b.text(pos, tag, size, 'TEXT', { align: 'c', angle: ang, bold: true });

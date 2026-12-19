@@ -22,11 +22,21 @@ interface Edge {
   b: THREE.Vector3;
   /** false para las uniones (la junta entre bridas no se agranda) */
   compress: boolean;
+  /** Largo dibujado fijo opcional (ej. bridas Slip-On / Socket-Weld compactas vs Weld Neck) */
+  fixedLen?: number;
+}
+
+function isCompactFlange(c: Component): boolean {
+  if (c.type !== 'FLANGE' || c.ports.length < 2) return false;
+  const sk = (c.parameters.skey ?? '').toUpperCase();
+  if (sk === 'FLSO' || sk === 'FLSW' || sk === 'FLSI' || sk === 'FLSC') return true;
+  if (c.ports.some((p) => p.plantEndType === 'SO' || p.plantEndType === 'SW' || p.endType === 'SW' || p.endType === 'THD')) return true;
+  return c.ports[0].position.distanceTo(c.ports[1].position) < 15;
 }
 
 function skeleton(_graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[]): Edge[] {
   const p = c.ports.map((q) => q.position);
-  const e = (a: THREE.Vector3, b: THREE.Vector3): Edge => ({ a, b, compress: true });
+  const e = (a: THREE.Vector3, b: THREE.Vector3, fixedLen?: number): Edge => ({ a, b, compress: true, fixedLen });
   switch (c.type) {
     case 'PIPE': {
       if (p.length < 2) return [];
@@ -56,6 +66,8 @@ function skeleton(_graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[
       return c.centerline[0] && p[0] ? [e(c.centerline[0], p[0])] : [];
     case 'CAP':
       return c.centerline[1] && p[0] ? [e(p[0], c.centerline[1])] : [];
+    case 'FLANGE':
+      return p.length >= 2 ? [e(p[0], p[1], isCompactFlange(c) ? 10 : undefined)] : [];
     default:
       return p.length >= 2 ? [e(p[0], p[1])] : [];
   }
@@ -79,17 +91,17 @@ export function buildLayout(graph: PipingGraph, comps: Component[]): IsoLayout {
   }
 
   const orig = new Map<string, THREE.Vector3>();
-  const adj = new Map<string, { to: string; vec: THREE.Vector3; compress: boolean }[]>();
-  const link = (a: THREE.Vector3, b: THREE.Vector3, compress: boolean) => {
+  const adj = new Map<string, { to: string; vec: THREE.Vector3; compress: boolean; fixedLen?: number }[]>();
+  const link = (a: THREE.Vector3, b: THREE.Vector3, compress: boolean, fixedLen?: number) => {
     const ka = key(a);
     const kb = key(b);
     orig.set(ka, a);
     orig.set(kb, b);
     if (ka === kb) return;
-    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push({ to: kb, vec: b.clone().sub(a), compress });
-    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push({ to: ka, vec: a.clone().sub(b), compress });
+    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push({ to: kb, vec: b.clone().sub(a), compress, fixedLen });
+    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push({ to: ka, vec: a.clone().sub(b), compress, fixedLen });
   };
-  edges.forEach((ed) => link(ed.a, ed.b, ed.compress));
+  edges.forEach((ed) => link(ed.a, ed.b, ed.compress, ed.fixedLen));
 
   // Recorrido desde un extremo libre: cada tramo se ubica a partir del anterior
   const placed = new Map<string, THREE.Vector3>();
@@ -101,10 +113,11 @@ export function buildLayout(graph: PipingGraph, comps: Component[]): IsoLayout {
     while (queue.length) {
       const k = queue.shift()!;
       const from = placed.get(k)!;
-      for (const { to, vec, compress } of adj.get(k) ?? []) {
+      for (const { to, vec, compress, fixedLen } of adj.get(k) ?? []) {
         if (placed.has(to)) continue;
         const l = vec.length();
-        const step = compress && l > 1e-6 ? vec.clone().multiplyScalar(drawnLength(l) / l) : vec.clone();
+        const targetLen = fixedLen ?? drawnLength(l);
+        const step = compress && l > 1e-6 ? vec.clone().multiplyScalar(targetLen / l) : vec.clone();
         placed.set(to, from.clone().add(step));
         queue.push(to);
       }
