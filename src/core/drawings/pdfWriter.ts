@@ -1,4 +1,4 @@
-import { LAYER_COLOR, Prim, Sheet, textWidth } from './sheet';
+import { IsoTheme, layerColor, Prim, Sheet, textWidth } from './sheet';
 
 /**
  * PDF vectorial mínimo (PDF 1.4) sin dependencias: líneas, polígonos, círculos y texto en
@@ -57,11 +57,11 @@ function circlePath(cx: number, cy: number, r: number): string {
 
 const imageName = (ref: string) => `Im${ref.replace(/[^A-Za-z0-9]/g, '')}`;
 
-function primOps(p: Prim): string {
-  const c = LAYER_COLOR[p.layer];
+function primOps(p: Prim, theme: IsoTheme): string {
+  const c = layerColor(p.layer, theme);
   switch (p.k) {
     case 'line':
-      return `${color(c, true)} ${f(p.w)} w ${p.dash ? '[3 2] 0 d' : '[] 0 d'} ${f(p.a[0])} ${f(p.a[1])} m ${f(p.b[0])} ${f(p.b[1])} l S`;
+      return `${color(c, true)} ${f(p.w)} w ${p.dash ? '[2.4 1.6] 0 d' : '[] 0 d'} ${f(p.a[0])} ${f(p.a[1])} m ${f(p.b[0])} ${f(p.b[1])} l S`;
     case 'poly': {
       const path = p.pts.map((pt, i) => `${f(pt[0])} ${f(pt[1])} ${i ? 'l' : 'm'}`).join(' ');
       const op = p.fill ? 'b' : p.closed ? 's' : 'S';
@@ -102,7 +102,8 @@ export function sheetsToPdf(sheets: Sheet[], meta: PdfMeta = {}): Uint8Array {
   const font2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const pageIds: number[] = [];
   for (const sheet of sheets) {
-    const ops = ['1 J 1 j', ...sheet.prims.map(primOps)].join('\n');
+    const theme = sheet.theme ?? 'plant3d';
+    const ops = ['1 J 1 j', ...sheet.prims.map((p) => primOps(p, theme))].join('\n');
     const content = add(`<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`);
     // Fotos: el JPEG va tal cual (DCTDecode), el PDF no lo recomprime
     const xobjects: string[] = [];

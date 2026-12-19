@@ -5,7 +5,22 @@
 
 export type Pt = [number, number];
 
-export type Layer = 'FRAME' | 'PIPE' | 'SYMBOL' | 'DIM' | 'TEXT' | 'WELD' | 'FIELD' | 'TABLE' | 'FADED';
+export type Layer =
+  | 'FRAME'
+  | 'PIPE'
+  | 'SYMBOL'
+  | 'DIM'
+  | 'TEXT'
+  | 'WELD'
+  | 'FIELD'
+  | 'SUPPORT'
+  | 'HATCH'
+  | 'TABLE'
+  | 'TABLE_TEXT'
+  | 'FADED';
+
+/** Estilo visual de la hoja: colores clásicos de AutoCAD Plant 3D / Isogen o blanco y negro */
+export type IsoTheme = 'plant3d' | 'mono';
 
 export type Prim =
   | { k: 'line'; a: Pt; b: Pt; w: number; layer: Layer; dash?: boolean }
@@ -29,20 +44,47 @@ export interface Sheet {
   height: number;
   prims: Prim[];
   images?: Record<string, SheetImage>;
+  theme?: IsoTheme;
 }
 
-/** Color de cada capa (RGB 0..1) para PDF y SVG */
-export const LAYER_COLOR: Record<Layer, [number, number, number]> = {
+/** Paleta de colores estilo AutoCAD Plant 3D (ProdIsos / Final_A3) */
+export const PLANT3D_COLORS: Record<Layer, [number, number, number]> = {
+  FRAME: [0.06, 0.2, 0.65],
+  PIPE: [0.78, 0.19, 0.08],
+  SYMBOL: [0.78, 0.19, 0.08],
+  DIM: [0.08, 0.1, 0.14],
+  TEXT: [0.08, 0.1, 0.14],
+  WELD: [0.08, 0.1, 0.14],
+  FIELD: [0.85, 0.3, 0],
+  SUPPORT: [0.06, 0.24, 0.56],
+  HATCH: [0.42, 0.48, 0.56],
+  TABLE: [0.06, 0.2, 0.65],
+  TABLE_TEXT: [0.04, 0.36, 0.58],
+  FADED: [0.62, 0.65, 0.7]
+};
+
+/** Paleta monocroma de alto contraste para impresión B/N en taller */
+export const MONO_COLORS: Record<Layer, [number, number, number]> = {
   FRAME: [0, 0, 0],
   PIPE: [0, 0, 0],
   SYMBOL: [0, 0, 0],
-  DIM: [0.1, 0.25, 0.6],
+  DIM: [0.15, 0.15, 0.15],
   TEXT: [0, 0, 0],
   WELD: [0, 0, 0],
-  FIELD: [0.85, 0.3, 0],
+  FIELD: [0.2, 0.2, 0.2],
+  SUPPORT: [0.1, 0.1, 0.1],
+  HATCH: [0.45, 0.45, 0.45],
   TABLE: [0, 0, 0],
-  FADED: [0.6, 0.6, 0.6]
+  TABLE_TEXT: [0, 0, 0],
+  FADED: [0.62, 0.62, 0.62]
 };
+
+/** Color por defecto de cada capa (compatibilidad con informes y vistas previas) */
+export const LAYER_COLOR: Record<Layer, [number, number, number]> = PLANT3D_COLORS;
+
+export function layerColor(layer: Layer, theme: IsoTheme = 'plant3d'): [number, number, number] {
+  return (theme === 'mono' ? MONO_COLORS : PLANT3D_COLORS)[layer];
+}
 
 /** Anchos de Helvetica (AFM, en milésimas del cuerpo) para caracteres 32..126 */
 const HELV: number[] = [

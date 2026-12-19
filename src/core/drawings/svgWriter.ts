@@ -1,4 +1,4 @@
-import { LAYER_COLOR, Prim, Sheet } from './sheet';
+import { layerColor, Prim, Sheet } from './sheet';
 
 /** Vista previa SVG de una hoja (mismo dibujo que el PDF) */
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -13,12 +13,13 @@ function base64(bytes: Uint8Array): string {
 
 export function sheetToSvg(sheet: Sheet): string {
   const H = sheet.height;
+  const theme = sheet.theme ?? 'plant3d';
   const y = (v: number) => n(H - v);
   const el = (p: Prim): string => {
-    const c = rgb(LAYER_COLOR[p.layer]);
+    const c = rgb(layerColor(p.layer, theme));
     switch (p.k) {
       case 'line':
-        return `<line x1="${n(p.a[0])}" y1="${y(p.a[1])}" x2="${n(p.b[0])}" y2="${y(p.b[1])}" stroke="${c}" stroke-width="${p.w}"${p.dash ? ' stroke-dasharray="3 2"' : ''}/>`;
+        return `<line x1="${n(p.a[0])}" y1="${y(p.a[1])}" x2="${n(p.b[0])}" y2="${y(p.b[1])}" stroke="${c}" stroke-width="${p.w}"${p.dash ? ' stroke-dasharray="2.4 1.6"' : ''}/>`;
       case 'poly': {
         const pts = p.pts.map((q) => `${n(q[0])},${y(q[1])}`).join(' ');
         return `<${p.closed || p.fill ? 'polygon' : 'polyline'} points="${pts}" fill="${p.fill ? c : 'none'}" stroke="${c}" stroke-width="${p.w}"/>`;

@@ -97,4 +97,35 @@ describe('Isométricos', () => {
     expect(text).toContain('(Regeneraci\xf3n \xe1cido)');
     expect(sheetToSvg(sheets[0])).toContain('<svg');
   });
+
+  it('estilo Plant 3D: dibuja soportes acotados, triángulos de desvío, Norte rotativo y tema color/mono', async () => {
+    const spec = await loadSpec('AES-CS150-A53');
+    const g = new PipingGraph('AES-CS150-A53', 2);
+    g.activeLineNumber = 'L-500';
+    const pipeSpec = spec.findPipe(2)!;
+    // Tramo recto con soporte en el medio + tramo inclinado (desvío 3D)
+    const p1 = g.addPipe(new THREE.Vector3(0, 0, 0), new THREE.Vector3(2000, 0, 0), pipeSpec);
+    const sup = g.addSupport(p1.id, 800, 'APOYO');
+    sup.tag = 'SUP-01';
+    g.addPipe(new THREE.Vector3(2000, 0, 0), new THREE.Vector3(2800, 600, 400), pipeSpec);
+
+    const [sheetColor] = buildIsoSheets(g, { spoolIds: [], theme: 'plant3d', north: 'NW', insulationMm: 50 });
+    expect(sheetColor.prims.some((p) => p.layer === 'SUPPORT')).toBe(true);
+    expect(sheetColor.prims.some((p) => p.layer === 'HATCH')).toBe(true);
+    expect(texts(sheetColor)).toContain('EXTREMO LIBRE');
+    expect(texts(sheetColor)).toContain('Sch/Cl');
+    expect(texts(sheetColor)).toContain('50 mm');
+    expect(texts(sheetColor, 'SUPPORT')).toContain('SUP-01');
+    // Cota al soporte (800 mm y 1200 mm) más cota total del tramo (2000 mm)
+    const dims = texts(sheetColor, 'DIM');
+    expect(dims).toContain('800');
+    expect(dims).toContain('1200');
+    expect(dims).toContain('2000');
+
+    const svgPlant = sheetToSvg(sheetColor);
+    expect(svgPlant).toContain('rgb(199,48,20)'); // cañería estilo Plant 3D
+    const [sheetMono] = buildIsoSheets(g, { spoolIds: [], theme: 'mono', north: 'SE' });
+    const svgMono = sheetToSvg(sheetMono);
+    expect(svgMono).not.toContain('rgb(199,48,20)');
+  });
 });
