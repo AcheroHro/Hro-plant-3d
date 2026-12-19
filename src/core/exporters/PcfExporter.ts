@@ -106,8 +106,9 @@ export class PcfExporter {
   public static exportToPcf(graph: PipingGraph, options: PcfExportOptions = {}): string {
     const target = options.target ?? 'plant';
     const isogen = target === 'isogen';
-    const boreUnits = graph.pcfInfo?.boreUnits ?? options.boreUnits ?? 'INCH';
     const pipelineRef = options.pipelineReference || graph.activeLineNumber || 'LINE-101';
+    const lineInfo = graph.pcfInfo?.lineHeaders?.[pipelineRef];
+    const boreUnits = lineInfo?.boreUnits ?? graph.pcfInfo?.boreUnits ?? options.boreUnits ?? 'INCH';
     const lines: string[] = [];
     const materials = new Map<string, string>();
     const only = options.componentIds;
@@ -190,7 +191,7 @@ export class PcfExporter {
     boreUnits: 'INCH' | 'MM',
     options: PcfExportOptions
   ): string[] {
-    const src = graph.pcfInfo?.header;
+    const src = graph.pcfInfo?.lineHeaders?.[pipelineRef]?.header ?? graph.pcfInfo?.header;
     if (src && src.length) {
       return src.map((raw) => {
         const key = raw.trim().split(/\s+/)[0].toUpperCase();

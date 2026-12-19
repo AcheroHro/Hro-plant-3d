@@ -22,28 +22,32 @@ import { buildEquipmentGroup } from './equipmentMesh';
 import { buildPlantCompassGroup } from './plantCompass';
 import { buildInsulationGroup } from './insulationMesh';
 import { supportDimensions } from '../core/graph/supportDimensions';
+import { ChevronLeft, ChevronRight, Crosshair, Hand, Maximize2, Rotate3d } from 'lucide-react';
+import {
+  computeFramedView,
+  FOV_DEG,
+  panCameraTarget,
+  reanchorDepthAlongView,
+  SafeInsets,
+  syncOrthoFrustum,
+  syncPerspClipping,
+  unitsPerPixelFor,
+  ZERO_INSETS,
+  zoomCameraAtScreenPoint
+} from './cameraController';
+import { findScreenComponentHit, ScreenHit } from './screenPicking';
+import {
+  buildScaleAssistVisuals,
+  computeAdaptiveGridSpec,
+  computeScaleAssistOpacity,
+  createAdaptiveGrid,
+  disposeScaleAssist,
+  ScaleAssistVisuals
+} from './scaleAssist';
+import { stepSpoolComponent } from './spoolWalker';
 
 // Configurar orientación industrial estándar Z-Up globalmente
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
-
-const FOV_DEG = 45;
-const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV_DEG / 2));
-
-function syncOrthoFrustum(ortho: THREE.OrthographicCamera, distance: number, aspect: number): void {
-  const halfH = Math.max(50, distance * TAN_HALF_FOV);
-  const halfW = halfH * Math.max(0.2, aspect);
-  ortho.left = -halfW;
-  ortho.right = halfW;
-  ortho.top = halfH;
-  ortho.bottom = -halfH;
-  ortho.updateProjectionMatrix();
-}
-
-function unitsPerPixelFor(cam: THREE.PerspectiveCamera | THREE.OrthographicCamera, pos: THREE.Vector3, viewH: number): number {
-  const h = Math.max(1, viewH);
-  if (cam instanceof THREE.OrthographicCamera) return (cam.top - cam.bottom) / h;
-  return (2 * cam.position.distanceTo(pos) * TAN_HALF_FOV) / h;
-}
 
 export const CanvasViewer: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -86,6 +90,10 @@ export const CanvasViewer: React.FC = () => {
   const showPlantCompass = useUiConfigStore((s) => s.showPlantCompass);
   const showInsulation = useUiConfigStore((s) => s.showInsulation);
   const insulationThicknessMm = useUiConfigStore((s) => s.insulationThicknessMm);
+  const touchDragMode = useUiConfigStore((s) => s.touchDragMode);
+  const toggleTouchDragMode = useUiConfigStore((s) => s.toggleTouchDragMode);
+  const dockCollapsed = useUiConfigStore((s) => s.dockCollapsed);
+  const mobilePanel = useUiConfigStore((s) => s.mobilePanel);
   const phone = usePhoneLayout();
   // Estirar un caño arrastrando su grip: largo provisorio hasta soltar
   const [stretch, setStretch] = useState<{ compId: string; anchor: 'start' | 'end'; length: number } | null>(null);
@@ -121,6 +129,9 @@ export const CanvasViewer: React.FC = () => {
   const cameraRef = useRef<THREE.PerspectiveCamera | THREE.OrthographicCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
+  const gridKeyRef = useRef<string>('');
+  const scaleAssistRef = useRef<ScaleAssistVisuals | null>(null);
+  const portMarkersRef = useRef<Array<{ group: THREE.Group; od: number }>>([]);
   const lightsRef = useRef<{ ambient: THREE.AmbientLight; dir1: THREE.DirectionalLight; dir2: THREE.DirectionalLight } | null>(null);
   const requestRenderRef = useRef<() => void>(() => {});
   const pipeGroupRef = useRef<THREE.Group | null>(null);
@@ -165,6 +176,62 @@ export const CanvasViewer: React.FC = () => {
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const previousTouchDistRef = useRef<number | null>(null);
   const previousTouchCenterRef = useRef<{ x: number; y: number } | null>(null);
+  const pinchAnchoredRef = useRef<boolean>(false);
+  const orbitAnchoredRef = useRef<boolean>(false);
+
+  /** Lee bajo demanda el área libre del visor descontando barra superior y barra inferior/lateral */
+  const getSafeViewportInsets = (): SafeInsets => {
+    const container = containerRef.current;
+    if (!container) return ZERO_INSETS;
+    const cRect = container.getBoundingClientRect();
+    let top = 0;
+    let bottom = 0;
+    let left = 0;
+    let right = 0;
+    const topEl = document.querySelector<HTMLElement>('[data-tour="top"]');
+    if (topEl) {
+      const r = topEl.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > cRect.top && r.top <= cRect.top + 8) {
+        top = Math.max(top, Math.min(cRect.height * 0.35, r.bottom - cRect.top));
+      }
+    }
+    const dockEl = document.querySelector<HTMLElement>('[data-tour="dock"]');
+    if (dockEl) {
+      const r = dockEl.getBoundingClientRect();
+      if (r.height > 0 && r.width > 0) {
+        // Vertical: panel abajo; Horizontal: panel a la derecha
+        if (r.width >= cRect.width * 0.7 && r.top < cRect.bottom) {
+          bottom = Math.max(bottom, Math.min(cRect.height * 0.62, cRect.bottom - r.top));
+        } else if (r.height >= cRect.height * 0.45 && r.left < cRect.right && r.right >= cRect.right - 8) {
+          right = Math.max(right, Math.min(cRect.width * 0.52, cRect.right - r.left));
+        }
+      }
+    }
+    return { top, right, bottom, left };
+  };
+
+  const syncAdaptiveGrid = (outdoor: boolean) => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const bounds = pipeGroupRef.current ? visibleBounds(pipeGroupRef.current) : null;
+    const spec = computeAdaptiveGridSpec(
+      bounds && !bounds.isEmpty() ? bounds : null,
+      cameraTargetRef.current,
+      cameraDistanceRef.current,
+      outdoor
+    );
+    if (spec.key === gridKeyRef.current && gridRef.current) return;
+    gridKeyRef.current = spec.key;
+    if (gridRef.current) {
+      scene.remove(gridRef.current);
+      gridRef.current.geometry.dispose();
+      const mats = Array.isArray(gridRef.current.material) ? gridRef.current.material : [gridRef.current.material];
+      mats.forEach((m) => m.dispose());
+    }
+    const nextGrid = createAdaptiveGrid(spec, outdoor);
+    scene.add(nextGrid);
+    gridRef.current = nextGrid;
+  };
 
   useEffect(() => {
     if (!containerRef.current || !canvasRef.current) return;
@@ -182,11 +249,12 @@ export const CanvasViewer: React.FC = () => {
 
     // 2. Inicializar Cámaras Perspectiva y Ortográfica con Z-Up
     const aspect = width / Math.max(1, height);
-    const perspCamera = new THREE.PerspectiveCamera(FOV_DEG, aspect, 10, 80000);
+    const perspCamera = new THREE.PerspectiveCamera(FOV_DEG, aspect, 5, 180000);
     perspCamera.up.set(0, 0, 1);
+    syncPerspClipping(perspCamera, cameraDistanceRef.current);
     perspCameraRef.current = perspCamera;
 
-    const orthoCamera = new THREE.OrthographicCamera(-1000, 1000, 1000, -1000, -50000, 100000);
+    const orthoCamera = new THREE.OrthographicCamera(-1000, 1000, 1000, -1000, -100000, 200000);
     orthoCamera.up.set(0, 0, 1);
     syncOrthoFrustum(orthoCamera, cameraDistanceRef.current, aspect);
     orthoCameraRef.current = orthoCamera;
@@ -307,22 +375,59 @@ export const CanvasViewer: React.FC = () => {
         if (nextSnap !== usePipingStore.getState().snappedPortId) setSnappedPortId(nextSnap);
       }
 
-      // Compás y manija con tamaño constante en pantalla; cota de largo pegada a la manija
+      // Compás y manija con tamaño constante en pantalla; cota de largo pegada a la manija (o sujetada al área visible)
       const unitsPerPixel = (pos: THREE.Vector3) => unitsPerPixelFor(camera, pos, viewH);
       const gizmo = gizmoRef.current;
       if (gizmo) gizmo.scale.setScalar(unitsPerPixel(gizmo.position));
       const handle = handleRef.current;
       if (handle) handle.scale.setScalar(unitsPerPixel(handle.position));
+      const safeInsets = getSafeViewportInsets();
+      // Bocas libres: respetan tamaño real de cerca y nunca bajan de ~22 px de lejos
+      for (const pm of portMarkersRef.current) {
+        pm.group.scale.setScalar(Math.max(unitsPerPixel(pm.group.position), pm.od / 18));
+      }
+      // Realce automático de ejes y accesorios cuando el spool se mira de lejos
+      const assist = scaleAssistRef.current;
+      if (assist) {
+        const opacity = computeScaleAssistOpacity(assist.representativeOdMm, unitsPerPixel(cameraTargetRef.current));
+        assist.setOpacity(opacity);
+        if (opacity > 0.01) {
+          for (const node of assist.nodes) node.scale.setScalar(unitsPerPixel(node.position) * 5.2);
+        }
+      }
+      syncAdaptiveGrid(useUiConfigStore.getState().visualStyle === 'outdoor');
+
       const label = labelRef.current;
       if (label) {
         let shown = false;
         if (handle) {
+          const minX = safeInsets.left + 12;
+          const maxX = Math.max(minX, viewW - safeInsets.right - 130);
+          const minY = safeInsets.top + 12;
+          const maxY = Math.max(minY, viewH - safeInsets.bottom - 52);
           const ndc = handle.position.clone().project(camera);
           if (ndc.z < 1 && Math.abs(ndc.x) < 1.05 && Math.abs(ndc.y) < 1.05) {
             const x = ((ndc.x + 1) / 2) * viewW;
             const y = ((1 - ndc.y) / 2) * viewH;
-            label.style.transform = `translate(${Math.round(Math.min(x + 18, viewW - 120))}px, ${Math.round(Math.max(y - 46, 4))}px)`;
+            const cx = THREE.MathUtils.clamp(x + 18, minX, maxX);
+            const cy = THREE.MathUtils.clamp(y - 46, minY, maxY);
+            label.style.transform = `translate(${Math.round(cx)}px, ${Math.round(cy)}px)`;
             shown = true;
+          } else if (gizmo) {
+            // Con tramos de 10 m en zoom cercano, mantener el botón verde visible en el borde del área libre
+            const gNdc = gizmo.position.clone().project(camera);
+            if (gNdc.z < 1) {
+              const gx = ((gNdc.x + 1) / 2) * viewW;
+              const gy = ((1 - gNdc.y) / 2) * viewH;
+              const hx = ndc.z < 1 ? ((ndc.x + 1) / 2) * viewW : gx + 120;
+              const hy = ndc.z < 1 ? ((1 - ndc.y) / 2) * viewH : gy - 20;
+              const midX = (gx + hx) / 2;
+              const midY = (gy + hy) / 2;
+              const cx = THREE.MathUtils.clamp(midX, minX, maxX);
+              const cy = THREE.MathUtils.clamp(midY, minY, maxY);
+              label.style.transform = `translate(${Math.round(cx)}px, ${Math.round(cy)}px)`;
+              shown = true;
+            }
           }
         }
         label.style.visibility = shown ? 'visible' : 'hidden';
@@ -461,6 +566,7 @@ export const CanvasViewer: React.FC = () => {
     const z = target.z + r * Math.cos(polar);
 
     if (perspCameraRef.current) {
+      syncPerspClipping(perspCameraRef.current, r);
       perspCameraRef.current.position.set(x, y, z);
       perspCameraRef.current.lookAt(target);
       perspCameraRef.current.updateMatrixWorld();
@@ -494,22 +600,16 @@ export const CanvasViewer: React.FC = () => {
       lights.dir2.intensity = outdoor ? 0.35 : 0.55;
     }
     if (gridRef.current) {
-      scene.remove(gridRef.current);
-      gridRef.current.geometry.dispose();
-      const mats = Array.isArray(gridRef.current.material) ? gridRef.current.material : [gridRef.current.material];
-      mats.forEach((m) => m.dispose());
-      const nextGrid = new THREE.GridHelper(6000, 60, outdoor ? 0x94a3b8 : 0x334155, outdoor ? 0xcbd5e1 : 0x1e293b);
-      nextGrid.rotation.x = Math.PI / 2;
-      scene.add(nextGrid);
-      gridRef.current = nextGrid;
+      gridKeyRef.current = '';
+      syncAdaptiveGrid(outdoor);
     }
     modelMaterialsRef.current?.setVisualStyle(visualStyle);
     requestRenderRef.current();
   }, [visualStyle]);
 
-  // Función Encuadrar Todo (Zoom Extents)
+  // Función Encuadrar Todo (Zoom Extents) respetando barra superior e inferior/lateral del teléfono
   const executeFrameAll = () => {
-    if (!cameraRef.current || !pipeGroupRef.current) return;
+    if (!cameraRef.current || !pipeGroupRef.current || !containerRef.current) return;
     // Solo lo visible: en la malla fusionada una pieza borrada queda apagada hasta el reagrupado
     const box = visibleBounds(pipeGroupRef.current);
     // Sin cañerías todavía: se encuadran los equipos o la referencia de obra, si hay alguno a la vista
@@ -518,18 +618,34 @@ export const CanvasViewer: React.FC = () => {
     }
     if (box.isEmpty() && refGroupRef.current?.visible) box.setFromObject(refGroupRef.current);
     if (box.isEmpty()) {
-      // Modelo vacío: el primer tramo sale del origen, que queda al centro
-      cameraTargetRef.current.set(0, 0, 0);
-      cameraDistanceRef.current = 2500;
+      // Modelo vacío: el primer tramo sale del origen, que queda centrado en el área libre
+      const viewW = containerRef.current.clientWidth || window.innerWidth;
+      const viewH = containerRef.current.clientHeight || window.innerHeight;
+      const framed = computeFramedView(
+        new THREE.Box3(new THREE.Vector3(-600, -600, -300), new THREE.Vector3(600, 600, 300)),
+        cameraAzimuthRef.current,
+        cameraPolarRef.current,
+        viewW,
+        viewH,
+        getSafeViewportInsets(),
+        { minDistance: 2500 }
+      );
+      cameraTargetRef.current.copy(framed.target);
+      cameraDistanceRef.current = framed.distance;
     } else {
-      const center = new THREE.Vector3();
-      box.getCenter(center);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      const maxDim = Math.max(size.x, size.y, size.z, 350);
-      cameraTargetRef.current.copy(center);
-      // En pantallas angostas (teléfono vertical) hace falta alejarse más para que entre a lo ancho
-      cameraDistanceRef.current = (maxDim * 2.1) / Math.min(1, viewportAspect() * 1.05);
+      const viewW = containerRef.current.clientWidth || window.innerWidth;
+      const viewH = containerRef.current.clientHeight || window.innerHeight;
+      const framed = computeFramedView(
+        box,
+        cameraAzimuthRef.current,
+        cameraPolarRef.current,
+        viewW,
+        viewH,
+        getSafeViewportInsets(),
+        { minDistance: 600, padding: 0.82 }
+      );
+      cameraTargetRef.current.copy(framed.target);
+      cameraDistanceRef.current = framed.distance;
     }
     updateCameraPosition();
   };
@@ -542,46 +658,63 @@ export const CanvasViewer: React.FC = () => {
     }
   }, [triggerFrameAll]);
 
-  // Aplicar vistas predefinidas del ViewCube (TOP, FRONT, RIGHT, ISO)
+  // Aplicar vistas predefinidas del ViewCube (TOP, FRONT, RIGHT, ISO) conservando zoom y zona actual
   useEffect(() => {
     if (cameraViewPreset) {
-      cameraAzimuthRef.current = cameraViewPreset.azimuth;
-      cameraPolarRef.current = cameraViewPreset.polar;
-      executeFrameAll();
+      viewAnimRef.current = { azimuth: cameraViewPreset.azimuth, polar: cameraViewPreset.polar };
+      requestRenderRef.current();
     }
   }, [cameraViewPreset]);
 
-  // En ROUTE_MODE centrar suavemente sobre el puerto activo seleccionado
+  // En ROUTE_MODE encuadrar la boca activa y la punta del tramo a trazar (incluidos tramos de 10-20 m)
   useEffect(() => {
-    if (cameraMode === 'ROUTE_MODE' && selectedPortId) {
+    if (cameraMode === 'ROUTE_MODE' && selectedPortId && containerRef.current) {
       const port = graph.ports.get(selectedPortId);
-      if (port) {
-        // Al centro queda el tramo que se está por trazar, con su manija de largo a la vista
-        const len = Math.min(parseFloat(usePipingStore.getState().numpadValue) || 500, 4000);
-        cameraTargetRef.current.copy(port.position).addScaledVector(activeDirection, len / 2);
-        if (cameraRef.current && !dragLengthRef.current) {
-          const fit = (len * 1.35) / (2 * TAN_HALF_FOV * Math.min(viewportAspect(), 0.62));
-          if (fit > cameraDistanceRef.current) cameraDistanceRef.current = Math.min(fit, 12000);
-        }
+      if (port && !dragLengthRef.current) {
+        const len = Math.max(100, parseFloat(usePipingStore.getState().numpadValue) || 500);
+        const dir = activeDirection.clone().normalize();
+        const previewEnd = port.position.clone().addScaledVector(dir, len);
+        const backPad = port.position.clone().addScaledVector(dir, -Math.min(len * 0.2, 800));
+        const box = new THREE.Box3().setFromPoints([backPad, port.position, previewEnd]);
+        const viewW = containerRef.current.clientWidth || window.innerWidth;
+        const viewH = containerRef.current.clientHeight || window.innerHeight;
+        const framed = computeFramedView(
+          box,
+          cameraAzimuthRef.current,
+          cameraPolarRef.current,
+          viewW,
+          viewH,
+          getSafeViewportInsets(),
+          { minDistance: Math.max(900, port.outerDiameter * 10), padding: 0.78 }
+        );
+        cameraTargetRef.current.copy(framed.target);
+        cameraDistanceRef.current = framed.distance;
         updateCameraPosition();
       }
     }
-  }, [cameraMode, selectedPortId, version, activeDirection]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraMode, selectedPortId, version, activeDirection, dockCollapsed, mobilePanel]);
 
-  // Al proponer un recorrido de conexión, se encuadra entero para poder compararlo con los otros
+  // Al proponer un recorrido de conexión, se encuadra entero en el área libre para compararlo con los otros
   useEffect(() => {
     const route = connectRoutes[connectIndex];
-    if (!route || !cameraRef.current) return;
+    if (!route || !cameraRef.current || !containerRef.current) return;
     const box = new THREE.Box3().setFromPoints(route.points);
-    const size = box.getSize(new THREE.Vector3());
-    box.getCenter(cameraTargetRef.current);
-    const span = Math.max(size.length(), 400);
-    cameraDistanceRef.current = THREE.MathUtils.clamp(
-      (span * 1.25) / (2 * TAN_HALF_FOV * Math.min(viewportAspect(), 0.62)),
-      150,
-      35000
+    const viewW = containerRef.current.clientWidth || window.innerWidth;
+    const viewH = containerRef.current.clientHeight || window.innerHeight;
+    const framed = computeFramedView(
+      box,
+      cameraAzimuthRef.current,
+      cameraPolarRef.current,
+      viewW,
+      viewH,
+      getSafeViewportInsets(),
+      { minDistance: 400, padding: 0.78 }
     );
+    cameraTargetRef.current.copy(framed.target);
+    cameraDistanceRef.current = framed.distance;
     updateCameraPosition();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectRoutes, connectIndex]);
 
   // Reconstrucción reactiva del modelo. Solo se rearman las piezas cuya forma, posición o color
@@ -643,9 +776,11 @@ export const CanvasViewer: React.FC = () => {
     requestRenderRef.current();
   }, [graph, version, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine]);
 
-  // Al cerrar el visor se sueltan las mallas guardadas y los materiales del modelo
+  // Al cerrar el visor se sueltan las mallas guardadas, asistencia visual y materiales del modelo
   useEffect(
     () => () => {
+      disposeScaleAssist(scaleAssistRef.current);
+      scaleAssistRef.current = null;
       incrementalRef.current?.dispose();
       incrementalRef.current = null;
       modelMaterialsRef.current?.dispose();
@@ -653,6 +788,54 @@ export const CanvasViewer: React.FC = () => {
     },
     []
   );
+
+  // Asistencia visual automática a gran escala: ejes nítidos y nodos en accesorios/soldaduras de campo
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (scaleAssistRef.current) {
+      scene.remove(scaleAssistRef.current.group);
+      disposeScaleAssist(scaleAssistRef.current);
+      scaleAssistRef.current = null;
+    }
+    const visibleIds = isolatedIds(graph, isolation, hiddenLines);
+    const spoolResult = spoolView ? computeSpools(graph) : null;
+    const spoolColorIndex = new Map(spoolResult?.spools.map((sp) => [sp.id, sp.colorIndex]) ?? []);
+    const fieldColor = new Map<string, number>();
+    if (fieldView && fieldBaseline) {
+      for (const ch of diffStates(fieldBaseline, graph.serialize())) {
+        const color = FIELD_COLORS[ch.kind];
+        for (const id of ch.componentIds ?? [ch.componentId]) {
+          if (!fieldColor.has(id) || ch.kind === 'added' || ch.kind === 'edited') fieldColor.set(id, color);
+        }
+      }
+    }
+    const sortedLines = colorByLine
+      ? Array.from(new Set(Array.from(graph.components.values(), (c) => lineOf(graph, c)).filter(Boolean))).sort()
+      : [];
+    const colorOf = (compId: string): number | null => {
+      if (fieldView && fieldBaseline) return fieldColor.get(compId) ?? FIELD_UNCHANGED_COLOR;
+      if (spoolResult) {
+        const sid = spoolResult.spoolOf.get(compId);
+        return sid ? SPOOL_COLORS[(spoolColorIndex.get(sid) ?? 0) % SPOOL_COLORS.length] : ERECTION_COLOR;
+      }
+      if (colorByLine) {
+        const comp = graph.components.get(compId);
+        const line = comp ? lineOf(graph, comp) : '';
+        return line ? colorForLine(line, sortedLines) : null;
+      }
+      return null;
+    };
+    const assist = buildScaleAssistVisuals(graph, {
+      visibleIds,
+      selectedComponentId,
+      outdoor: visualStyle === 'outdoor',
+      colorOf
+    });
+    scene.add(assist.group);
+    scaleAssistRef.current = assist;
+    requestRenderRef.current();
+  }, [graph, version, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine, visualStyle, selectedComponentId]);
 
   // Pieza elegida y selección múltiple: se apagan sus triángulos en las mallas fusionadas y se
   // dibujan aparte con el color de selección. Elegir otra pieza no rearma el modelo.
@@ -747,15 +930,15 @@ export const CanvasViewer: React.FC = () => {
     };
   }, [graph, version, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, selectedComponentId, selectedSupportId, multiSelect, multiMode]);
 
-  // Bocas libres: anillo, esfera para tocar y flecha. Dependen de la boca activa, no de la pieza elegida
+  // Bocas libres: anillo, esfera para tocar y flecha, con escala mínima en píxeles para verse desde lejos
   useEffect(() => {
     const portsGroup = portsGroupRef.current;
     if (!portsGroup) return;
     disposeObject(portsGroup);
     while (portsGroup.children.length > 0) portsGroup.remove(portsGroup.children[0]);
+    portMarkersRef.current = [];
     const visibleIds = isolatedIds(graph, isolation, hiddenLines);
 
-    // 2. Construir Grips "+" estilo AutoCAD Plant 3D para TODOS los puertos abiertos (fáciles de tocar en móvil/PC)
     const openPorts = graph.getOpenPorts();
     for (const port of openPorts) {
       if (visibleIds && !visibleIds.has(port.componentId)) continue;
@@ -766,48 +949,53 @@ export const CanvasViewer: React.FC = () => {
       // Color: Verde brillante si es la boca activa, Ámbar si es el ramal libre de una Te, Cyan para otras bocas
       const gripColor = isSelected ? 0x22c55e : isTeeBranch ? 0xf59e0b : 0x00e5ff;
 
-      // Anillo visible en la cara de la boca
-      const portGeom = new THREE.RingGeometry(
-        port.outerDiameter * 0.35,
-        port.outerDiameter * 0.55 + (isSelected ? 14 : 9),
-        24
-      );
+      const marker = new THREE.Group();
+      marker.position.copy(port.position);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), port.direction);
+      marker.quaternion.copy(quat);
+
+      // Geometría definida en unidades de píxel pantalla; en renderFrame se escala con max(mmPerPx, od/18)
+      const portGeom = new THREE.RingGeometry(isSelected ? 7.5 : 6.5, isSelected ? 12.5 : 10.5, 24);
       const portMat = new THREE.MeshBasicMaterial({
         color: gripColor,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.95
       });
       const portMesh = new THREE.Mesh(portGeom, portMat);
-      portMesh.position.copy(port.position);
-      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), port.direction);
-      portMesh.quaternion.copy(quat);
+      portMesh.renderOrder = 14;
       portMesh.userData = { portId: port.id, componentId: port.componentId };
-      portsGroup.add(portMesh);
+      marker.add(portMesh);
 
       // Esfera interactiva de impacto (Hit Target grande para tocar fácilmente con el dedo o mouse)
-      const hitRadius = Math.max(26, port.outerDiameter * 0.48);
-      const hitSphereGeom = new THREE.SphereGeometry(hitRadius, 16, 16);
+      const hitSphereGeom = new THREE.SphereGeometry(isSelected ? 16 : 14, 14, 12);
       const hitSphereMat = new THREE.MeshBasicMaterial({
         color: gripColor,
         transparent: true,
-        opacity: isSelected ? 0.42 : 0.28,
-        depthWrite: false
+        opacity: isSelected ? 0.36 : 0.24,
+        depthWrite: false,
+        depthTest: false
       });
       const hitSphere = new THREE.Mesh(hitSphereGeom, hitSphereMat);
-      hitSphere.position.copy(port.position);
+      hitSphere.renderOrder = 13;
       hitSphere.userData = { portId: port.id, componentId: port.componentId };
-      portsGroup.add(hitSphere);
+      marker.add(hitSphere);
 
-      // Flecha corta saliendo de cada boca libre (permite ver hacia dónde sale cada ramal de una Te)
-      const stubLen = isSelected ? 120 : 85;
+      // Flecha corta saliendo de cada boca libre en el eje +Z local del marcador
       const stubArrow = new THREE.ArrowHelper(
-        port.direction.clone().normalize(),
-        port.position,
-        stubLen,
+        new THREE.Vector3(0, 0, 1),
+        new THREE.Vector3(0, 0, 0),
+        isSelected ? 30 : 24,
         gripColor,
-        28,
-        18
+        8,
+        5.5
       );
-      portsGroup.add(stubArrow);
+      stubArrow.renderOrder = 14;
+      marker.add(stubArrow);
+
+      portsGroup.add(marker);
+      portMarkersRef.current.push({ group: marker, od: port.outerDiameter || 60.3 });
     }
     requestRenderRef.current();
   }, [graph, version, selectedPortId, isolation, hiddenLines]);
@@ -1191,23 +1379,165 @@ export const CanvasViewer: React.FC = () => {
     return best.clone();
   };
 
-  /** Encuadra una pieza (doble toque sobre ella) */
-  const frameComponent = (compId: string) => {
+  /** Selección combinada: raycast exacto + imán en espacio de pantalla (24 px táctil / 16 px mouse) con prioridad a accesorios */
+  const pickModelAt = (clientX: number, clientY: number, isTouch: boolean): ScreenHit | null => {
+    const cam = cameraRef.current;
+    const container = containerRef.current;
+    if (!cam || !container) return null;
+    const rect = container.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    const store = usePipingStore.getState();
+    const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+
+    const screenHit = findScreenComponentHit(store.graph, cam, localX, localY, rect.width, rect.height, {
+      visibleIds,
+      inSection,
+      thresholdPx: isTouch ? 24 : 16,
+      allowSupports: !store.alignPicking && !store.multiMode
+    });
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(
+      new THREE.Vector2((localX / rect.width) * 2 - 1, -(localY / rect.height) * 2 + 1),
+      cam
+    );
+    let exactHit: ScreenHit | null = null;
+    if (pipeGroupRef.current) {
+      for (const hit of raycaster.intersectObjects(pipeGroupRef.current.children, true)) {
+        const supportId = hit.object.userData?.supportId as string | undefined;
+        if (supportId && inSection(hit.point) && !store.alignPicking && !store.multiMode) {
+          exactHit = { kind: 'support', supportId, point: hit.point.clone(), distPx: 0, isFitting: true };
+          break;
+        }
+        const compId = hit.object.userData?.componentId || hit.object.parent?.userData?.componentId;
+        if (compId && inSection(hit.point)) {
+          const comp = store.graph.components.get(compId as string);
+          exactHit = {
+            kind: 'component',
+            compId: compId as string,
+            point: hit.point.clone(),
+            distPx: 0,
+            isFitting: comp ? comp.type !== 'PIPE' : false
+          };
+          break;
+        }
+      }
+    }
+
+    // En esquinas caño largo + codo, si el rayo exacto tocó el caño pero hay un accesorio/soporte cerca del dedo, priorizarlo
+    if (exactHit && !exactHit.isFitting && screenHit?.isFitting && screenHit.distPx <= 18) {
+      return screenHit;
+    }
+    return exactHit ?? screenHit;
+  };
+
+  /** Encuentra un punto 3D de referencia bajo un punto de pantalla (para anclar zoom y órbita) */
+  const anchorPointAtScreen = (clientX: number, clientY: number): THREE.Vector3 | null => {
+    const cam = cameraRef.current;
+    const container = containerRef.current;
+    if (!cam || !container) return null;
+    const rect = container.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    const store = usePipingStore.getState();
+    const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+
+    // 1. Boca libre cercana
+    let bestPortDist = 42;
+    let bestPortPos: THREE.Vector3 | null = null;
+    for (const port of store.graph.getOpenPorts()) {
+      if (visibleIds && !visibleIds.has(port.componentId)) continue;
+      const ndc = port.position.clone().project(cam);
+      if (ndc.z > 1) continue;
+      const d = Math.hypot(((ndc.x + 1) / 2) * rect.width - localX, ((1 - ndc.y) / 2) * rect.height - localY);
+      if (d < bestPortDist) {
+        bestPortDist = d;
+        bestPortPos = port.position.clone();
+      }
+    }
+    if (bestPortPos) return bestPortPos;
+
+    // 2. Pieza cercana (umbral generoso para pellizcar alrededor de un codo o caño de 10 m)
+    const hit = findScreenComponentHit(store.graph, cam, localX, localY, rect.width, rect.height, {
+      visibleIds,
+      inSection,
+      thresholdPx: 56,
+      allowSupports: true
+    });
+    return hit ? hit.point : null;
+  };
+
+  /** Acerca la cámara a un punto 3D concreto, respetando los paneles del teléfono */
+  const focusAtPoint = (point: THREE.Vector3, radiusMm = 500, minDistance = 1200) => {
+    if (!containerRef.current) return;
+    const box = new THREE.Box3(
+      new THREE.Vector3(point.x - radiusMm, point.y - radiusMm, point.z - radiusMm),
+      new THREE.Vector3(point.x + radiusMm, point.y + radiusMm, point.z + radiusMm)
+    );
+    const viewW = containerRef.current.clientWidth || window.innerWidth;
+    const viewH = containerRef.current.clientHeight || window.innerHeight;
+    const framed = computeFramedView(box, cameraAzimuthRef.current, cameraPolarRef.current, viewW, viewH, getSafeViewportInsets(), {
+      minDistance,
+      padding: 0.8
+    });
+    cameraTargetRef.current.copy(framed.target);
+    cameraDistanceRef.current = framed.distance;
+    updateCameraPosition();
+  };
+
+  /** Encuadra una pieza respetando los paneles del teléfono (doble toque o navegación ◀/▶) */
+  const frameComponent = (compId: string, opts?: { tightFitting?: boolean }) => {
     const comp = usePipingStore.getState().graph.components.get(compId);
-    if (!comp || !cameraRef.current) return;
+    if (!comp || !cameraRef.current || !containerRef.current) return;
     const box = new THREE.Box3();
     for (const p of comp.ports) box.expandByPoint(p.position);
     for (const pt of comp.centerline) box.expandByPoint(pt);
     if (box.isEmpty()) return;
-    box.getCenter(cameraTargetRef.current);
-    const span = Math.max(box.getSize(new THREE.Vector3()).length(), 300);
-    cameraDistanceRef.current = THREE.MathUtils.clamp((span * 1.9) / Math.min(1, viewportAspect() * 1.05), 150, 35000);
+    const viewW = containerRef.current.clientWidth || window.innerWidth;
+    const viewH = containerRef.current.clientHeight || window.innerHeight;
+    const isFitting = comp.type !== 'PIPE';
+    const minDistance = isFitting && opts?.tightFitting ? Math.max(700, (comp.parameters.outerDiameter || 60.3) * 11) : 500;
+    const framed = computeFramedView(box, cameraAzimuthRef.current, cameraPolarRef.current, viewW, viewH, getSafeViewportInsets(), {
+      minDistance,
+      padding: 0.78
+    });
+    cameraTargetRef.current.copy(framed.target);
+    cameraDistanceRef.current = framed.distance;
     updateCameraPosition();
+  };
+
+  /** Salta a la pieza anterior/siguiente conectada en el spool y la encuadra */
+  const walkSpool = (delta: -1 | 1) => {
+    const store = usePipingStore.getState();
+    const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+    const nextId = stepSpoolComponent(store.graph, store.selectedComponentId, store.selectedPortId, delta, visibleIds);
+    if (!nextId) return;
+    if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
+    store.setSelectedComponentId(nextId);
+    frameComponent(nextId, { tightFitting: true });
+  };
+
+  /** Acerca la vista a la pieza o boca libre activa */
+  const focusActiveNode = () => {
+    const store = usePipingStore.getState();
+    if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(12);
+    const port = store.selectedPortId ? store.graph.ports.get(store.selectedPortId) : undefined;
+    const comp = store.selectedComponentId ? store.graph.components.get(store.selectedComponentId) : undefined;
+    if (comp && comp.type !== 'PIPE') {
+      frameComponent(comp.id, { tightFitting: true });
+    } else if (port && !port.connectedJointId) {
+      focusAtPoint(port.position, Math.max(250, port.outerDiameter * 4), 1200);
+    } else if (comp) {
+      frameComponent(comp.id, { tightFitting: true });
+    } else {
+      executeFrameAll();
+    }
   };
 
   // La lista de avisos pide mostrar una pieza
   useEffect(() => {
-    if (focusRequest) frameComponent(focusRequest.id);
+    if (focusRequest) frameComponent(focusRequest.id, { tightFitting: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRequest]);
 
@@ -1221,6 +1551,8 @@ export const CanvasViewer: React.FC = () => {
     touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touchPointersRef.current.size === 1) {
       pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+      pinchAnchoredRef.current = false;
+      orbitAnchoredRef.current = false;
       // Sobre la manija verde: el dedo da el largo en vez de orbitar
       const handle = handleRef.current;
       const raycaster = rayFromPointer(e);
@@ -1252,7 +1584,8 @@ export const CanvasViewer: React.FC = () => {
         // Mantener apretado sobre una pieza abre su menú
         const x = e.clientX;
         const y = e.clientY;
-        const timer = window.setTimeout(() => openMenuAt(x, y), 520);
+        const isTouch = e.pointerType === 'touch';
+        const timer = window.setTimeout(() => openMenuAt(x, y, isTouch), 520);
         longPressRef.current = { timer, fired: false };
       }
     } else {
@@ -1261,6 +1594,12 @@ export const CanvasViewer: React.FC = () => {
       dragStretchRef.current = null;
       setStretch(null);
       cancelLongPress();
+      if (touchPointersRef.current.size === 2) {
+        const pts = Array.from(touchPointersRef.current.values());
+        previousTouchDistRef.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        previousTouchCenterRef.current = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        pinchAnchoredRef.current = false;
+      }
     }
   };
 
@@ -1271,23 +1610,17 @@ export const CanvasViewer: React.FC = () => {
     }
   };
 
-  const openMenuAt = (clientX: number, clientY: number) => {
+  const openMenuAt = (clientX: number, clientY: number, isTouch = true) => {
     const press = longPressRef.current;
-    if (!press || !cameraRef.current || !containerRef.current || !pipeGroupRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(
-      new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1),
-      cameraRef.current
-    );
-    const hit = raycaster.intersectObjects(pipeGroupRef.current.children, true).find((h) => h.object.userData?.componentId);
-    if (!hit) {
+    if (!press || !cameraRef.current || !containerRef.current) return;
+    const hit = pickModelAt(clientX, clientY, isTouch);
+    if (!hit || hit.kind !== 'component') {
       longPressRef.current = null;
       return;
     }
     press.fired = true;
     const store = usePipingStore.getState();
-    const compId = hit.object.userData.componentId as string;
+    const compId = hit.compId;
     const comp = store.graph.components.get(compId);
     if (!comp) return;
     if (!store.multiMode) store.setSelectedComponentId(compId);
@@ -1335,7 +1668,10 @@ export const CanvasViewer: React.FC = () => {
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!touchPointersRef.current.has(e.pointerId)) return;
+    const prevPtr = touchPointersRef.current.get(e.pointerId);
+    if (!prevPtr) return;
+    const dx = e.clientX - prevPtr.x;
+    const dy = e.clientY - prevPtr.y;
     touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     const pointers = Array.from(touchPointersRef.current.values());
@@ -1345,7 +1681,7 @@ export const CanvasViewer: React.FC = () => {
     }
 
     if (pointers.length === 1 && longPressRef.current?.fired) {
-      // Con el menú abierto el dedo ya no orbita
+      // Con el menú abierto el dedo ya no orbita ni panea
     } else if (pointers.length === 1 && dragStretchRef.current) {
       const drag = dragStretchRef.current;
       const at = pointOnAxis(e, drag.fixed, drag.dir);
@@ -1359,48 +1695,78 @@ export const CanvasViewer: React.FC = () => {
     } else if (pointers.length === 1 && dragLengthRef.current) {
       dragLength(e);
     } else if (pointers.length === 1) {
-      // 1 dedo / clic izquierdo arrastrado: Órbita alrededor del objetivo (Z-Up) siempre activa
-      const dx = e.movementX;
-      const dy = e.movementY;
-
       if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
-        cameraAzimuthRef.current -= dx * 0.0055;
-        cameraPolarRef.current = THREE.MathUtils.clamp(
-          cameraPolarRef.current - dy * 0.0055,
-          0.05,
-          Math.PI - 0.05
-        );
-        updateCameraPosition();
+        const cam = cameraRef.current;
+        const container = containerRef.current;
+        const mode = useUiConfigStore.getState().touchDragMode;
+        const isPan = mode === 'pan' || e.buttons === 4 || e.shiftKey;
+        if (isPan && cam && container) {
+          panCameraTarget(cam, cameraTargetRef.current, dx, dy, container.clientHeight || 1);
+          updateCameraPosition();
+        } else {
+          // Al empezar a girar, re-anclar profundidad al modelo cercano (sin salto visual) para no perder la pieza
+          if (!orbitAnchoredRef.current && cam && container) {
+            orbitAnchoredRef.current = true;
+            const rect = container.getBoundingClientRect();
+            const safe = getSafeViewportInsets();
+            const cx = rect.left + safe.left + (rect.width - safe.left - safe.right) / 2;
+            const cy = rect.top + safe.top + (rect.height - safe.top - safe.bottom) / 2;
+            const anchor = anchorPointAtScreen(e.clientX, e.clientY) ?? anchorPointAtScreen(cx, cy);
+            if (anchor) {
+              cameraDistanceRef.current = reanchorDepthAlongView(cam, cameraTargetRef.current, cameraDistanceRef.current, anchor);
+              updateCameraPosition(false);
+            }
+          }
+          cameraAzimuthRef.current -= dx * 0.0055;
+          cameraPolarRef.current = THREE.MathUtils.clamp(
+            cameraPolarRef.current - dy * 0.0055,
+            0.05,
+            Math.PI - 0.05
+          );
+          updateCameraPosition();
+        }
       }
     } else if (pointers.length === 2) {
-      // 2 dedos: Paneo y Pellizco (Pinch-to-zoom) simultáneos
+      // 2 dedos: Paneo 1:1 exacto + Zoom exponencial anclado al centro del pellizco
+      const cam = cameraRef.current;
+      const container = containerRef.current;
+      if (!cam || !container) return;
+      const rect = container.getBoundingClientRect();
+      const viewW = rect.width || 1;
+      const viewH = rect.height || 1;
       const p1 = pointers[0];
       const p2 = pointers[1];
       const currentDist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
       const currentCenter = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
 
-      if (previousTouchDistRef.current !== null && previousTouchCenterRef.current !== null) {
-        const distDiff = currentDist - previousTouchDistRef.current;
-        cameraDistanceRef.current = THREE.MathUtils.clamp(
-          cameraDistanceRef.current - distDiff * 3,
-          150,
-          35000
-        );
+      if (!pinchAnchoredRef.current) {
+        pinchAnchoredRef.current = true;
+        const anchor = anchorPointAtScreen(currentCenter.x, currentCenter.y);
+        if (anchor) {
+          cameraDistanceRef.current = reanchorDepthAlongView(cam, cameraTargetRef.current, cameraDistanceRef.current, anchor);
+          updateCameraPosition(false);
+        }
+      }
 
+      if (previousTouchDistRef.current !== null && previousTouchCenterRef.current !== null) {
         const panX = currentCenter.x - previousTouchCenterRef.current.x;
         const panY = currentCenter.y - previousTouchCenterRef.current.y;
+        panCameraTarget(cam, cameraTargetRef.current, panX, panY, viewH);
+        updateCameraPosition(false);
 
-        if (cameraRef.current) {
-          const panSpeed = cameraDistanceRef.current * 0.0012;
-          const forward = new THREE.Vector3();
-          cameraRef.current.getWorldDirection(forward);
-          const right = new THREE.Vector3().crossVectors(forward, cameraRef.current.up).normalize();
-          const up = cameraRef.current.up.clone().normalize();
-
-          cameraTargetRef.current.addScaledVector(right, -panX * panSpeed);
-          cameraTargetRef.current.addScaledVector(up, panY * panSpeed);
+        if (previousTouchDistRef.current > 8 && currentDist > 8) {
+          const scaleFactor = previousTouchDistRef.current / currentDist;
+          cameraDistanceRef.current = zoomCameraAtScreenPoint(
+            cam,
+            cameraTargetRef.current,
+            cameraDistanceRef.current,
+            scaleFactor,
+            currentCenter.x - rect.left,
+            currentCenter.y - rect.top,
+            viewW,
+            viewH
+          );
         }
-
         updateCameraPosition();
       }
 
@@ -1433,6 +1799,7 @@ export const CanvasViewer: React.FC = () => {
 
       if (moveDist < 9 && cameraRef.current && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
+        const isTouch = e.pointerType === 'touch';
         const mouse = new THREE.Vector2(
           ((e.clientX - rect.left) / rect.width) * 2 - 1,
           -((e.clientY - rect.top) / rect.height) * 2 + 1
@@ -1442,22 +1809,31 @@ export const CanvasViewer: React.FC = () => {
 
         let handled = false;
         const store = usePipingStore.getState();
-        const firstComponentHit = () => {
-          for (const hit of raycaster.intersectObjects(pipeGroupRef.current?.children ?? [], true)) {
-            const compId = hit.object.userData?.componentId || hit.object.parent?.userData?.componentId;
-            if (compId && inSection(hit.point)) return { compId: compId as string, point: hit.point };
-          }
-          return null;
+        const firstComponentHit = (): { compId: string; point: THREE.Vector3 } | null => {
+          const hit = pickModelAt(e.clientX, e.clientY, isTouch);
+          return hit && hit.kind === 'component' ? { compId: hit.compId, point: hit.point } : null;
         };
 
-        // Doble toque: encuadra la pieza tocada, o todo el modelo si fue en el vacío
+        // Doble toque inteligente: en caños largos acerca al punto tocado; si ya estaba cerca o es accesorio, encuadra la pieza
         const now = performance.now();
         const last = lastTapRef.current;
         if (last && now - last.t < 330 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30) {
           lastTapRef.current = null;
           const hit = firstComponentHit();
-          if (hit) frameComponent(hit.compId);
-          else store.frameAll();
+          if (hit) {
+            const comp = store.graph.components.get(hit.compId);
+            const pipeLen =
+              comp && comp.type === 'PIPE' && comp.ports.length >= 2
+                ? comp.ports[0].position.distanceTo(comp.ports[1].position)
+                : 0;
+            if (comp && comp.type === 'PIPE' && pipeLen > 2200 && cameraDistanceRef.current > 3200) {
+              focusAtPoint(hit.point, 500, 1350);
+            } else {
+              frameComponent(hit.compId, { tightFitting: true });
+            }
+          } else {
+            store.frameAll();
+          }
           if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
           handled = true;
         } else {
@@ -1475,7 +1851,7 @@ export const CanvasViewer: React.FC = () => {
         }
 
         // Prioridad 0: flechas del compás sobre la boca activa (eligen la dirección de trazado)
-        if (gizmoRef.current && !store.connectPicking) {
+        if (!handled && gizmoRef.current && !store.connectPicking) {
           const axisHit = raycaster.intersectObject(gizmoRef.current, true).find((h) => h.object.userData?.axisDir);
           if (axisHit) {
             const [x, y, z] = axisHit.object.userData.axisDir as [number, number, number];
@@ -1493,8 +1869,10 @@ export const CanvasViewer: React.FC = () => {
             if (hit) portId = hit.object.userData.portId;
           }
           if (!portId) {
-            let best = 28;
+            const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+            let best = isTouch ? 32 : 24;
             for (const port of store.graph.getOpenPorts()) {
+              if (visibleIds && !visibleIds.has(port.componentId)) continue;
               const ndc = port.position.clone().project(cameraRef.current);
               if (ndc.z > 1) continue;
               const d = Math.hypot(((ndc.x + 1) / 2) * rect.width + rect.left - e.clientX, ((1 - ndc.y) / 2) * rect.height + rect.top - e.clientY);
@@ -1551,34 +1929,23 @@ export const CanvasViewer: React.FC = () => {
           }
         }
 
-        // Prioridad 2: Selección de cualquier cañería o accesorio en 3D (Pipe, Tee, Codo, Brida, Válvula)
-        if (!handled && pipeGroupRef.current) {
-          const compHits = raycaster.intersectObjects(pipeGroupRef.current.children, true);
-          for (const hit of compHits) {
-            // Un soporte tocado se elige para editarlo (tipo y tag de Plant, altura, giro)
-            const supportId = hit.object.userData?.supportId as string | undefined;
-            if (supportId && inSection(hit.point) && !store.alignPicking && !store.multiMode) {
-              store.setSelectedSupportId(supportId);
-              if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
-              handled = true;
-              break;
+        // Prioridad 2: Selección magnética en pantalla de cañería, accesorio o soporte (24 px táctil / 16 px mouse)
+        if (!handled) {
+          const modelHit = pickModelAt(e.clientX, e.clientY, isTouch);
+          if (modelHit) {
+            if (modelHit.kind === 'support' && !store.alignPicking && !store.multiMode) {
+              store.setSelectedSupportId(modelHit.supportId);
+            } else if (modelHit.kind === 'component') {
+              if (store.alignPicking) store.pickAlignTarget(measurePointFor(modelHit.compId, modelHit.point));
+              else if (store.multiMode) store.toggleMultiComponent(modelHit.compId);
+              else setSelectedComponentId(modelHit.compId);
             }
-            const compId = hit.object.userData?.componentId || hit.object.parent?.userData?.componentId;
-            if (compId && inSection(hit.point)) {
-              // Alinear: la pieza tocada da la referencia en vez de quedar elegida
-              if (store.alignPicking) store.pickAlignTarget(measurePointFor(compId, hit.point));
-              // Selección múltiple: el toque suma o quita la pieza
-              else if (store.multiMode) store.toggleMultiComponent(compId);
-              else setSelectedComponentId(compId);
-              if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
-              handled = true;
-              break;
-            }
+            if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
+            handled = true;
           }
         }
 
-        // Si se tocó el espacio vacío del visor 3D, deseleccionar la pieza activa
-        // También se suelta la boca activa: el compás y el caño fantasma se apagan hasta elegir otra
+        // Si se tocó el espacio vacío del visor 3D (fuera de 24 px), deseleccionar la pieza y la boca activa
         if (!handled && !store.multiMode && !store.measureActive) {
           if (store.alignPicking) store.startAlignPicking();
           else {
@@ -1594,15 +1961,29 @@ export const CanvasViewer: React.FC = () => {
     if (touchPointersRef.current.size < 2) {
       previousTouchDistRef.current = null;
       previousTouchCenterRef.current = null;
+      pinchAnchoredRef.current = false;
+    }
+    if (touchPointersRef.current.size === 0) {
+      orbitAnchoredRef.current = false;
     }
   };
 
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
-    cameraDistanceRef.current = THREE.MathUtils.clamp(
-      cameraDistanceRef.current + e.deltaY * 1.5,
-      150,
-      35000
+    const cam = cameraRef.current;
+    const container = containerRef.current;
+    if (!cam || !container) return;
+    const rect = container.getBoundingClientRect();
+    const scaleFactor = Math.exp(THREE.MathUtils.clamp(e.deltaY, -300, 300) * 0.0014);
+    cameraDistanceRef.current = zoomCameraAtScreenPoint(
+      cam,
+      cameraTargetRef.current,
+      cameraDistanceRef.current,
+      scaleFactor,
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      rect.width || 1,
+      rect.height || 1
     );
     updateCameraPosition();
   };
@@ -1624,11 +2005,87 @@ export const CanvasViewer: React.FC = () => {
           // Clic derecho en la computadora: el mismo menú que mantener apretado
           e.preventDefault();
           longPressRef.current = { timer: 0, fired: false };
-          openMenuAt(e.clientX, e.clientY);
+          openMenuAt(e.clientX, e.clientY, false);
           longPressRef.current = null;
         }}
-        className="w-full h-full block cursor-grab active:cursor-grabbing outline-none"
+        className={`w-full h-full block outline-none ${touchDragMode === 'pan' ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'}`}
       />
+      {/* Barra flotante rápida de navegación para spools grandes: 1 dedo Girar/Mover, Encuadrar y caminar el spool */}
+      {!(phone && multiMode) && (
+        <div
+          data-nav-hud
+          className="fixed z-20 flex flex-col gap-1.5 pointer-events-auto select-none"
+          style={
+            phone
+              ? { top: 'calc(var(--mobile-top) + 52px)', left: phone === 'landscape' ? 62 : 6 }
+              : { bottom: 12, left: 112 }
+          }
+        >
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-pressed={touchDragMode === 'pan'}
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
+                toggleTouchDragMode();
+              }}
+              title={touchDragMode === 'pan' ? '1 dedo: Mover vista (tocá para Girar)' : '1 dedo: Girar vista (tocá para Mover)'}
+              aria-label={touchDragMode === 'pan' ? 'Cambiar 1 dedo a Girar' : 'Cambiar 1 dedo a Mover'}
+              className={`h-9 px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1 shadow-lg active:scale-95 transition-colors ${
+                touchDragMode === 'pan'
+                  ? 'bg-amber-500 border-amber-200 text-slate-950'
+                  : 'bg-[#1e2632]/90 border-[#3a4150] text-slate-100'
+              }`}
+            >
+              {touchDragMode === 'pan' ? <Hand size={15} /> : <Rotate3d size={15} />}
+              <span>{touchDragMode === 'pan' ? 'Mover' : 'Girar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
+                usePipingStore.getState().frameAll();
+              }}
+              title="Encuadrar todo el modelo"
+              aria-label="Encuadrar todo el modelo"
+              className="w-9 h-9 rounded-full bg-[#1e2632]/90 border border-[#3a4150] text-slate-100 flex items-center justify-center shadow-lg active:bg-[#0696d7]"
+            >
+              <Maximize2 size={15} />
+            </button>
+          </div>
+          {graph.components.size > 0 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => walkSpool(-1)}
+                title="Ir a la pieza anterior del spool"
+                aria-label="Pieza anterior del spool"
+                className="w-9 h-9 rounded-full bg-[#1e2632]/90 border border-[#3a4150] text-slate-100 flex items-center justify-center shadow-lg active:bg-[#0696d7]"
+              >
+                <ChevronLeft size={17} />
+              </button>
+              <button
+                type="button"
+                onClick={focusActiveNode}
+                title="Acercar a la pieza o boca activa"
+                aria-label="Acercar a la pieza o boca activa"
+                className="w-9 h-9 rounded-full bg-[#1e2632]/90 border border-[#3a4150] text-[#38bdf8] flex items-center justify-center shadow-lg active:bg-[#0696d7] active:text-white"
+              >
+                <Crosshair size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => walkSpool(1)}
+                title="Ir a la pieza siguiente del spool"
+                aria-label="Pieza siguiente del spool"
+                className="w-9 h-9 rounded-full bg-[#1e2632]/90 border border-[#3a4150] text-slate-100 flex items-center justify-center shadow-lg active:bg-[#0696d7]"
+              >
+                <ChevronRight size={17} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {!(phone && multiMode) && (
         <ViewCube
           ref={cubeRef}

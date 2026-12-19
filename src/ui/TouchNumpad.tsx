@@ -7,7 +7,7 @@ import { usePipingStore } from '../store/usePipingStore';
 import { FloatingPalette } from './FloatingPalette';
 import { usePhoneLayout, vibrate } from './useIsPhone';
 
-const PRESETS = ['250', '500', '1000', '1500', '3000', '6000'];
+const PRESETS = ['500', '1000', '3000', '6000', '10000', '12000'];
 const TURN_ANGLES = [15, 22.5, 30, 45, 60];
 const SLOPES = [0.5, 1, 2, 5];
 type Tool = 'angle' | 'slope' | 'offset' | 'elev' | 'coord';
@@ -170,7 +170,7 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
   );
 
   const lengthBar = (
-    <div data-tour="length" className="w-full flex items-center justify-between gap-1.5 p-1.5 bg-[#111419] rounded-lg border border-[#343b48]">
+    <div data-tour="length" className="w-full flex items-center justify-between gap-1 p-1.5 bg-[#111419] rounded-lg border border-[#343b48]">
       <div className="flex items-center gap-1 flex-1 min-w-0">
         <input
           type="number"
@@ -180,13 +180,17 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleApply();
           }}
-          className={`${tall} min-w-0 w-full max-w-[8rem] px-2 rounded bg-[#1b1f26] border border-[#38bdf8]/60 text-lg font-mono font-black text-[#38bdf8] focus:outline-none focus:border-[#38bdf8]`}
+          className={`${tall} min-w-0 w-full max-w-[6.5rem] px-1.5 rounded bg-[#1b1f26] border border-[#38bdf8]/60 text-base sm:text-lg font-mono font-black text-[#38bdf8] focus:outline-none focus:border-[#38bdf8]`}
           placeholder="1000"
           aria-label="Largo del tramo en milímetros"
         />
-        <span className="text-[11px] font-mono font-bold text-slate-400">mm</span>
+        <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">mm</span>
       </div>
-      {[100, 500].map((n) => (
+      {[
+        { n: 100, label: '+100' },
+        { n: 500, label: '+500' },
+        { n: 1000, label: '+1m' }
+      ].map(({ n, label }) => (
         <button
           key={n}
           type="button"
@@ -194,15 +198,15 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
             vibrate(12);
             quickAdd(n);
           }}
-          className={`${tall} px-2 rounded bg-[#252a34] border border-[#3a4150] text-[11px] font-mono font-bold text-cyan-300 active:scale-95 shrink-0`}
+          className={`${tall} px-1.5 sm:px-2 rounded bg-[#252a34] border border-[#3a4150] text-[10px] sm:text-[11px] font-mono font-bold text-cyan-300 active:scale-95 shrink-0`}
         >
-          +{n}
+          {label}
         </button>
       ))}
       <button
         type="button"
         onClick={handleApply}
-        className={`${tall} px-3.5 rounded-lg bg-[#0696d7] hover:bg-[#0582ba] text-white font-black text-xs tracking-wide shadow-lg shadow-[#0696d7]/30 active:scale-95 transition-all border border-[#38bdf8] shrink-0`}
+        className={`${tall} px-2.5 sm:px-3.5 rounded-lg bg-[#0696d7] hover:bg-[#0582ba] text-white font-black text-xs tracking-wide shadow-lg shadow-[#0696d7]/30 active:scale-95 transition-all border border-[#38bdf8] shrink-0`}
         title="Trazar cañería o giro en la boca activa (ENTER)"
       >
         TRAZAR
@@ -299,7 +303,7 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
             numpadValue === preset ? 'bg-[#0696d7] text-white border-[#38bdf8]' : 'bg-[#222630] text-slate-300 border-[#343b48]'
           }`}
         >
-          {preset}
+          {Number(preset) >= 6000 ? `${Number(preset) / 1000}m` : preset}
         </button>
       ))}
     </div>

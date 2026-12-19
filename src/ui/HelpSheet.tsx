@@ -12,10 +12,11 @@ const TOUCH: HelpGroup[] = [
   {
     title: 'Mover la vista',
     rows: [
-      ['Arrastrar con un dedo', 'Gira el modelo.'],
-      ['Dos dedos', 'Pellizcar acerca o aleja; arrastrar los dos corre la vista.'],
-      ['Doble toque en una pieza', 'La encuadra. En el fondo, encuadra todo el modelo.'],
-      ['Cubo de arriba a la derecha', 'Cada cara lleva a su vista; la casita vuelve a la isométrica.']
+      ['Botón Girar / Mover', 'Cambia el arrastre con 1 dedo entre girar el modelo y desplazar la vista.'],
+      ['Botones ◀ / 🎯 / ▶', 'Saltan pieza por pieza a lo largo del spool (caños, codos, válvulas) y acercan a la pieza o boca activa.'],
+      ['Dos dedos', 'Pellizcar acerca o aleja hacia el punto entre tus dedos; arrastrar los dos corre la vista 1:1.'],
+      ['Doble toque en una pieza', 'En caños largos acerca al punto tocado; un segundo doble toque encuadra el caño entero. En el fondo, encuadra todo el modelo.'],
+      ['Cubo de arriba a la derecha', 'Cada cara gira a su vista sin perder tu zoom; la casita vuelve a la isométrica encuadrando todo.']
     ]
   },
   {
@@ -75,9 +76,10 @@ const MOUSE: HelpGroup[] = [
   {
     title: 'Mover la vista',
     rows: [
-      ['Arrastrar', 'Gira el modelo.'],
-      ['Rueda', 'Acerca o aleja.'],
-      ['Doble clic en una pieza', 'La encuadra. En el fondo, encuadra todo el modelo.'],
+      ['Arrastrar / Shift o botón medio', 'Gira el modelo; con Shift, botón medio o el botón Mover desplaza la vista.'],
+      ['Rueda', 'Acerca o aleja hacia el cursor.'],
+      ['Botones ◀ / 🎯 / ▶', 'Recorren el spool pieza por pieza y acercan a la pieza o boca activa.'],
+      ['Doble clic en una pieza', 'En caños largos acerca al punto clicado; en el fondo, encuadra todo el modelo.'],
       ['Cubo de vistas', 'Cada cara lleva a su vista; la casita vuelve a la isométrica.']
     ]
   },

@@ -9,7 +9,8 @@ import {
   ComponentType,
   NippleEndFinish,
   PcfSourceLine,
-  Port
+  Port,
+  SerializedGraphState
 } from '../../types/piping';
 import {
   PcfBlock,
@@ -71,6 +72,80 @@ export interface PcfImportResult {
   /** Bloques que no son piezas (WELD, GASKET, SUPPORT...) y no se importaron */
   skipped: Record<string, number>;
   warnings: string[];
+}
+
+export interface PcfBatchFile {
+  name: string;
+  content: string;
+}
+
+export interface PcfBatchImportOptions {
+  baseGraph?: PipingGraph | null;
+  specReader?: SpecDatabaseReader | null;
+  activeSpec?: string;
+  connectionRules?: ConnectionRule[];
+}
+
+export interface PcfBatchImportResult {
+  graph: PipingGraph;
+  /** Estado serializado que contiene únicamente las piezas y juntas nuevas agregadas en este lote */
+  addedState: SerializedGraphState;
+  importedFiles: { name: string; lineReference: string; componentCount: number; pipeCount: number }[];
+  duplicateSkippedCount: number;
+  totalComponentsAdded: number;
+  totalPipesAdded: number;
+  skipped: Record<string, number>;
+  warnings: string[];
+}
+
+const DUP_POS_TOL = 0.5;
+
+const cleanFileBase = (name: string) => name.replace(/\.[^.]+$/, '').trim();
+
+function commonPrefix(strings: string[]): string {
+  if (!strings.length) return '';
+  let prefix = strings[0];
+  for (let i = 1; i < strings.length; i++) {
+    while (!strings[i].startsWith(prefix) && prefix.length > 0) {
+      prefix = prefix.slice(0, -1);
+    }
+  }
+  return prefix.replace(/[\s_.-]+$/, '').trim();
+}
+
+function isExactDuplicateComponent(candidate: Component, existing: Iterable<Component>): boolean {
+  if (candidate.ports.length === 0) return false;
+  for (const e of existing) {
+    if (e.type !== candidate.type || e.ports.length !== candidate.ports.length) continue;
+    if (candidate.ports.length === 1) {
+      if (
+        candidate.ports[0].position.distanceTo(e.ports[0].position) <= DUP_POS_TOL &&
+        candidate.ports[0].direction.dot(e.ports[0].direction) > 0.98
+      ) {
+        return true;
+      }
+      continue;
+    }
+    const used = new Set<number>();
+    let allMatched = true;
+    for (const cp of candidate.ports) {
+      let matched = false;
+      for (let j = 0; j < e.ports.length; j++) {
+        if (used.has(j)) continue;
+        if (cp.position.distanceTo(e.ports[j].position) <= DUP_POS_TOL) {
+          used.add(j);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        allMatched = false;
+        break;
+      }
+    }
+    if (allMatched) return true;
+  }
+  return false;
 }
 
 function readPoint(line: PcfBlock['lines'][number], lineIndex: number, units: 'INCH' | 'MM'): GeoPoint | null {
@@ -155,7 +230,8 @@ export class PcfImporter {
     }
 
     const headerSpec = doc.headerSpec || activeSpec;
-    const lineRef = doc.pipelineReference || `100-${headerSpec}`;
+    const fallbackRef = options.sourceName ? cleanFileBase(options.sourceName) : '';
+    const lineRef = doc.pipelineReference || fallbackRef || `100-${headerSpec}`;
     const firstNd = parsed.find((p) => p.ends[0]?.bore)?.ends[0].bore ?? 2;
     const graph = new PipingGraph(headerSpec, firstNd, 'SCH 40');
     graph.activeLineNumber = lineRef;
@@ -164,7 +240,14 @@ export class PcfImporter {
       header: doc.header,
       boreUnits: doc.boreUnits,
       sourceName: options.sourceName,
-      skipped: Object.keys(skipped).length ? skipped : undefined
+      skipped: Object.keys(skipped).length ? skipped : undefined,
+      lineHeaders: {
+        [lineRef]: {
+          header: doc.header,
+          boreUnits: doc.boreUnits,
+          sourceName: options.sourceName
+        }
+      }
     };
     if (doc.coordUnits !== 'MM') warnings.push('El PCF usa coordenadas en pulgadas: la app trabaja en mm.');
 
@@ -447,8 +530,251 @@ export class PcfImporter {
     return p1.lerp(p2, 0.5);
   }
 
+  /** Nombre sugerido para un proyecto creado a partir de uno o varios archivos PCF */
+  public static extractSuggestedProjectName(files: PcfBatchFile[]): string {
+    if (!files.length) return 'Proyecto PCF';
+    if (files.length === 1) return cleanFileBase(files[0].name) || 'Proyecto PCF';
+
+    for (const f of files) {
+      const m = /^\s*PROJECT-IDENTIFIER\s+(.+)$/m.exec(f.content);
+      const id = m?.[1]?.trim();
+      if (id && id !== 'ACHERO_PLANT_3D') return id;
+    }
+    const bases = files.map((f) => cleanFileBase(f.name)).filter(Boolean);
+    const pref = commonPrefix(bases);
+    if (pref.length >= 3) return pref;
+    return `${bases[0] || 'PCF'} + ${files.length - 1} PCF`;
+  }
+
+  /** Vista previa rápida de archivo → PIPELINE-REFERENCE para mostrar en el diálogo de importación */
+  public static extractLinePreview(files: PcfBatchFile[]): { fileName: string; lineRef: string }[] {
+    return files.map((f) => {
+      const m = /^\s*PIPELINE-REFERENCE\s+(.+)$/m.exec(f.content);
+      const ref = m?.[1]?.trim() || cleanFileBase(f.name) || f.name;
+      return { fileName: f.name, lineRef: ref };
+    });
+  }
+
+  /**
+   * Importa uno o varios archivos PCF juntos en un mismo grafo, opcionalmente integrándolos
+   * sobre un proyecto activo existente sin pisar lo que ya estaba cargado.
+   */
+  public static importBatch(files: PcfBatchFile[], options: PcfBatchImportOptions = {}): PcfBatchImportResult {
+    const warnings: string[] = [];
+    const skipped: Record<string, number> = {};
+    const importedFiles: PcfBatchImportResult['importedFiles'] = [];
+    const addedCompIds = new Set<string>();
+    let duplicateSkippedCount = 0;
+    let totalComponentsAdded = 0;
+    let totalPipesAdded = 0;
+
+    let graph: PipingGraph | null = null;
+    const baseHasComponents = Boolean(options.baseGraph && options.baseGraph.components.size > 0);
+    if (baseHasComponents && options.baseGraph) {
+      const clone = new PipingGraph(options.baseGraph.activeSpec, options.baseGraph.currentNominalDiameter, options.baseGraph.currentSchedule);
+      clone.connectionRules = options.connectionRules ?? options.baseGraph.connectionRules;
+      clone.deserialize(options.baseGraph.serialize());
+      // Proteger el número de línea de piezas trazadas a mano antes de integrar nuevas líneas PCF
+      for (const comp of clone.components.values()) {
+        if (!comp.parameters.lineNumber && clone.activeLineNumber) {
+          comp.parameters.lineNumber = clone.activeLineNumber;
+        }
+      }
+      graph = clone;
+    }
+
+    const usedCompIds = new Set<string>(graph ? graph.components.keys() : []);
+    const usedPortIds = new Set<string>(graph ? graph.ports.keys() : []);
+    const usedJointIds = new Set<string>(graph ? graph.joints.keys() : []);
+
+    for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
+      const file = files[fileIdx];
+      const single = PcfImporter.importFromPcf(
+        file.content,
+        options.specReader,
+        options.activeSpec ?? (graph?.activeSpec || 'CS150'),
+        {
+          connectionRules: options.connectionRules ?? graph?.connectionRules,
+          sourceName: file.name
+        }
+      );
+
+      for (const [k, v] of Object.entries(single.skipped)) skipped[k] = (skipped[k] ?? 0) + v;
+      for (const w of single.warnings) warnings.push(files.length > 1 ? `[${file.name}] ${w}` : w);
+
+      if (single.componentCount === 0) {
+        warnings.push(`"${file.name}" no tiene piezas de PCF que se puedan leer.`);
+        continue;
+      }
+
+      if (!graph) {
+        graph = new PipingGraph(single.graph.activeSpec, single.graph.currentNominalDiameter, single.graph.currentSchedule);
+        graph.activeLineNumber = single.lineReference;
+        graph.connectionRules = options.connectionRules ?? single.graph.connectionRules;
+        graph.pcfInfo = {
+          header: single.graph.pcfInfo?.header ?? [],
+          boreUnits: single.graph.pcfInfo?.boreUnits ?? 'INCH',
+          sourceName: file.name,
+          lineHeaders: { ...(single.graph.pcfInfo?.lineHeaders ?? {}) }
+        };
+        if (options.baseGraph && options.baseGraph.supports.size > 0) {
+          for (const [sid, s] of options.baseGraph.supports) graph.supports.set(sid, s);
+        }
+      } else {
+        if (!graph.pcfInfo) {
+          graph.pcfInfo = {
+            header: single.graph.pcfInfo?.header ?? [],
+            boreUnits: single.graph.pcfInfo?.boreUnits ?? 'INCH',
+            sourceName: file.name,
+            lineHeaders: {}
+          };
+        }
+        graph.pcfInfo.lineHeaders = {
+          ...(graph.pcfInfo.lineHeaders ?? {}),
+          ...(single.graph.pcfInfo?.lineHeaders ?? {})
+        };
+      }
+
+      const compIdMap = new Map<string, string>();
+      const portIdMap = new Map<string, string>();
+      const existingList = Array.from(graph.components.values());
+      let addedInFile = 0;
+      let pipesInFile = 0;
+
+      for (const comp of single.graph.components.values()) {
+        if (isExactDuplicateComponent(comp, existingList)) {
+          duplicateSkippedCount++;
+          continue;
+        }
+
+        let compId = comp.id;
+        if (usedCompIds.has(compId)) {
+          compId = `${comp.type.toLowerCase()}_b${fileIdx}_${Math.random().toString(36).slice(2, 7)}`;
+        }
+        usedCompIds.add(compId);
+        compIdMap.set(comp.id, compId);
+
+        const nextPorts: Port[] = comp.ports.map((p, k) => {
+          let portId = p.id;
+          if (usedPortIds.has(portId)) portId = `${compId}_p${k + 1}`;
+          usedPortIds.add(portId);
+          portIdMap.set(p.id, portId);
+          return {
+            ...p,
+            id: portId,
+            componentId: compId,
+            position: p.position.clone(),
+            direction: p.direction.clone(),
+            connectedJointId: undefined
+          };
+        });
+
+        const clonedComp: Component = {
+          ...comp,
+          id: compId,
+          ports: nextPorts,
+          centerline: comp.centerline.map((pt) => pt.clone()),
+          parameters: {
+            ...comp.parameters,
+            lineNumber: comp.parameters.lineNumber || single.lineReference
+          }
+        };
+
+        graph.addComponent(clonedComp);
+        existingList.push(clonedComp);
+        addedCompIds.add(compId);
+        addedInFile++;
+        totalComponentsAdded++;
+        if (clonedComp.type === 'PIPE') {
+          pipesInFile++;
+          totalPipesAdded++;
+        }
+      }
+
+      // Copiar juntas internas cuyos dos componentes fueron incorporados
+      for (const joint of single.graph.joints.values()) {
+        const mappedA = portIdMap.get(joint.portAId);
+        const mappedB = portIdMap.get(joint.portBId);
+        if (!mappedA || !mappedB) continue;
+        const pA = graph.ports.get(mappedA);
+        const pB = graph.ports.get(mappedB);
+        if (!pA || !pB || pA.connectedJointId || pB.connectedJointId) continue;
+        let jointId = joint.id;
+        if (usedJointIds.has(jointId)) jointId = `jnt_b${fileIdx}_${Math.random().toString(36).slice(2, 8)}`;
+        usedJointIds.add(jointId);
+        graph.joints.set(jointId, {
+          ...joint,
+          id: jointId,
+          portAId: mappedA,
+          portBId: mappedB,
+          position: joint.position.clone()
+        });
+        pA.connectedJointId = jointId;
+        pB.connectedJointId = jointId;
+      }
+
+      importedFiles.push({
+        name: file.name,
+        lineReference: single.lineReference,
+        componentCount: addedInFile,
+        pipeCount: pipesInFile
+      });
+    }
+
+    if (!graph) {
+      const empty = new PipingGraph(options.activeSpec || 'CS150', 2, 'SCH 40');
+      if (options.connectionRules) empty.connectionRules = options.connectionRules;
+      return {
+        graph: empty,
+        addedState: empty.serialize(),
+        importedFiles,
+        duplicateSkippedCount,
+        totalComponentsAdded,
+        totalPipesAdded,
+        skipped,
+        warnings
+      };
+    }
+
+    if (graph.pcfInfo) {
+      graph.pcfInfo.skipped = Object.keys(skipped).length ? skipped : undefined;
+    }
+
+    // Coser bocas coincidentes entre distintos archivos PCF o con el proyecto activo
+    PcfImporter.connectCoincidentPorts(graph);
+
+    const fullSerialized = graph.serialize();
+    const addedComponents: SerializedGraphState['components'] = {};
+    for (const id of addedCompIds) {
+      if (fullSerialized.components[id]) addedComponents[id] = fullSerialized.components[id];
+    }
+    const addedJoints: SerializedGraphState['joints'] = {};
+    for (const [jid, j] of Object.entries(fullSerialized.joints)) {
+      const compA = graph.ports.get(j.portAId)?.componentId;
+      const compB = graph.ports.get(j.portBId)?.componentId;
+      if ((compA && addedCompIds.has(compA)) || (compB && addedCompIds.has(compB))) {
+        addedJoints[jid] = j;
+      }
+    }
+
+    return {
+      graph,
+      addedState: {
+        ...fullSerialized,
+        components: addedComponents,
+        joints: addedJoints
+      },
+      importedFiles,
+      duplicateSkippedCount,
+      totalComponentsAdded,
+      totalPipesAdded,
+      skipped,
+      warnings
+    };
+  }
+
   /** Une los puertos que coinciden en posición y están enfrentados, con la regla de Plant */
-  private static connectCoincidentPorts(graph: PipingGraph): void {
+  public static connectCoincidentPorts(graph: PipingGraph): void {
     const ports = Array.from(graph.ports.values());
     for (let i = 0; i < ports.length; i++) {
       const a = ports[i];

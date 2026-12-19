@@ -12,6 +12,7 @@ import { ToolPaletteModal } from './ui/ToolPaletteModal';
 import { QuickToolPalette } from './ui/QuickToolPalette';
 import { PropertiesInspector } from './ui/PropertiesInspector';
 import { ProjectsModal } from './ui/ProjectsModal';
+import { PcfImportModal } from './ui/PcfImportModal';
 import { FieldModal } from './ui/FieldModal';
 import { PwaBanner } from './ui/PwaBanner';
 import { ContextDock } from './ui/ContextDock';
@@ -96,6 +97,7 @@ export default function App() {
       <BomModal />
       <SpoolsModal />
       <ProjectsModal />
+      <PcfImportModal />
       <FieldModal />
       <PwaBanner />
 

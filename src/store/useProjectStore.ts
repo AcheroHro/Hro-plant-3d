@@ -23,10 +23,18 @@ import { IncomingFile } from '../pwa/pwa';
 import { compressPhoto } from '../utils/photos';
 import { componentLabel } from '../core/field/changeLog';
 import { downloadFile } from '../utils/fileDownloader';
+import { PcfImporter } from '../core/importers/PcfImporter';
+
+export interface PendingPcfImport {
+  files: IncomingFile[];
+  suggestedName: string;
+  lines: { fileName: string; lineRef: string }[];
+}
 
 /**
- * Proyectos de campo guardados en el teléfono. Cada PCF que llega de Plant abre un proyecto
- * nuevo y queda como línea base: todo lo que se cambie después se registra contra ese PCF.
+ * Proyectos de campo guardados en el teléfono. Al cargar uno o varios PCF el usuario elige si
+ * crear un proyecto nuevo con todos juntos o integrarlos al proyecto activo; los cambios se
+ * comparan contra la línea base guardada.
  */
 interface ProjectState {
   projectId: string | null;
@@ -42,6 +50,8 @@ interface ProjectState {
   fieldTabRequest?: 'CAMBIOS' | 'NOTAS' | 'INFORME';
   /** Colorear en el visor lo que cambió en campo */
   fieldView: boolean;
+  /** Archivos PCF esperando confirmación del usuario: proyecto nuevo vs. integrar al activo */
+  pendingPcfImport: PendingPcfImport | null;
 
   attach: (rec: ProjectRecord | null) => void;
   refreshList: () => Promise<void>;
@@ -51,6 +61,8 @@ interface ProjectState {
   removeProject: (id: string) => Promise<void>;
   exportBundle: (id: string) => Promise<void>;
   importFiles: (files: IncomingFile[]) => Promise<void>;
+  cancelPendingPcfImport: () => void;
+  confirmPendingPcfImport: (mode: 'new' | 'integrate', customProjectName?: string) => Promise<void>;
   addNote: (text: string, photos: File[]) => Promise<void>;
   updateNote: (id: string, text: string) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
@@ -62,7 +74,6 @@ interface ProjectState {
 }
 
 const status = (msg: string) => usePipingStore.setState({ statusMessage: msg });
-const baseName = (f: string) => f.replace(/\.[^.]+$/, '');
 
 export const useProjectStore = create<ProjectState>((set, get) => ({
   projectId: null,
@@ -73,6 +84,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   isProjectsOpen: false,
   isFieldOpen: false,
   fieldView: false,
+  pendingPcfImport: null,
 
   attach: (rec) => {
     if (!rec) {
@@ -145,39 +157,147 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   importFiles: async (files) => {
-    let last: ProjectRecord | null = null;
-    const done: string[] = [];
+    let lastBundle: ProjectRecord | null = null;
+    const bundleNames: string[] = [];
+    const pcfFiles: IncomingFile[] = [];
+
     for (const f of files) {
       try {
         if (isProjectBundle(f.text)) {
           await flushPendingSave();
-          last = await importProjectBundle(f.text);
-          done.push(last.name);
+          lastBundle = await importProjectBundle(f.text);
+          bundleNames.push(lastBundle.name);
           continue;
         }
-        if (!/\.pcf$/i.test(f.name) && !/^\s*(PIPELINE-REFERENCE|END-POINT)/m.test(f.text)) {
+        if (!/\.pcf$/i.test(f.name) && !/^\s*(PIPELINE-REFERENCE|END-POINT)\b/m.test(f.text)) {
           status(`"${f.name}" no parece un PCF.`);
           continue;
         }
-        await flushPendingSave();
-        const state = usePipingStore.getState().importPcfFile(f.text, f.name);
-        if (!state) continue;
-        const msg = usePipingStore.getState().statusMessage;
-        last = await createProject({ name: baseName(f.name), state, baseline: state, sourceName: f.name });
-        get().attach(last);
-        done.push(last.name);
-        status(`Proyecto "${last.name}" creado. ${msg}`);
+        pcfFiles.push(f);
       } catch (err) {
         status(`No se pudo abrir "${f.name}": ${(err as Error).message}`);
       }
     }
-    // Si llegaron varios, queda abierto el último
-    if (last && files.length > 1) {
-      await get().openProject(last.id);
-      status(`${done.length} proyectos abiertos: ${done.join(', ')}. Elegí cuál ver en Proyectos.`);
-    } else if (last && isProjectBundle(files[0].text)) {
-      await get().openProject(last.id);
+
+    if (lastBundle) {
+      await get().openProject(lastBundle.id);
+      if (bundleNames.length > 1) {
+        status(`${bundleNames.length} proyectos abiertos: ${bundleNames.join(', ')}. Elegí cuál ver en Proyectos.`);
+      }
+      await get().refreshList();
     }
+
+    if (pcfFiles.length > 0) {
+      const batchPreview = pcfFiles.map((f) => ({ name: f.name, content: f.text }));
+      set({
+        pendingPcfImport: {
+          files: pcfFiles,
+          suggestedName: PcfImporter.extractSuggestedProjectName(batchPreview),
+          lines: PcfImporter.extractLinePreview(batchPreview)
+        }
+      });
+    }
+  },
+
+  cancelPendingPcfImport: () => set({ pendingPcfImport: null }),
+
+  confirmPendingPcfImport: async (mode, customProjectName) => {
+    const pending = get().pendingPcfImport;
+    if (!pending) return;
+    set({ pendingPcfImport: null });
+
+    await flushPendingSave();
+    const pipe = usePipingStore.getState();
+    const batchFiles = pending.files.map((f) => ({ name: f.name, content: f.text }));
+    const sourceLabel =
+      pending.files.length === 1
+        ? pending.files[0].name
+        : `${pending.files.length} PCF (${pending.files.slice(0, 3).map((f) => f.name).join(', ')}${pending.files.length > 3 ? '…' : ''})`;
+
+    if (mode === 'new') {
+      let previewBatch;
+      try {
+        previewBatch = PcfImporter.importBatch(batchFiles, {
+          baseGraph: null,
+          specReader: pipe.specReader,
+          activeSpec: pipe.specCode,
+          connectionRules: pipe.graph.connectionRules
+        });
+      } catch (err) {
+        status(`No se pudo importar el PCF: ${(err as Error).message}`);
+        return;
+      }
+      if (previewBatch.totalComponentsAdded === 0) {
+        status(
+          pending.files.length === 1
+            ? `"${pending.files[0].name}" no tiene piezas de PCF que se puedan leer.`
+            : 'Los archivos seleccionados no tienen piezas de PCF que se puedan leer.'
+        );
+        return;
+      }
+      const name = customProjectName?.trim() || pending.suggestedName || 'Proyecto PCF';
+      const state = previewBatch.graph.serialize();
+      const rec = await createProject({ name, state, baseline: state, sourceName: sourceLabel });
+      // Attach antes de cambiar graph: así CanvasViewer carga DXF y equipos del proyecto nuevo
+      get().attach(rec);
+      set({ isProjectsOpen: false });
+      usePipingStore.getState().applyPcfBatchResult(previewBatch, 'replace');
+      const msg = usePipingStore.getState().statusMessage;
+      status(`Proyecto "${rec.name}" creado. ${msg}`);
+      await get().refreshList();
+      return;
+    }
+
+    // mode === 'integrate'
+    const wasEmpty = pipe.graph.components.size === 0;
+    const oldBaseline = get().baseline;
+    const oldSource = get().sourceName;
+    const batch = pipe.importPcfBatch(batchFiles, 'integrate');
+    if (!batch) return;
+
+    await flushPendingSave();
+    const state = batch.graph.serialize();
+    const now = Date.now();
+    let projectId = get().projectId;
+
+    if (!projectId) {
+      const name = customProjectName?.trim() || pending.suggestedName || 'Proyecto PCF';
+      const rec = await createProject({ name, state, baseline: wasEmpty ? state : null, sourceName: sourceLabel });
+      get().attach(rec);
+      projectId = rec.id;
+      set({ isProjectsOpen: false });
+      await get().refreshList();
+      return;
+    }
+
+    let nextBaseline: SerializedGraphState | null = oldBaseline;
+    let nextBaselineAt = get().baselineAt;
+    if (wasEmpty && !oldBaseline) {
+      nextBaseline = state;
+      nextBaselineAt = now;
+    } else if (oldBaseline) {
+      nextBaseline = {
+        ...oldBaseline,
+        components: { ...oldBaseline.components, ...batch.addedState.components },
+        joints: { ...oldBaseline.joints, ...batch.addedState.joints }
+      };
+      nextBaselineAt = nextBaselineAt ?? now;
+    }
+
+    const nextSource = oldSource ? `${oldSource} + ${sourceLabel}` : sourceLabel;
+    await updateProject(projectId, {
+      state,
+      specName: state.activeSpec,
+      baseline: nextBaseline,
+      baselineAt: nextBaselineAt,
+      sourceName: nextSource
+    });
+    set({
+      baseline: nextBaseline,
+      baselineAt: nextBaselineAt,
+      sourceName: nextSource,
+      isProjectsOpen: false
+    });
     await get().refreshList();
   },
 

@@ -217,6 +217,10 @@ interface UiConfigState {
   dockCollapsed: boolean;
   setDockCollapsed: (collapsed: boolean) => void;
   toggleDockCollapsed: () => void;
+  /** Modo del gesto con 1 dedo en el visor: orbitar o desplazar (pan) */
+  touchDragMode: 'orbit' | 'pan';
+  setTouchDragMode: (mode: 'orbit' | 'pan') => void;
+  toggleTouchDragMode: () => void;
   /** Lista de avisos de la revisión del modelo */
   issuesOpen: boolean;
   /** Paso del recorrido guiado, o null si no está en curso */
@@ -446,6 +450,9 @@ export const useUiConfigStore = create<UiConfigState>((set, get) => {
     dockCollapsed: false,
     setDockCollapsed: (collapsed) => set({ dockCollapsed: collapsed }),
     toggleDockCollapsed: () => set((s) => ({ dockCollapsed: !s.dockCollapsed })),
+    touchDragMode: 'orbit',
+    setTouchDragMode: (mode) => set({ touchDragMode: mode }),
+    toggleTouchDragMode: () => set((s) => ({ touchDragMode: s.touchDragMode === 'orbit' ? 'pan' : 'orbit' })),
     issuesOpen: false,
     tourStep: null,
 

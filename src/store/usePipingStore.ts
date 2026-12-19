@@ -18,7 +18,7 @@ import { saveGraphToIndexedDb, loadActiveProject, ProjectRecord } from '../persi
 import { detectPipingCollisions } from '../viewport/collision/collisionDetector';
 import { calculateElbowPlacement } from '../core/math/elbowSolver';
 import { SerializedGraphState, FieldWeldKind, Component, ComponentType, NippleEndFinish, Port, SpecFitting, SupportKind, SupportMark } from '../types/piping';
-import { PcfImporter } from '../core/importers/PcfImporter';
+import { PcfBatchImportResult, PcfImporter } from '../core/importers/PcfImporter';
 import { moveSupportTo } from '../core/graph/supportDimensions';
 import { applyElevation, planElevation } from '../core/graph/elevation';
 import { RoutePlan, planConnectionRoutes } from '../core/routing/connectRoutes';
@@ -273,6 +273,10 @@ export interface PipingState {
   loadSpecFiles: (files: File[]) => Promise<void>;
   setPreferredFamily: (category: PartCategory, familyId: string | null) => void;
   loadBuiltInSpec: (specName: string) => Promise<void>;
+  /** Importa uno o varios PCF juntos: reemplazando el modelo o integrándolos al proyecto activo */
+  importPcfBatch: (files: { name: string; content: string }[], mode: 'replace' | 'integrate') => PcfBatchImportResult | null;
+  /** Aplica al visor el resultado ya procesado de PcfImporter.importBatch (evita parsear dos veces) */
+  applyPcfBatchResult: (batch: PcfBatchImportResult, mode: 'replace' | 'integrate') => void;
   /** Importa un PCF en el modelo; devuelve el estado importado (el guardado lo hace el proyecto) */
   importPcfFile: (content: string, fileName: string) => SerializedGraphState | null;
 }
@@ -1521,54 +1525,98 @@ export const usePipingStore = create<PipingState>((set, get) => {
       set({ lineNumber: tag, statusMessage: `Línea activa: ${tag}` });
     },
 
-    importPcfFile: (content, fileName) => {
-      try {
-        pushUndoSnapshot();
-        const { specReader, specCode } = get();
-        const {
-          graph: importedGraph,
-          componentCount,
-          pipeCount,
-          lineReference,
-          skipped,
-          warnings
-        } = PcfImporter.importFromPcf(content, specReader, specCode, {
-          connectionRules: get().graph.connectionRules,
-          sourceName: fileName
-        });
-        if (componentCount === 0) {
-          set({ statusMessage: `"${fileName}" no tiene piezas de PCF que se puedan leer.` });
-          return null;
-        }
+    applyPcfBatchResult: (batch, mode) => {
+      const importedGraph = batch.graph;
+      const openPorts = importedGraph.getOpenPorts();
+      const lastPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
+      const collisions = detectPipingCollisions(importedGraph);
+      const importedLines = new Set(batch.importedFiles.map((f) => f.lineReference));
+
+      if (mode === 'integrate') {
+        if (batch.totalComponentsAdded > 0) pushUndoSnapshot();
+        saveGraphToIndexedDb(importedGraph.serialize());
+      } else {
         undoSnapshots = [];
         redoSnapshots = [];
-        const openPorts = importedGraph.getOpenPorts();
-        const lastPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
-        const collisions = detectPipingCollisions(importedGraph);
+      }
 
-        set({
-          graph: importedGraph,
-          lineNumber: lineReference,
-          selectedPortId: lastPort ? lastPort.id : null,
+      const nextHidden = new Set(get().hiddenLines);
+      if (mode === 'replace') nextHidden.clear();
+      else {
+        for (const l of importedLines) nextHidden.delete(l);
+      }
+
+      const fileCount = batch.importedFiles.length;
+      const lineList = batch.importedFiles.map((f) => f.lineReference).filter(Boolean);
+      const lineSummary =
+        lineList.length === 1
+          ? `línea ${lineList[0]}`
+          : lineList.length > 1
+            ? `${lineList.length} líneas (${lineList.slice(0, 4).join(', ')}${lineList.length > 4 ? '…' : ''})`
+            : '';
+      const dupMsg =
+        batch.duplicateSkippedCount > 0
+          ? ` ${batch.duplicateSkippedCount} pieza${batch.duplicateSkippedCount > 1 ? 's' : ''} repetida${batch.duplicateSkippedCount > 1 ? 's' : ''} omitida${batch.duplicateSkippedCount > 1 ? 's' : ''}.`
+          : '';
+      const skippedMsg = Object.keys(batch.skipped).length
+        ? ` Omitidos (Plant los regenera): ${Object.entries(batch.skipped).map(([k, n]) => `${n} ${k}`).join(', ')}.`
+        : '';
+      const warnMsg = batch.warnings.length ? ` Avisos: ${batch.warnings.slice(0, 3).join(' ')}${batch.warnings.length > 3 ? '…' : ''}` : '';
+
+      const statusMessage =
+        mode === 'integrate'
+          ? `Integrados ${fileCount} PCF (+${batch.totalComponentsAdded} piezas, ${batch.totalPipesAdded} caños${lineSummary ? `, ${lineSummary}` : ''}).${dupMsg}${skippedMsg}${warnMsg}`
+          : fileCount === 1
+            ? `"${batch.importedFiles[0].name}" cargado (${batch.totalComponentsAdded} piezas, ${batch.totalPipesAdded} caños${lineSummary ? `, ${lineSummary}` : ''}, ${openPorts.length} bocas libres).${skippedMsg}${warnMsg}`
+            : `${fileCount} PCF cargados juntos (${batch.totalComponentsAdded} piezas, ${batch.totalPipesAdded} caños${lineSummary ? `, ${lineSummary}` : ''}, ${openPorts.length} bocas libres).${dupMsg}${skippedMsg}${warnMsg}`;
+
+      set({
+        graph: importedGraph,
+        lineNumber: importedGraph.activeLineNumber || get().lineNumber,
+        selectedPortId: lastPort ? lastPort.id : null,
         nominalDiameter: lastPort ? lastPort.nominalDiameter : get().nominalDiameter,
-          selectedComponentId: lastPort ? lastPort.componentId : null,
-          activeDirection: lastPort ? lastPort.direction.clone().normalize() : new THREE.Vector3(1, 0, 0),
-          collidingComponentIds: collisions.collidingComponentIds,
-          version: get().version + 1,
-          triggerFrameAll: get().triggerFrameAll + 1,
-          statusMessage: `"${fileName}" cargado (${componentCount} piezas, ${pipeCount} caños, línea ${lineReference}, ${openPorts.length} bocas libres).${
-            Object.keys(skipped).length
-              ? ` Omitidos (Plant los regenera): ${Object.entries(skipped).map(([k, n]) => `${n} ${k}`).join(', ')}.`
-              : ''
-          }${warnings.length ? ` Avisos: ${warnings.join(' ')}` : ''}`,
-          canUndo: false,
-          canRedo: false
+        selectedComponentId: lastPort ? lastPort.componentId : null,
+        selectedSupportId: null,
+        activeDirection: lastPort ? lastPort.direction.clone().normalize() : new THREE.Vector3(1, 0, 0),
+        collidingComponentIds: collisions.collidingComponentIds,
+        isolation: null,
+        hiddenLines: nextHidden,
+        sectionBox: null,
+        version: get().version + 1,
+        triggerFrameAll: get().triggerFrameAll + 1,
+        statusMessage,
+        ...(mode === 'replace' ? { canUndo: false, canRedo: false } : {})
+      });
+    },
+
+    importPcfBatch: (files, mode) => {
+      try {
+        const { specReader, specCode, graph } = get();
+        const batch = PcfImporter.importBatch(files, {
+          baseGraph: mode === 'integrate' ? graph : null,
+          specReader,
+          activeSpec: specCode,
+          connectionRules: graph.connectionRules
         });
-        return importedGraph.serialize();
+        if (batch.totalComponentsAdded === 0 && batch.duplicateSkippedCount === 0) {
+          const msg =
+            files.length === 1
+              ? `"${files[0].name}" no tiene piezas de PCF que se puedan leer.`
+              : 'Los archivos seleccionados no tienen piezas de PCF que se puedan leer.';
+          set({ statusMessage: msg });
+          return null;
+        }
+        get().applyPcfBatchResult(batch, mode);
+        return batch;
       } catch (e: unknown) {
         set({ statusMessage: `No se pudo importar el PCF: ${(e as Error).message}` });
         return null;
       }
+    },
+
+    importPcfFile: (content, fileName) => {
+      const batch = get().importPcfBatch([{ name: fileName, content }], 'replace');
+      return batch ? batch.graph.serialize() : null;
     },
 
     deleteSelectedComponent: () => {

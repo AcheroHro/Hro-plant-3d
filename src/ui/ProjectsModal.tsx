@@ -88,7 +88,7 @@ export const ProjectsModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
           {projects.length === 0 && (
             <p className="text-xs text-slate-400 text-center py-8">
-              Todavía no hay proyectos. Abrí un PCF exportado de Plant 3D: cada PCF queda como un proyecto y lo que cambies se compara contra él.
+              Todavía no hay proyectos. Abrí uno o varios PCF exportados de Plant 3D: podés juntarlos en un proyecto nuevo o integrarlos al proyecto activo.
             </p>
           )}
           {projects.map((p) => {

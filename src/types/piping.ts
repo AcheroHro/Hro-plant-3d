@@ -85,6 +85,13 @@ export interface PcfSourceBlock {
   lines: PcfSourceLine[];
 }
 
+/** Cabecera original de una línea importada desde un archivo PCF */
+export interface PcfLineHeaderInfo {
+  header: string[];
+  boreUnits: 'INCH' | 'MM';
+  sourceName?: string;
+}
+
 /** Datos del PCF importado que no son piezas (cabecera, unidades, fin de línea) */
 export interface PcfGraphInfo {
   header: string[];
@@ -92,6 +99,8 @@ export interface PcfGraphInfo {
   sourceName?: string;
   /** Bloques que no se importaron como piezas (WELD, SUPPORT...), por tipo */
   skipped?: Record<string, number>;
+  /** Cabeceras originales por número de línea (al combinar varios archivos PCF en el mismo proyecto) */
+  lineHeaders?: Record<string, PcfLineHeaderInfo>;
 }
 
 /**
