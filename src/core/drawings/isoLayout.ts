@@ -67,7 +67,10 @@ function skeleton(_graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[
     case 'CAP':
       return c.centerline[1] && p[0] ? [e(p[0], c.centerline[1])] : [];
     case 'FLANGE':
-      return p.length >= 2 ? [e(p[0], p[1], isCompactFlange(c) ? 10 : undefined)] : [];
+      return p.length >= 2 ? [e(p[0], p[1], isCompactFlange(c) ? 16 : undefined)] : [];
+    case 'VALVE':
+      // Siempre del mismo largo: el símbolo queda proporcionado y no se estira
+      return p.length >= 2 ? [e(p[0], p[1], 48)] : [];
     default:
       return p.length >= 2 ? [e(p[0], p[1])] : [];
   }

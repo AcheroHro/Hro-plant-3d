@@ -1,0 +1,168 @@
+import { Layer, Prim, Pt } from './sheet';
+import { Obb, add, len, mul, norm, obb, obbCorners, obbOverlap, segmentInObb, segmentsCross, sub } from './paperGeometry';
+
+export interface DrawArea {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** Cuánto molesta un texto encima de cada capa: tapar un caño es peor que cruzar una línea de cota */
+const TEXT_OVER: Partial<Record<Layer, number>> = {
+  PIPE: 90,
+  SYMBOL: 80,
+  WELD: 70,
+  FIELD: 80,
+  SUPPORT: 60,
+  DIM: 45,
+  TEXT: 45,
+  FADED: 14,
+  HATCH: 5
+};
+/** Cuánto molesta una línea (guía o cota) que cruza cada capa */
+const LINE_OVER: Partial<Record<Layer, number>> = {
+  PIPE: 9,
+  SYMBOL: 7,
+  WELD: 6,
+  FIELD: 7,
+  SUPPORT: 5,
+  DIM: 3,
+  TEXT: 5,
+  FADED: 1,
+  HATCH: 0.5
+};
+/** Texto sobre texto: solo si no queda ningún otro lugar */
+const TEXT_ON_TEXT = 2000;
+const LINE_ON_TEXT = 140;
+
+interface Obstacle {
+  a: Pt;
+  b: Pt;
+  layer: Layer;
+}
+
+export interface PlaceOptions {
+  /** Distancias a probar, del punto al borde de la caja (mm) */
+  gaps?: number[];
+  /** Dibujar línea guía cuando queda más lejos que esto (mm) */
+  leaderFrom?: number;
+  /** Ángulos preferidos primero (grados) */
+  prefer?: number[];
+}
+
+/** Hoja en construcción: guarda el dibujo y lo que ya está ocupado (textos y líneas) */
+export class SheetBuilder {
+  prims: Prim[] = [];
+  boxes: Obb[] = [];
+  private obstacles: Obstacle[] = [];
+  constructor(public width: number, public height: number, public area: DrawArea) {}
+
+  private block(a: Pt, b: Pt, layer: Layer) {
+    if (TEXT_OVER[layer] !== undefined) this.obstacles.push({ a, b, layer });
+  }
+
+  line(a: Pt, b: Pt, w: number, layer: Layer, dash = false) {
+    this.prims.push({ k: 'line', a, b, w, layer, dash });
+    this.block(a, b, layer);
+  }
+  poly(pts: Pt[], closed: boolean, w: number, layer: Layer, fill = false) {
+    this.prims.push({ k: 'poly', pts, closed, w, layer, fill });
+    const n = pts.length;
+    for (let i = 0; i < (closed ? n : n - 1); i++) this.block(pts[i], pts[(i + 1) % n], layer);
+  }
+  circle(c: Pt, r: number, w: number, layer: Layer, fill = false) {
+    this.prims.push({ k: 'circle', c, r, w, layer, fill });
+    // Los puntitos de las guías no estorban; los símbolos sí
+    if (r < 0.7 && layer === 'TEXT') return;
+    this.block([c[0] - r, c[1]], [c[0] + r, c[1]], layer);
+    this.block([c[0], c[1] - r], [c[0], c[1] + r], layer);
+  }
+  text(p: Pt, s: string, size: number, layer: Layer, opts: { angle?: number; align?: 'l' | 'c' | 'r'; bold?: boolean } = {}) {
+    if (!s) return;
+    this.prims.push({ k: 'text', p, s, size, layer, ...opts });
+  }
+  rect(x: number, y: number, w: number, h: number, lw: number, layer: Layer = 'TABLE') {
+    this.poly(
+      [
+        [x, y],
+        [x + w, y],
+        [x + w, y + h],
+        [x, y + h]
+      ],
+      true,
+      lw,
+      layer
+    );
+  }
+
+  inArea(box: Obb): boolean {
+    const { x0, y0, x1, y1 } = this.area;
+    return obbCorners(box).every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  }
+  reserve(box: Obb) {
+    this.boxes.push(box);
+  }
+
+  /** Cuánto molesta un texto en ese lugar (0 = libre; infinito = fuera del área de dibujo) */
+  textCost(box: Obb): number {
+    if (!this.inArea(box)) return Infinity;
+    let cost = 0;
+    for (const other of this.boxes) if (obbOverlap(other, box)) cost += TEXT_ON_TEXT;
+    for (const o of this.obstacles) if (segmentInObb(o.a, o.b, box) > 0) cost += TEXT_OVER[o.layer]!;
+    return cost;
+  }
+
+  /** Cuánto molesta una línea a-b: textos que tapa y dibujo que cruza */
+  lineCost(a: Pt, b: Pt, factor = 1): number {
+    let cost = 0;
+    for (const box of this.boxes) if (segmentInObb(a, b, box) > 0) cost += LINE_ON_TEXT;
+    for (const o of this.obstacles) if (segmentsCross(a, b, o.a, o.b)) cost += LINE_OVER[o.layer]! * factor;
+    return cost;
+  }
+
+  /**
+   * Busca el mejor lugar alrededor de `p` para una caja de medio ancho `hw` y medio alto `hh`:
+   * prueba en círculos cada vez más grandes y se queda con el que menos molesta. Siempre ubica
+   * la etiqueta (nunca la omite) y reserva su lugar.
+   */
+  place(p: Pt, hw: number, hh: number, opts: PlaceOptions = {}): { c: Pt; edge: Pt; leader: boolean } {
+    const gaps = opts.gaps ?? [2, 4, 7, 10, 14, 19, 25, 32, 40];
+    const leaderFrom = opts.leaderFrom ?? 3;
+    const prefer = opts.prefer ?? [];
+    const angles = [...prefer, ...Array.from({ length: 24 }, (_, i) => i * 15).filter((a) => !prefer.includes(a))];
+    const edgeOf = (c: Pt): Pt => [Math.max(c[0] - hw, Math.min(c[0] + hw, p[0])), Math.max(c[1] - hh, Math.min(c[1] + hh, p[1]))];
+    type Spot = { c: Pt; edge: Pt; leader: boolean; cost: number };
+    let best: Spot | undefined;
+    for (const gap of gaps) {
+      if (best && best.cost <= gap * 1.2) break;
+      for (const [i, deg] of angles.entries()) {
+        const u: Pt = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+        // Del centro al borde de la caja en esa dirección, más la separación
+        const reach = Math.min(hw / Math.max(Math.abs(u[0]), 1e-6), hh / Math.max(Math.abs(u[1]), 1e-6));
+        const c = add(p, mul(u, reach + gap));
+        let cost = gap * 1.2 + (prefer.length && i >= prefer.length ? 1.5 : 0);
+        if (best && cost >= best.cost) continue;
+        cost += this.textCost(obb(c, hw + 0.35, hh + 0.35));
+        if (best && cost >= best.cost) continue;
+        const edge = edgeOf(c);
+        const leader = gap >= leaderFrom;
+        if (leader) {
+          // La guía sale de la pieza: ahí no cuenta cruzarla
+          const d = norm(sub(edge, p));
+          const start = add(p, mul(d, Math.min(1.5, len(sub(edge, p)) / 2)));
+          cost += this.lineCost(start, edge);
+        }
+        if (!best || cost < best.cost) best = { c, edge, leader, cost };
+      }
+    }
+    if (!best) {
+      // Punto pegado al marco: adentro del área, lo más cerca posible
+      const { x0, y0, x1, y1 } = this.area;
+      const c: Pt = [Math.max(x0 + hw, Math.min(x1 - hw, p[0])), Math.max(y0 + hh, Math.min(y1 - hh, p[1]))];
+      best = { c, edge: edgeOf(c), leader: false, cost: 0 };
+    }
+    this.reserve(obb(best.c, hw + 0.35, hh + 0.35));
+    return best;
+  }
+}
