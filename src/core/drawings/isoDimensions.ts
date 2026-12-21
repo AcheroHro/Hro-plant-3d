@@ -220,8 +220,8 @@ function dimensionChain(b: SheetBuilder, axis: THREE.Vector3, pts: Pt[], t: numb
     const far = hasTotal && (i === 0 || i === pts.length - 1) ? offTotal : off;
     b.line(add(p, mul(u, 1.2)), add(p, mul(u, far + 1.3)), 0.13, 'DIM');
   });
-  for (let i = 0; i + 1 < pts.length; i++) dimLine(b, add(pts[i], s), add(pts[i + 1], s), u, 0.17);
-  if (hasTotal) dimLine(b, add(a, mul(u, offTotal)), add(z, mul(u, offTotal)), u, 0.2);
+  for (let i = 0; i + 1 < pts.length; i++) drawDimLine(b, add(pts[i], s), add(pts[i + 1], s), u, 0.17);
+  if (hasTotal) drawDimLine(b, add(a, mul(u, offTotal)), add(z, mul(u, offTotal)), u, 0.2);
   for (const tx of texts) {
     b.reserve(tx.box);
     // El texto se escribe desde la línea de base: se baja medio cuerpo en su propio eje
@@ -242,7 +242,7 @@ function totalGap(texts: DimText[], a: Pt, shift: Pt, out: Pt, u: Pt): number {
   return Math.max(TOTAL_GAP, (reach + 1) / k);
 }
 
-function dimLine(b: SheetBuilder, a: Pt, z: Pt, u: Pt, w: number) {
+export function drawDimLine(b: SheetBuilder, a: Pt, z: Pt, u: Pt, w: number) {
   const paperLen = len(sub(z, a));
   if (paperLen < 0.2) return;
   const d = norm(sub(z, a));

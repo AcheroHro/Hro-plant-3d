@@ -7,9 +7,10 @@ import { drawDimensions } from './isoDimensions';
 import { cutDiamond, drawContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
 import { buildLayout } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawRollingOffset, drawSupport, midPoint, symSize } from './isoSymbols';
-import { buildBom, fmtNd, table, titleBlock } from './isoTables';
+import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock } from './isoTables';
 import { add, len, mul, norm, sub } from './paperGeometry';
 import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet } from './sheet';
+import { drawQr, spoolUrl } from './qrSymbol';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
 
 /**
@@ -35,6 +36,8 @@ export interface IsoSheetOptions {
   insulationMm?: number;
   /** Hoja de la línea completa (por defecto sí) */
   includeLine?: boolean;
+  /** Dirección de la app: si está, el plano de cada spool lleva un QR que lo abre */
+  qrOrigin?: string;
   /** Repartir una línea larga en varias hojas para que se pueda leer (por defecto sí) */
   splitLine?: boolean;
   /** Spools a dibujar; por defecto todos. [] = ninguno */
@@ -344,6 +347,21 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const title = scope.title;
   const tableW = rightW;
   const schW = options.paper === 'A4' ? 14 : 17;
+  const tbH = options.paper === 'A4' ? 44 : 50;
+  const notesY = MARGIN + tbH + 1.8;
+  const notes = [
+    'Cotas en mm a centro de accesorio, cara de brida y soporte.',
+    'Isometría sin escala (N.T.S.): no medir sobre el plano.',
+    ...(cuts.some((c) => c.allowanceMm) ? ['* Corte con sobrelargo para soldadura de ajuste en campo (FFW).'] : [])
+  ];
+  // Las tablas llegan hasta arriba de las notas (y del QR): nunca tapan el rótulo
+  const qrSize = spool && options.qrOrigin ? (options.paper === 'A4' ? 17 : 24) : 0;
+  const floorY = notesY + notes.length * 3 + 2 + (qrSize ? qrSize + 3 : 0);
+  const block = (n: number) => (n ? (Math.min(n, 4) + 4) * TABLE_ROW : 0);
+  const fit = (max: number, below: number) => Math.max(1, Math.min(max, Math.floor((y - 1.8 - floorY - below) / TABLE_ROW) - 4));
+  const spoolWelds = spool ? [...spool.shopWelds, ...spool.fieldWelds] : [];
+  const sheetSpools = res.spools.filter((s) => s.componentIds.some((id) => mainIds.has(id)));
+  const lastTable = spool ? block(spoolWelds.length) + 5.5 : block(sheetSpools.length);
   y = table(
     b,
     tx,
@@ -358,7 +376,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
       { h: 'Descripción', w: tableW - 33 - schW, align: 'l' }
     ],
     bom.map((r) => [String(r.item), r.qty, r.nd, r.schClass, r.description]),
-    options.paper === 'A4' ? 15 : 22
+    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + lastTable)
   );
 
   if (cuts.length) {
@@ -385,13 +403,12 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
           `${c.endFinish1} / ${c.endFinish2}`
         ];
       }),
-      options.paper === 'A4' ? 10 : 14
+      fit(options.paper === 'A4' ? 10 : 14, lastTable)
     );
   }
 
-  const sheetSpools = res.spools.filter((s) => s.componentIds.some((id) => mainIds.has(id)));
   if (spool) {
-    const ws = [...spool.shopWelds, ...spool.fieldWelds];
+    const ws = spoolWelds;
     if (ws.length) {
       y = table(
         b,
@@ -411,7 +428,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
           fmtNd(w.nominalDiameter),
           w.kind === 'SHOP' ? 'Taller' : w.kind === 'FW' ? 'Campo' : `Campo +${w.allowanceMm} mm`
         ]),
-        options.paper === 'A4' ? 8 : 11
+        fit(options.paper === 'A4' ? 8 : 11, 5.5)
       );
     }
     const env = spool.envelopeMm.map((v) => Math.round(v)).join(' x ');
@@ -436,18 +453,18 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
         { h: 'Envolvente mm', w: tableW - 66, align: 'r' }
       ],
       sheetSpools.map((s) => [s.id, String(s.cuts.length), String(s.shopWelds.length), s.envelopeMm.map((v) => Math.round(v)).join('x')]),
-      options.paper === 'A4' ? 8 : 11
+      fit(options.paper === 'A4' ? 8 : 11, 0)
     );
   }
 
   // Notas técnicas y rótulo industrial Plant 3D
-  const tbH = options.paper === 'A4' ? 44 : 50;
-  const notesY = MARGIN + tbH + 1.8;
-  const notes = [
-    'Cotas en mm a centro de accesorio, cara de brida y soporte.',
-    'Isometría sin escala (N.T.S.): no medir sobre el plano.',
-    ...(cuts.some((c) => c.allowanceMm) ? ['* Corte con sobrelargo para soldadura de ajuste en campo (FFW).'] : [])
-  ];
+  if (spool && qrSize) {
+    const qy = floorY - qrSize - 2;
+    drawQr(b, tx + 3, qy, qrSize, spoolUrl(options.qrOrigin!, spool.id));
+    b.text([tx + qrSize + 6, qy + qrSize - 5], spool.id, 2.6, 'TEXT', { bold: true });
+    b.text([tx + qrSize + 6, qy + qrSize - 9.5], 'Escaneá el código para abrir el spool', 1.9, 'TEXT');
+    b.text([tx + qrSize + 6, qy + qrSize - 12.5], 'en Achero y registrar sus soldaduras', 1.9, 'TEXT');
+  }
   notes.forEach((n, i) => b.text([tx + 1.8, notesY + (notes.length - i - 1) * 3 + 0.8], fitText(n, 1.8, tableW - 3.6), 1.8, 'TEXT'));
   titleBlock(b, tx, MARGIN, tableW, tbH, graph, spool, title, options);
 

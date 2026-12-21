@@ -7,7 +7,7 @@ import { SheetBuilder } from './sheetBuilder';
 
 /** Columna derecha del isométrico: lista de materiales, tablas y rótulo */
 
-const ROW = 3.9;
+export const ROW = 3.9;
 const FONT = 2.35;
 
 const ORDER: (ComponentType | 'SUPPORT')[] = [
@@ -236,7 +236,8 @@ export function titleBlock(
   graph: PipingGraph,
   spool: Spool | null,
   title: string,
-  o: IsoSheetOptions
+  o: Pick<IsoSheetOptions, 'project' | 'drawnBy' | 'date' | 'revision' | 'insulationMm'>,
+  scale = 'S/E (N.T.S.)'
 ) {
   b.rect(x, y, w, h, 0.5, 'FRAME');
   const comps = Array.from(graph.components.values());
@@ -245,7 +246,8 @@ export function titleBlock(
     .sort((a, z) => z - a)
     .map(fmtNd)
     .join(', ');
-  const line = spool?.lineNumber ?? graph.activeLineNumber;
+  const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
+  const line = spool?.lineNumber ?? (lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber);
   const insul = o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación';
   const rowH = h / 6;
   const cell = (cx: number, cy: number, cw: number, label: string, value: string, big = false) => {
@@ -261,7 +263,7 @@ export function titleBlock(
   cell(x + half, y + rowH * 3, half, 'SPEC', specs);
   cell(x, y + rowH * 2, third, 'DIÁMETROS', nds);
   cell(x + third, y + rowH * 2, third, 'AISLACIÓN', insul);
-  cell(x + third * 2, y + rowH * 2, third, 'ESCALA', 'S/E (N.T.S.)');
+  cell(x + third * 2, y + rowH * 2, third, 'ESCALA', scale);
   cell(x, y + rowH, half, 'DIBUJÓ', o.drawnBy || 'Achero Plant 3D');
   cell(x + half, y + rowH, half, 'FECHA', o.date || new Date().toLocaleDateString('es-AR'));
   cell(x, y, half, 'REVISIÓN', o.revision || '0');
