@@ -52,7 +52,7 @@ async function total(options: IsoSheetOptions) {
       if (n.onText + n.onPipe + n.onDim) where.push(`${f} ${s.name}: ${JSON.stringify(n)}`);
     }
   }
-  if (sum.onPipe + sum.onDim > 3) console.log(where.join(' | '));
+  if (sum.onPipe + sum.onDim > 0) console.log(where.join(' | '));
   return sum;
 }
 
@@ -65,7 +65,7 @@ describe('Etiquetas y cotas del isométrico', () => {
     const n = await total({ paper, north });
     expect(n.texts).toBeGreaterThan(400);
     expect(n.onText).toBe(0);
-    // Antes eran unos 300 por corrida. Se admite algún roce suelto en líneas muy apretadas
-    expect(n.onPipe + n.onDim).toBeLessThanOrEqual(3);
+    expect(n.onPipe).toBe(0);
+    expect(n.onDim).toBe(0);
   }, 60000);
 });

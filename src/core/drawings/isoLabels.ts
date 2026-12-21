@@ -98,7 +98,7 @@ export function placeLabel(b: SheetBuilder, p: Pt, s: string, size: number, laye
   const w = textWidth(s, size, bold);
   const hh = size / 2;
   const { c, edge, leader } = b.place(p, w / 2, hh, {
-    gaps: [dist * 0.55, dist, dist * 1.6, dist * 2.4, dist * 3.4, dist * 4.6, dist * 6, dist * 8, dist * 11],
+    gaps: [dist * 0.55, dist, dist * 1.6, dist * 2.4, dist * 3.4, dist * 4.6, dist * 6, dist * 8, dist * 11, dist * 14],
     leaderFrom: dist * 1.2,
     prefer: [60, 120, -60, -120]
   });

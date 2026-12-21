@@ -10,12 +10,12 @@ export interface DrawArea {
 
 /** Cuánto molesta un texto encima de cada capa: tapar un caño es peor que cruzar una línea de cota */
 const TEXT_OVER: Partial<Record<Layer, number>> = {
-  PIPE: 90,
-  SYMBOL: 80,
+  PIPE: 130,
+  SYMBOL: 120,
   WELD: 70,
   FIELD: 80,
   SUPPORT: 60,
-  DIM: 45,
+  DIM: 85,
   TEXT: 45,
   FADED: 14,
   HATCH: 5
