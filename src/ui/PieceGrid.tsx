@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { Modal } from './Modal';
 import { ChevronDown, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
@@ -137,15 +137,14 @@ export const PieceGrid: React.FC<PieceGridProps> = ({ variant, onInserted, showR
 
   const variantsSheet =
     open &&
-    createPortal(
-      <div
-        className={`fixed inset-0 z-[70] bg-black/60 flex justify-center pointer-events-auto ${layout === 'portrait' ? 'items-end' : 'items-center'}`}
-        onClick={() => setOpen(null)}
+    (
+      <Modal
+        label={`Variantes de ${open.label}`}
+        closeOnBackdrop
+        onClose={() => setOpen(null)}
+        className={`z-[70] bg-black/60 flex justify-center pointer-events-auto ${layout === 'portrait' ? 'items-end' : 'items-center'}`}
       >
         <section
-          role="dialog"
-          aria-label={`Variantes de ${open.label}`}
-          onClick={(e) => e.stopPropagation()}
           className={`w-full max-w-md flex flex-col bg-[#161a22] border border-[#323946] shadow-2xl ${
             layout === 'portrait' ? 'max-h-[75vh] rounded-t-2xl' : 'max-h-[85vh] rounded-xl'
           }`}
@@ -186,8 +185,7 @@ export const PieceGrid: React.FC<PieceGridProps> = ({ variant, onInserted, showR
             ))}
           </ul>
         </section>
-      </div>,
-      document.body
+      </Modal>
     );
 
   if (!sheet) {

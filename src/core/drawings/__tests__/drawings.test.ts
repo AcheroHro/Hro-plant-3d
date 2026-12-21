@@ -23,10 +23,12 @@ describe('Isométricos', () => {
     const g = await l01();
     const spools = computeSpools(g).spools;
     const sheets = buildIsoSheets(g, { project: 'SKID ACIDO', revision: 'B' });
-    expect(sheets).toHaveLength(1 + spools.length);
-    expect(sheets.map((s) => s.name)).toEqual(['Línea', ...spools.map((s) => s.id.replace(/^.*-(SP\d+)$/, '$1'))]);
+    // La línea completa tiene 38 piezas: se reparte en tres hojas para que se lea
+    const lineNames = ['Línea 1', 'Línea 2', 'Línea 3'];
+    expect(sheets.map((s) => s.name)).toEqual([...lineNames, ...spools.map((s) => s.id.replace(/^.*-(SP\d+)$/, '$1'))]);
+    expect(buildIsoSheets(g, { splitLine: false })).toHaveLength(1 + spools.length);
     const t0 = texts(sheets[0]);
-    expect(t0).toContain('ISOMÉTRICO DE LÍNEA');
+    expect(t0).toContain('ISOMÉTRICO DE LÍNEA (1 de 3)');
     expect(t0).toContain('SKID ACIDO');
     expect(t0).toContain(`1 / ${sheets.length}`);
     expect(texts(sheets[sheets.length - 1])).toContain(`${sheets.length} / ${sheets.length}`);

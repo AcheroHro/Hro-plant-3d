@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Modal } from './Modal';
 import * as THREE from 'three';
 import { Search, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
@@ -211,7 +212,11 @@ export const ToolPaletteModal: React.FC = () => {
   const btn = 'px-3 py-2 active:scale-95 text-white font-bold text-xs rounded shadow transition-all disabled:opacity-40';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm animate-fade-in p-0 sm:p-4">
+    <Modal
+      label="Catálogo de la spec"
+      onClose={toggleToolPalette}
+      className="z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm animate-fade-in p-0 sm:p-4"
+    >
       <div className="w-full sm:max-w-xl max-h-[88vh] bg-[#1e2128] border-t sm:border border-[#3a3f4d] sm:rounded-xl rounded-t-2xl shadow-2xl flex flex-col overflow-hidden text-slate-100">
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#3a3f4d] bg-[#252830]">
           <div>
@@ -478,6 +483,6 @@ export const ToolPaletteModal: React.FC = () => {
           <span className="text-amber-400 font-black">!</span> aproximada. Las familias fijadas se recuerdan por spec.
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

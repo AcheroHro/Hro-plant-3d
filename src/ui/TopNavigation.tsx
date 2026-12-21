@@ -174,9 +174,9 @@ export const TopNavigation: React.FC = () => {
         items: [
           { label: 'Exportar PCF', hint: 'Compartir o guardar', Icon: IconExportarPcf, onClick: handleQuickExportPcf, tone: 'text-sky-300', disabled: graph.components.size === 0 },
           { label: 'Informe de campo', hint: noteCount ? `${noteCount} nota${noteCount > 1 ? 's' : ''}` : 'Cambios y fotos', Icon: IconInformeCampo, onClick: toggleField, tone: 'text-orange-300' },
-          { label: 'Planos', hint: 'Isométricos y DXF', Icon: IconPlanosIso, onClick: toggleExport, tone: 'text-sky-300' },
-          { label: 'Spools', hint: 'Taller y campo', Icon: IconSpools, onClick: toggleSpools, tone: 'text-amber-300' },
-          { label: 'Cortes y materiales', hint: 'Lista de materiales', Icon: IconCortesMateriales, onClick: toggleBom, tone: 'text-emerald-300' },
+          { label: 'Planos', hint: 'Isométricos y vistas', Icon: IconPlanosIso, onClick: toggleExport, tone: 'text-sky-300' },
+          { label: 'Spools', hint: 'Taller y soldaduras', Icon: IconSpools, onClick: toggleSpools, tone: 'text-amber-300' },
+          { label: 'Piezas y cortes', hint: 'Tabla, plan y Excel', Icon: IconCortesMateriales, onClick: toggleBom, tone: 'text-emerald-300' },
           { label: 'Revisar', hint: 'Avisos del modelo', Icon: IconChoques, onClick: () => useUiConfigStore.getState().setIssuesOpen(true), tone: 'text-emerald-300', keepOpen: true }
         ]
       }
@@ -408,7 +408,7 @@ export const TopNavigation: React.FC = () => {
               className="px-2 py-0.5 text-slate-400 hover:text-slate-200 cursor-pointer"
               onClick={toggleBom}
             >
-              Cortes y materiales
+              Piezas y cortes
             </span>
             <span className="px-2 py-0.5 text-slate-400 hover:text-slate-200 cursor-pointer" onClick={toggleSpools}>
               Spools
@@ -687,9 +687,9 @@ export const TopNavigation: React.FC = () => {
             type="button"
             onClick={toggleBom}
             className="h-9 px-2.5 rounded bg-emerald-600/20 border border-emerald-500/70 text-[11px] font-bold text-emerald-300 hover:bg-emerald-600/30 flex items-center space-x-1"
-            title="Lista de cortes de caños y lista de materiales"
+            title="Tabla de piezas, lista de cortes, plan de corte y materiales"
           >
-            <span>Cortes y materiales</span>
+            <span>Piezas y cortes</span>
           </button>
 
           <button

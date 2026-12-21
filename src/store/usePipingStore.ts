@@ -225,6 +225,8 @@ export interface PipingState {
   setFieldWeld: (jointId: string, kind: FieldWeldKind | null, allowanceMm?: number) => void;
   toggleSpoolView: () => void;
   toggleSpools: () => void;
+  /** Cambia los datos de varias piezas en un solo paso de Deshacer */
+  bulkUpdateMetadata: (changes: { id: string; metadata: { nippleTag?: string; lineNumber?: string; description?: string } }[]) => void;
   updateComponentMetadata: (
     componentId: string,
     metadata: { nippleTag?: string; lineNumber?: string; description?: string }
@@ -1444,6 +1446,16 @@ export const usePipingStore = create<PipingState>((set, get) => {
 
     toggleSpoolView: () => set((st) => ({ spoolView: !st.spoolView, version: st.version + 1 })),
     toggleSpools: () => set((st) => ({ isSpoolsOpen: !st.isSpoolsOpen })),
+
+    bulkUpdateMetadata: (changes) => {
+      const { graph } = get();
+      const valid = changes.filter((c) => graph.components.has(c.id));
+      if (!valid.length) return;
+      pushUndoSnapshot();
+      for (const c of valid) graph.updateComponentMetadata(c.id, c.metadata);
+      saveGraphToIndexedDb(graph.serialize());
+      set({ version: get().version + 1, statusMessage: `Datos guardados en ${valid.length} pieza${valid.length === 1 ? '' : 's'}.` });
+    },
 
     updateComponentMetadata: (componentId, metadata) => {
       const { graph } = get();

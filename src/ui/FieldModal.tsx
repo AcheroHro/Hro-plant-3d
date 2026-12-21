@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Modal } from './Modal';
 import { usePipingStore } from '../store/usePipingStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { CHANGE_LABEL, ChangeKind, componentLabel, diffStates, summarizeChanges } from '../core/field/changeLog';
@@ -182,7 +183,7 @@ export const FieldModal: React.FC = () => {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm select-none">
+    <Modal label="Campo" onClose={toggle}>
       <div className="w-full max-w-2xl bg-[#1b1f26] border border-[#343b48] rounded-xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
         <div className="px-4 py-2.5 bg-[#232832] border-b border-[#343b48] flex items-center justify-between gap-2">
           <div className="flex flex-col min-w-0">
@@ -424,6 +425,6 @@ export const FieldModal: React.FC = () => {
           <span>· sin cambios en gris</span>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

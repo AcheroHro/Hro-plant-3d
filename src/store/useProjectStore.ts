@@ -24,6 +24,9 @@ import { compressPhoto } from '../utils/photos';
 import { componentLabel } from '../core/field/changeLog';
 import { downloadFile } from '../utils/fileDownloader';
 import { PcfImporter } from '../core/importers/PcfImporter';
+import { computeSpools } from '../core/spools/spoolEngine';
+import { PipingGraph } from '../core/graph/PipingGraph';
+import { applyWeldPatch, WeldData, WeldRecord, WeldRow } from '../core/welds/weldLog';
 
 export interface PendingPcfImport {
   files: IncomingFile[];
@@ -43,6 +46,9 @@ interface ProjectState {
   baseline: SerializedGraphState | null;
   baselineAt?: number;
   notes: FieldNote[];
+  weldLog: WeldRecord[];
+  /** Spool que pidió abrir un código QR (lo consume la ventana de spools) */
+  spoolRequest: string | null;
   projects: ProjectMeta[];
   isProjectsOpen: boolean;
   isFieldOpen: boolean;
@@ -66,6 +72,10 @@ interface ProjectState {
   addNote: (text: string, photos: File[]) => Promise<void>;
   updateNote: (id: string, text: string) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
+  /** Carga los mismos datos en una o varias soldaduras; un campo vacío se borra */
+  saveWelds: (rows: WeldRow[], patch: { [K in keyof WeldData]?: WeldData[K] | '' | null }) => Promise<void>;
+  /** Abre el spool de un código QR, buscándolo en los proyectos guardados si no está en el activo */
+  openSpool: (spoolId: string) => Promise<void>;
   /** Toma el modelo actual como nueva base (después de mandar los cambios a la oficina) */
   acceptBaseline: () => Promise<void>;
   toggleProjects: () => void;
@@ -80,6 +90,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   projectName: 'Proyecto',
   baseline: null,
   notes: [],
+  weldLog: [],
+  spoolRequest: null,
   projects: [],
   isProjectsOpen: false,
   isFieldOpen: false,
@@ -88,7 +100,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   attach: (rec) => {
     if (!rec) {
-      set({ projectId: null, projectName: 'Proyecto', baseline: null, baselineAt: undefined, notes: [], sourceName: undefined });
+      set({ projectId: null, projectName: 'Proyecto', baseline: null, baselineAt: undefined, notes: [], weldLog: [], sourceName: undefined });
       return;
     }
     setActiveProjectId(rec.id);
@@ -98,7 +110,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       sourceName: rec.sourceName,
       baseline: rec.baseline,
       baselineAt: rec.baselineAt,
-      notes: rec.notes
+      notes: rec.notes,
+      weldLog: Array.isArray(rec.weldLog) ? rec.weldLog : []
     });
   },
 
@@ -153,7 +166,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const rec = await getProject(id);
     const name = (rec?.name || 'proyecto').replace(/[^a-zA-Z0-9_-]+/g, '_');
     downloadFile(`${name}.achero`, json, 'application/json');
-    status(`Copia del proyecto guardada: ${name}.achero (modelo, base, notas y fotos). Abrila en otro equipo con "Abrir".`);
+    status(`Copia del proyecto guardada: ${name}.achero (modelo, equipos, base, notas, fotos y soldaduras). Abrila en otro equipo con "Abrir".`);
   },
 
   importFiles: async (files) => {
@@ -345,6 +358,39 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const notes = get().notes.filter((n) => n.id !== id);
     set({ notes });
     await updateProject(projectId, { notes });
+  },
+
+  saveWelds: async (rows, patch) => {
+    const { projectId } = get();
+    if (!projectId || !rows.length) return;
+    const weldLog = applyWeldPatch(get().weldLog, rows, patch);
+    set({ weldLog });
+    const saved = await updateProject(projectId, { weldLog });
+    status(
+      saved
+        ? `Registro guardado: ${rows.length === 1 ? rows[0].weld.number : `${rows.length} soldaduras`}.`
+        : 'No se pudo guardar el registro de soldaduras en este equipo. Probá de nuevo antes de cerrar.'
+    );
+  },
+
+  openSpool: async (spoolId) => {
+    const show = () => {
+      set({ spoolRequest: spoolId, isProjectsOpen: false });
+      usePipingStore.setState({ isSpoolsOpen: true });
+    };
+    if (computeSpools(usePipingStore.getState().graph).spools.some((s) => s.id === spoolId)) return show();
+    for (const meta of await listProjects()) {
+      if (meta.id === get().projectId) continue;
+      const rec = await getProject(meta.id);
+      // El número de spool empieza con el de la línea: así se saltean rápido los demás proyectos
+      if (!rec || !JSON.stringify(rec.state).includes(JSON.stringify(spoolId.replace(/-SP\d+$/, '')).slice(1, -1))) continue;
+      const graph = new PipingGraph(rec.state.activeSpec);
+      graph.deserialize(rec.state);
+      if (!computeSpools(graph).spools.some((s) => s.id === spoolId)) continue;
+      await get().openProject(rec.id);
+      return show();
+    }
+    status(`El spool ${spoolId} no está en los proyectos de este equipo. Abrí la copia .achero del proyecto y volvé a escanear.`);
   },
 
   acceptBaseline: async () => {

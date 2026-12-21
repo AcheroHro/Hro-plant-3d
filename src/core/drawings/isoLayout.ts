@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { PcfImporter } from '../importers/PcfImporter';
 import { Component } from '../../types/piping';
+import { reducerShape } from './reducerShape';
 
 /**
  * Isometría "sin escala" como la de Isogen: cada tramo recto se dibuja con un largo que
@@ -24,6 +25,8 @@ interface Edge {
   compress: boolean;
   /** Largo dibujado fijo opcional (ej. bridas Slip-On / Socket-Weld compactas vs Weld Neck) */
   fixedLen?: number;
+  /** Dirección a dibujar cuando no es la de `a` a `b` */
+  along?: THREE.Vector3;
 }
 
 function isCompactFlange(c: Component): boolean {
@@ -34,7 +37,7 @@ function isCompactFlange(c: Component): boolean {
   return c.ports[0].position.distanceTo(c.ports[1].position) < 15;
 }
 
-function skeleton(_graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[]): Edge[] {
+function skeleton(graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[]): Edge[] {
   const p = c.ports.map((q) => q.position);
   const e = (a: THREE.Vector3, b: THREE.Vector3, fixedLen?: number): Edge => ({ a, b, compress: true, fixedLen });
   switch (c.type) {
@@ -67,7 +70,15 @@ function skeleton(_graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[
     case 'CAP':
       return c.centerline[1] && p[0] ? [e(p[0], c.centerline[1])] : [];
     case 'FLANGE':
-      return p.length >= 2 ? [e(p[0], p[1], isCompactFlange(c) ? 10 : undefined)] : [];
+      return p.length >= 2 ? [e(p[0], p[1], isCompactFlange(c) ? 16 : undefined)] : [];
+    case 'VALVE':
+      // Siempre del mismo largo: el símbolo queda proporcionado y no se estira
+      return p.length >= 2 ? [e(p[0], p[1], 48)] : [];
+    case 'REDUCER': {
+      // La excéntrica se dibuja sobre el eje del caño, sin el corrimiento: la línea no hace zigzag
+      const shape = reducerShape(graph, c);
+      return shape ? [{ ...e(p[0], p[1], 48), along: shape.axis }] : [];
+    }
     default:
       return p.length >= 2 ? [e(p[0], p[1])] : [];
   }
@@ -91,17 +102,17 @@ export function buildLayout(graph: PipingGraph, comps: Component[]): IsoLayout {
   }
 
   const orig = new Map<string, THREE.Vector3>();
-  const adj = new Map<string, { to: string; vec: THREE.Vector3; compress: boolean; fixedLen?: number }[]>();
-  const link = (a: THREE.Vector3, b: THREE.Vector3, compress: boolean, fixedLen?: number) => {
+  const adj = new Map<string, { to: string; vec: THREE.Vector3; compress: boolean; fixedLen?: number; along?: THREE.Vector3 }[]>();
+  const link = (a: THREE.Vector3, b: THREE.Vector3, compress: boolean, fixedLen?: number, along?: THREE.Vector3) => {
     const ka = key(a);
     const kb = key(b);
     orig.set(ka, a);
     orig.set(kb, b);
     if (ka === kb) return;
-    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push({ to: kb, vec: b.clone().sub(a), compress, fixedLen });
-    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push({ to: ka, vec: a.clone().sub(b), compress, fixedLen });
+    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push({ to: kb, vec: b.clone().sub(a), compress, fixedLen, along });
+    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push({ to: ka, vec: a.clone().sub(b), compress, fixedLen, along: along?.clone().negate() });
   };
-  edges.forEach((ed) => link(ed.a, ed.b, ed.compress, ed.fixedLen));
+  edges.forEach((ed) => link(ed.a, ed.b, ed.compress, ed.fixedLen, ed.along));
 
   // Recorrido desde un extremo libre: cada tramo se ubica a partir del anterior
   const placed = new Map<string, THREE.Vector3>();
@@ -113,11 +124,11 @@ export function buildLayout(graph: PipingGraph, comps: Component[]): IsoLayout {
     while (queue.length) {
       const k = queue.shift()!;
       const from = placed.get(k)!;
-      for (const { to, vec, compress, fixedLen } of adj.get(k) ?? []) {
+      for (const { to, vec, compress, fixedLen, along } of adj.get(k) ?? []) {
         if (placed.has(to)) continue;
         const l = vec.length();
         const targetLen = fixedLen ?? drawnLength(l);
-        const step = compress && l > 1e-6 ? vec.clone().multiplyScalar(targetLen / l) : vec.clone();
+        const step = along ? along.clone().multiplyScalar(targetLen) : compress && l > 1e-6 ? vec.clone().multiplyScalar(targetLen / l) : vec.clone();
         placed.set(to, from.clone().add(step));
         queue.push(to);
       }

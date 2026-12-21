@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { Modal } from './Modal';
 import { useProjectStore } from '../store/useProjectStore';
 import { usePwaStore } from '../pwa/pwa';
 
@@ -43,7 +44,7 @@ export const ProjectsModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm select-none">
+    <Modal label="Proyectos" onClose={toggle}>
       <div className="w-full max-w-xl bg-[#1b1f26] border border-[#343b48] rounded-xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
         <div className="px-4 py-2.5 bg-[#232832] border-b border-[#343b48] flex items-center justify-between gap-2">
           <div className="flex flex-col min-w-0">
@@ -148,7 +149,7 @@ export const ProjectsModal: React.FC = () => {
                     type="button"
                     onClick={() => exportBundle(p.id)}
                     className="h-8 px-2.5 rounded bg-[#161920] border border-[#343b48] text-[11px] text-slate-300"
-                    title="Archivo con el modelo, la base, las notas y las fotos para abrir en otro equipo"
+                    title="Archivo con el modelo, los equipos, las soldaduras, la base, las notas y las fotos para abrir en otro equipo"
                   >
                     Copia .achero
                   </button>
@@ -184,6 +185,6 @@ export const ProjectsModal: React.FC = () => {
           })}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

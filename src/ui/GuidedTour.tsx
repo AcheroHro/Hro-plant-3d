@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useEscape } from './Modal';
 import { MobilePanel, tourAlreadySeen, useUiConfigStore } from '../store/useUiConfigStore';
 import { getPhoneLayout, usePhoneLayout, vibrate } from './useIsPhone';
 import { usePipingStore } from '../store/usePipingStore';
@@ -88,7 +89,7 @@ const STEPS: TourStep[] = [
   },
   {
     title: 'Devolver el trabajo',
-    text: 'En Archivo, Entregar tiene exportar el PCF, el informe de campo, los planos, los spools y los cortes y materiales.',
+    text: 'En Archivo, Entregar tiene exportar el PCF, el informe de campo, los planos, los spools con sus soldaduras, y la tabla de piezas y cortes.',
     target: 'archivo',
     panel: null,
     phoneOnly: true
@@ -120,6 +121,8 @@ export const GuidedTour: React.FC = () => {
     }, 900);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEscape(tourStep !== null, finishTour);
 
   const steps = layout ? STEPS : STEPS.filter((s) => !s.phoneOnly);
   const index = tourStep === null ? -1 : Math.min(tourStep, steps.length - 1);

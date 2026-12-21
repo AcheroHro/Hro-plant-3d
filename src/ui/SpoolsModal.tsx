@@ -1,10 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Modal } from './Modal';
 import { usePipingStore } from '../store/usePipingStore';
 import { FieldWeldKind } from '../types/piping';
 import { computeSpools, spoolSheetText, Spool, SpoolWeld } from '../core/spools/spoolEngine';
 import { downloadFile } from '../utils/fileDownloader';
 import { SPOOL_COLORS } from '../viewport/spoolColors';
+import { useProjectStore } from '../store/useProjectStore';
 import { exportDrawingsPdf } from './DrawingsSection';
+import { WeldsTab } from './WeldsTab';
 
 const mm = (v: number) => `${Math.round(v)}`;
 const nd = (v: number) => `${v}"`;
@@ -27,7 +30,18 @@ export const SpoolsModal: React.FC = () => {
   const setSelectedComponentId = usePipingStore((s) => s.setSelectedComponentId);
 
   const [openId, setOpenId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'SPOOLS' | 'MONTAJE'>('SPOOLS');
+  const [tab, setTab] = useState<'SPOOLS' | 'SOLDADURAS' | 'MONTAJE'>('SPOOLS');
+  const [weldSpool, setWeldSpool] = useState<string | null>(null);
+  const spoolRequest = useProjectStore((s) => s.spoolRequest);
+
+  // Código QR escaneado: directo a las soldaduras de ese spool
+  useEffect(() => {
+    if (!isOpen || !spoolRequest) return;
+    setOpenId(spoolRequest);
+    setWeldSpool(spoolRequest);
+    setTab('SOLDADURAS');
+    useProjectStore.setState({ spoolRequest: null });
+  }, [isOpen, spoolRequest]);
   const [copied, setCopied] = useState<string | null>(null);
 
   const result = useMemo(() => (isOpen ? computeSpools(graph) : null), [isOpen, graph, version]);
@@ -105,7 +119,7 @@ export const SpoolsModal: React.FC = () => {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm select-none">
+    <Modal label="Spools de taller" onClose={toggleSpools}>
       <div className="w-full max-w-3xl bg-[#1b1f26] border border-[#343b48] rounded-xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
         <div className="px-4 py-2.5 bg-[#232832] border-b border-[#343b48] flex items-center justify-between gap-2">
           <div className="flex flex-col min-w-0">
@@ -130,7 +144,7 @@ export const SpoolsModal: React.FC = () => {
         </div>
 
         <div className="flex px-4 pt-2 bg-[#161920] border-b border-[#343b48] gap-2">
-          {(['SPOOLS', 'MONTAJE'] as const).map((t) => (
+          {(['SPOOLS', 'SOLDADURAS', 'MONTAJE'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -139,13 +153,15 @@ export const SpoolsModal: React.FC = () => {
                 tab === t ? 'bg-[#1b1f26] text-emerald-400 border-[#343b48]' : 'text-slate-400 border-transparent hover:text-slate-200'
               }`}
             >
-              {t === 'SPOOLS' ? `Spools (${spools.length})` : `Materiales de montaje (${erection.length})`}
+              {t === 'SPOOLS' ? `Spools (${spools.length})` : t === 'SOLDADURAS' ? `Soldaduras (${welds.length})` : `Montaje (${erection.length})`}
             </button>
           ))}
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {tab === 'SPOOLS' ? (
+          {tab === 'SOLDADURAS' ? (
+            <WeldsTab result={result} spoolId={weldSpool && spools.some((s) => s.id === weldSpool) ? weldSpool : null} onSpoolChange={setWeldSpool} />
+          ) : tab === 'SPOOLS' ? (
             spools.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs">No hay piezas de taller en el modelo.</div>
             ) : (
@@ -204,7 +220,7 @@ export const SpoolsModal: React.FC = () => {
                             <WeldRow key={w.number} w={w} />
                           ))}
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
                             onClick={() => showIn3d(sp)}
@@ -218,6 +234,16 @@ export const SpoolsModal: React.FC = () => {
                             className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
                           >
                             Plano PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWeldSpool(sp.id);
+                              setTab('SOLDADURAS');
+                            }}
+                            className="px-3 py-1.5 rounded bg-amber-600/20 border border-amber-500/60 text-amber-300 text-[11px] font-bold"
+                          >
+                            Registrar soldaduras
                           </button>
                           <button
                             type="button"
@@ -251,9 +277,11 @@ export const SpoolsModal: React.FC = () => {
 
         <div className="px-4 py-2.5 bg-[#232832] border-t border-[#343b48] flex items-center justify-between gap-2">
           <span className="flex gap-2">
-            <button type="button" onClick={exportCsv} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-xs">
-              Exportar CSV (Excel)
-            </button>
+            {tab !== 'SOLDADURAS' && (
+              <button type="button" onClick={exportCsv} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-xs">
+                Exportar CSV (Excel)
+              </button>
+            )}
             <button
               type="button"
               onClick={() => exportDrawingsPdf(graph, { includeLine: true }, `ISO_${lineNumber}`)}
@@ -267,6 +295,6 @@ export const SpoolsModal: React.FC = () => {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
