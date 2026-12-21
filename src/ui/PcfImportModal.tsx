@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Modal } from './Modal';
 import { FilePlus2, FolderPlus, Layers, X } from 'lucide-react';
 import { useProjectStore } from '../store/useProjectStore';
 import { usePipingStore } from '../store/usePipingStore';
@@ -39,14 +40,11 @@ export const PcfImportModal: React.FC = () => {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[65] flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm select-none"
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget && !busy) cancel();
-      }}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Importar archivos PCF"
+    <Modal
+      label="Importar archivos PCF"
+      closeOnBackdrop
+      onClose={() => !busy && cancel()}
+      className="z-[65] flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm"
     >
       <div className="w-full max-w-md bg-[#1b1f26] border border-[#3a4254] rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
         <div className="px-4 py-3 bg-[#232832] border-b border-[#343b48] flex items-center justify-between gap-2">
@@ -165,6 +163,6 @@ export const PcfImportModal: React.FC = () => {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

@@ -151,9 +151,10 @@ export function weldProgress(rows: WeldRow[]): WeldProgress {
     p.inchesTotal += r.weld.nominalDiameter;
     if (r.status === 'PENDIENTE') continue;
     p.welded++;
-    p.inchesDone += r.weld.nominalDiameter;
     if (r.status === 'APROBADA') p.approved++;
+    // La que hay que reparar todavía no es avance
     if (r.status === 'REPARAR') p.repair++;
+    else p.inchesDone += r.weld.nominalDiameter;
   }
   const round = (v: number) => Math.round(v * 100) / 100;
   p.inchesDone = round(p.inchesDone);

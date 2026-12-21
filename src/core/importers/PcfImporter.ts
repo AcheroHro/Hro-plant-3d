@@ -323,6 +323,7 @@ export class PcfImporter {
     const odOf = (nd: number) =>
       pipeSpec && Math.abs(pipeSpec.nominalDiameter - nd) < 1e-6 ? pipeSpec.outerDiameter : specReader?.findPipe(nd)?.outerDiameter ?? estimateOuterDiameter(nd);
     const schedule = pipeSpec?.schedule || 'SCH 40';
+    const scheduleAssumed = !pipeSpec?.schedule || specReader?.specName.toUpperCase() !== specCode.toUpperCase();
     const wt = pipeSpec?.wallThickness ?? wallThicknessFromSchedule(mainNd, '40') ?? 3.91;
 
     // Eje de la pieza: en excéntricas se quita el corrimiento de FLAT-DIRECTION
@@ -401,6 +402,7 @@ export class PcfImporter {
       outerDiameter: ports[0].outerDiameter,
       wallThickness: wt,
       schedule,
+      ...(scheduleAssumed ? { scheduleAssumed } : {}),
       description,
       lineNumber: lineRef,
       itemCode,

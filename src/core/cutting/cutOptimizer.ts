@@ -18,8 +18,11 @@ export interface CutPiece {
 export interface CutGroup {
   key: string;
   nominalDiameter: number;
+  /** 'S/D' cuando el PCF no lo trae: hay que confirmarlo antes de comprar */
   schedule: string;
   material: string;
+  /** Spec de la cañería: acero y plástico del mismo diámetro no salen de la misma tira */
+  spec: string;
   pieces: CutPiece[];
 }
 
@@ -69,7 +72,7 @@ function materialName(description: string): string {
   );
 }
 
-/** Agrupa los cortes del modelo: solo se mezclan caños de igual diámetro, schedule y material */
+/** Agrupa los cortes del modelo: solo se mezclan caños de igual spec, diámetro, schedule y material */
 export function cutGroups(graph: PipingGraph): CutGroup[] {
   const res = computeSpools(graph);
   const withAllowance = new Map(res.spools.flatMap((s) => s.cuts).map((c) => [c.componentId, c.cutLengthMm]));
@@ -78,9 +81,10 @@ export function cutGroups(graph: PipingGraph): CutGroup[] {
     const lengthMm = withAllowance.get(c.componentId) ?? c.cutLengthMm;
     if (lengthMm < 0.5) continue;
     const material = materialName(c.description || '');
-    const key = [c.nominalDiameter, c.schedule, material].join('|').toUpperCase();
+    const spec = graph.components.get(c.componentId)?.specCode ?? '';
+    const key = [spec, c.nominalDiameter, c.schedule, material].join('|').toUpperCase();
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { key, nominalDiameter: c.nominalDiameter, schedule: c.schedule, material, pieces: [] }));
+    if (!g) groups.set(key, (g = { key, nominalDiameter: c.nominalDiameter, schedule: c.schedule, material, spec, pieces: [] }));
     g.pieces.push({ id: c.componentId, label: c.nippleId, spool: res.spoolOf.get(c.componentId) ?? '', lengthMm });
   }
   return [...groups.values()].sort((a, b) => b.nominalDiameter - a.nominalDiameter || a.key.localeCompare(b.key));
@@ -214,7 +218,7 @@ export function cutPlanSheets(plans: CutPlan[], o: CutOptions): XlsxSheet[] {
   for (const p of plans) {
     p.bars.forEach((bar, i) => {
       bar.pieces.forEach((c, k) =>
-        rows.push([p.group.nominalDiameter, p.group.schedule, p.group.material, i + 1, bar.fromStock ? 'Sobrante' : 'Tira nueva', bar.lengthMm, k + 1, c.label, c.spool, r(c.lengthMm), k === bar.pieces.length - 1 ? r(bar.leftoverMm) : ''])
+        rows.push([p.group.nominalDiameter, p.group.schedule, p.group.material, p.group.spec, i + 1, bar.fromStock ? 'Sobrante' : 'Tira nueva', bar.lengthMm, k + 1, c.label, c.spool, r(c.lengthMm), k === bar.pieces.length - 1 ? r(bar.leftoverMm) : ''])
       );
     });
   }
@@ -225,6 +229,7 @@ export function cutPlanSheets(plans: CutPlan[], o: CutOptions): XlsxSheet[] {
         { header: 'ND (pulg)', width: 10 },
         { header: 'Schedule', width: 10 },
         { header: 'Material', width: 36 },
+        { header: 'Spec', width: 16 },
         { header: 'Tiras nuevas', width: 13 },
         { header: 'Largo tira (mm)', width: 15 },
         { header: 'Sobrantes usados', width: 17 },
@@ -238,6 +243,7 @@ export function cutPlanSheets(plans: CutPlan[], o: CutOptions): XlsxSheet[] {
         p.group.nominalDiameter,
         p.group.schedule,
         p.group.material,
+        p.group.spec,
         p.newBars,
         o.barMm,
         p.bars.filter((b) => b.fromStock).length,
@@ -254,6 +260,7 @@ export function cutPlanSheets(plans: CutPlan[], o: CutOptions): XlsxSheet[] {
         { header: 'ND (pulg)', width: 10 },
         { header: 'Schedule', width: 10 },
         { header: 'Material', width: 36 },
+        { header: 'Spec', width: 16 },
         { header: 'Tira', width: 7 },
         { header: 'Origen', width: 12 },
         { header: 'Largo tira (mm)', width: 15 },

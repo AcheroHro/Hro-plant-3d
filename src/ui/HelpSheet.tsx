@@ -1,4 +1,5 @@
 import React from 'react';
+import { Modal } from './Modal';
 import { CircleHelp, PlayCircle, ShieldCheck, X } from 'lucide-react';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { usePhoneLayout, vibrate } from './useIsPhone';
@@ -58,7 +59,7 @@ const TOUCH: HelpGroup[] = [
   {
     title: 'Arriba',
     rows: [
-      ['Archivo', 'Proyectos, spec y número de línea; abrir y exportar el PCF, informe de campo, planos, spools y cortes y materiales.'],
+      ['Archivo', 'Proyectos, spec y número de línea; abrir y exportar el PCF, informe de campo, planos, spools con registro de soldaduras, y piezas y cortes.'],
       ['Vistas (el cubo)', 'Encuadrar, medir, caja de corte, aislar una línea, cotas y el plano DXF de fondo.']
     ]
   },
@@ -140,14 +141,13 @@ export const HelpSheet: React.FC = () => {
     'flex-1 min-w-0 h-11 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition-all';
 
   return (
-    <div
-      className={`fixed inset-0 z-[65] bg-black/60 flex justify-center pointer-events-auto ${layout === 'portrait' ? 'items-end' : 'items-center'}`}
-      onClick={() => setHelpOpen(false)}
+    <Modal
+      label="Ayuda"
+      closeOnBackdrop
+      onClose={() => setHelpOpen(false)}
+      className={`z-[65] bg-black/60 flex justify-center pointer-events-auto ${layout === 'portrait' ? 'items-end' : 'items-center'}`}
     >
       <section
-        role="dialog"
-        aria-label="Ayuda"
-        onClick={(e) => e.stopPropagation()}
         className={`w-full max-w-md flex flex-col bg-[#161a22] border border-[#323946] shadow-2xl ${
           layout === 'portrait' ? 'max-h-[88vh] rounded-t-2xl' : 'max-h-[92vh] rounded-xl'
         }`}
@@ -213,6 +213,6 @@ export const HelpSheet: React.FC = () => {
           </p>
         </div>
       </section>
-    </div>
+    </Modal>
   );
 };

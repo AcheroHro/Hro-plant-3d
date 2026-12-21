@@ -15,10 +15,18 @@ html, body, #root {
   overflow: hidden;
   background-color: #12161f;
   color: #f8fafc;
-  touch-action: none;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* En el visor los gestos son del modelo; las ventanas van fuera de #root y se pueden agrandar */
+#root {
+  touch-action: none;
+}
+html, body {
+  touch-action: pan-x pan-y pinch-zoom;
+  overscroll-behavior: none;
 }
 
 /* Evitar gestos táctiles del sistema en canvas y botones táctiles */

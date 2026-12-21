@@ -138,3 +138,13 @@ export function listenIncomingFiles(onFiles: (files: IncomingFile[]) => void): v
     if (files.length) onFiles(files);
   })().catch((err) => console.warn('No se pudieron leer los archivos compartidos:', err));
 }
+
+/** Spool pedido por el código QR de un plano (`/?spool=ID`); lo saca de la dirección para no repetirlo al recargar */
+export function takeSpoolFromUrl(): string | null {
+  const url = new URL(window.location.href);
+  const spool = url.searchParams.get('spool');
+  if (!spool) return null;
+  url.searchParams.delete('spool');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  return spool;
+}

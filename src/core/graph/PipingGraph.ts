@@ -1947,7 +1947,7 @@ export class PipingGraph {
           lineNumber: comp.parameters.lineNumber || this.activeLineNumber || `${this.activeSpec}-${comp.parameters.nominalDiameter}"`,
           nominalDiameter: comp.parameters.nominalDiameter,
           outerDiameter: comp.parameters.outerDiameter,
-          schedule: comp.parameters.schedule || 'SCH 40',
+          schedule: comp.parameters.scheduleAssumed ? 'S/D' : comp.parameters.schedule || 'SCH 40',
           description: comp.parameters.description || `PIPE ND ${comp.parameters.nominalDiameter}"`,
           grossLengthMm: gross,
           cutLengthMm: net,

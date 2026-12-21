@@ -202,6 +202,8 @@ export interface Component {
     lineNumber?: string;
     /** Datos de la pieza de spec de Plant 3D */
     itemCode?: string;
+    /** El PCF no trae el schedule y la spec cargada no es la de la pieza: el valor es un supuesto */
+    scheduleAssumed?: boolean;
     skey?: string;
     familyId?: string;
     familyDescription?: string;

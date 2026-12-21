@@ -1,6 +1,7 @@
 import { SerializedGraphState } from '../types/piping';
 import { SpecCatalogData } from '../core/specs/catalogTypes';
 import { EquipmentRecord } from '../core/equipment/equipmentCatalog';
+import { WeldRecord } from '../core/welds/weldLog';
 
 /**
  * Todo lo que la app guarda en el teléfono (IndexedDB): proyectos de campo con su modelo, la
@@ -53,6 +54,8 @@ export interface ProjectRecord {
   notes: FieldNote[];
   reference?: ReferenceRecord;
   equipment?: EquipmentRecord[];
+  /** Registro de soldaduras de obra */
+  weldLog?: WeldRecord[];
 }
 
 export interface ProjectMeta {
@@ -117,6 +120,19 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 async function store(name: string, mode: IDBTransactionMode = 'readonly'): Promise<IDBObjectStore> {
   const db = await openDb();
   return db.transaction(name, mode).objectStore(name);
+}
+
+/**
+ * Pide que el navegador no borre los proyectos cuando el teléfono se queda sin espacio.
+ * Chrome lo decide solo (con la app instalada dice que sí); no molesta con una pregunta.
+ */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (!navigator.storage?.persist) return false;
+    return (await navigator.storage.persisted()) || (await navigator.storage.persist());
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -388,7 +404,16 @@ export async function importProjectBundle(text: string): Promise<ProjectRecord> 
     idMap.set(ph.id, await savePhoto(rec.id, new Blob([bytes], { type: ph.type || 'image/jpeg' }), ph.width, ph.height));
   }
   const notes = src.notes.map((n) => ({ ...n, photoIds: n.photoIds.map((p) => idMap.get(p)).filter((p): p is string => Boolean(p)) }));
-  return (await updateProject(rec.id, { notes, baselineAt: src.baselineAt, createdAt: src.createdAt, reference: src.reference })) ?? rec;
+  return (
+    (await updateProject(rec.id, {
+      notes,
+      baselineAt: src.baselineAt,
+      createdAt: src.createdAt,
+      reference: src.reference,
+      equipment: src.equipment,
+      weldLog: src.weldLog
+    })) ?? rec
+  );
 }
 
 // ---------------------------------------------------------------------------------------------

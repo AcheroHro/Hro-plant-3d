@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Modal } from './Modal';
 import { usePipingStore } from '../store/usePipingStore';
 import { PcfExporter } from '../core/exporters/PcfExporter';
 import { DxfExporter, DxfViewType } from '../core/exporters/DxfExporter';
@@ -120,7 +121,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm select-none">
+    <Modal label="Planos y exportación" onClose={onClose}>
       <div className="w-full max-w-2xl bg-[#1e2128] border border-[#3a3f4d] rounded-xl shadow-2xl overflow-hidden flex flex-col">
         {/* Cabecera estilo AutoCAD Plant 3D Production Iso */}
         <div className="h-14 px-5 bg-[#252830] border-b border-[#3a3f4d] flex items-center justify-between">
@@ -429,6 +430,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

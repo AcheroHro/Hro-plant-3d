@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEscape } from './Modal';
 import * as THREE from 'three';
 import { CopyPlus, MessageSquarePlus, Replace, Waypoints } from 'lucide-react';
 import { IconAislarLinea, IconBorrar, IconDarVuelta, IconDatos, IconDerivar, IconDiametroTramo, IconGirarEje, IconPartir, IconSoporte } from './icons/ActionIcons';
@@ -70,6 +71,8 @@ export const PieceMenu: React.FC = () => {
   }, [showSubstitute, section, menu, pos]);
 
   const substitutes = useMemo(() => substituteOptions(comp, specReader), [comp, specReader]);
+
+  useEscape(Boolean(menu && comp), close);
 
   if (!menu || !comp) return null;
 

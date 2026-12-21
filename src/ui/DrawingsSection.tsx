@@ -1,17 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { buildIsoSheets, IsoNorth, IsoSheetOptions } from '../core/drawings/isoSheet';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
-import { sheetToSvg } from '../core/drawings/svgWriter';
 import { IsoTheme, PaperSize } from '../core/drawings/sheet';
+import { OrthoSection } from './OrthoSection';
+import { SheetPreview } from './SheetPreview';
 import { downloadBytes, shareBytes } from '../utils/fileDownloader';
 
 const STORE_KEY = 'achero.drawing';
 
-interface Saved {
+export interface Saved {
   project: string;
   revision: string;
   drawnBy: string;
@@ -41,6 +40,7 @@ export function exportDrawingsPdf(
   const ui = useUiConfigStore.getState();
   const sheets = buildIsoSheets(graph, {
     ...loadSaved(),
+    qrOrigin: window.location.origin,
     insulationMm: ui.showInsulation ? ui.insulationThicknessMm : 0,
     ...options
   });
@@ -65,10 +65,8 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
   const insulationThicknessMm = useUiConfigStore((s) => s.insulationThicknessMm);
   const [saved, setSaved] = useState<Saved>(loadSaved);
   const [includeLine, setIncludeLine] = useState(true);
+  const [splitLine, setSplitLine] = useState(true);
   const [includeSpools, setIncludeSpools] = useState(true);
-  const [page, setPage] = useState(0);
-  const [expanded, setExpanded] = useState(false);
-  const [zoom, setZoom] = useState(1);
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -81,6 +79,8 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
 
   const options: IsoSheetOptions = {
     ...saved,
+    splitLine,
+    qrOrigin: window.location.origin,
     insulationMm: showInsulation ? insulationThicknessMm : 0,
     includeLine,
     spoolIds: includeSpools ? undefined : []
@@ -88,11 +88,8 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
   const sheets = useMemo(
     () => (graph.components.size ? buildIsoSheets(graph, options) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph, version, saved, includeLine, includeSpools, showInsulation, insulationThicknessMm]
+    [graph, version, saved, includeLine, splitLine, includeSpools, showInsulation, insulationThicknessMm]
   );
-  const safePage = Math.min(page, Math.max(0, sheets.length - 1));
-  const current = sheets[safePage];
-  const svg = useMemo(() => (current ? sheetToSvg(current) : ''), [current]);
   const base = `ISO_${lineRef || graph.activeLineNumber}`;
 
   const pdfBytes = () => sheetsToPdf(sheets, { title: base, author: saved.drawnBy || 'Achero Plant 3D' });
@@ -122,102 +119,36 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
     </label>
   );
 
-  const previewModal =
-    expanded &&
-    current &&
-    createPortal(
-      <div className="fixed inset-0 z-[90] bg-black/85 flex flex-col p-2 sm:p-4" onClick={() => setExpanded(false)}>
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 bg-[#161a22] border border-[#323946] rounded-t-xl px-3 py-2"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {sheets.map((s, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setPage(i)}
-                className={`h-7 px-2.5 rounded text-[11px] font-mono font-bold border shrink-0 ${
-                  i === safePage ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-[#212631] text-slate-300 border-[#343b48]'
-                }`}
-              >
-                {s.name}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="flex items-center rounded border border-[#343b48] overflow-hidden">
-              {NORTH_OPTS.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => setSaved({ ...saved, north: n.id })}
-                  className={`h-7 px-2 text-[10px] font-mono font-bold ${
-                    saved.north === n.id ? 'bg-[#0696d7] text-white' : 'bg-[#212631] text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Orientación del Norte isométrico"
-                >
-                  {n.label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setSaved({ ...saved, theme: saved.theme === 'plant3d' ? 'mono' : 'plant3d' })}
-              className="h-7 px-2 rounded bg-[#212631] border border-[#343b48] text-[10px] font-bold text-sky-300 hover:border-[#38bdf8]"
-              title="Cambiar estilo visual del plano"
-            >
-              {saved.theme === 'plant3d' ? 'Plant 3D' : 'B/N'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(1, Math.round((z - 0.5) * 10) / 10))}
-              className="h-7 w-7 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center"
-              aria-label="Alejar plano"
-            >
-              <ZoomOut size={14} />
-            </button>
-            <span className="text-[10px] font-mono text-slate-300 w-10 text-center">{Math.round(zoom * 100)}%</span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.5) * 10) / 10))}
-              className="h-7 w-7 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center"
-              aria-label="Acercar plano"
-            >
-              <ZoomIn size={14} />
-            </button>
-            <button
-              type="button"
-              onClick={download}
-              className="h-7 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
-            >
-              PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => setExpanded(false)}
-              className="h-7 w-7 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center"
-              aria-label="Cerrar vista previa"
-            >
-              <X size={15} />
-            </button>
-          </div>
-        </div>
-        <div
-          className="flex-1 bg-[#0f131a] border-x border-b border-[#323946] rounded-b-xl overflow-auto p-3 flex items-start justify-center"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div
-            style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: zoom === 1 ? '1150px' : 'none' }}
-            className="bg-white shadow-2xl rounded overflow-hidden shrink-0"
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
-        </div>
-      </div>,
-      document.body
-    );
+  const extra = (
+    <>
+      <div className="flex items-center rounded border border-[#343b48] overflow-hidden">
+        {NORTH_OPTS.map((n) => (
+          <button
+            key={n.id}
+            type="button"
+            onClick={() => setSaved({ ...saved, north: n.id })}
+            className={`h-7 px-2 text-[10px] font-mono font-bold ${
+              saved.north === n.id ? 'bg-[#0696d7] text-white' : 'bg-[#212631] text-slate-400 hover:text-slate-200'
+            }`}
+            title="Orientación del Norte isométrico"
+          >
+            {n.label}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => setSaved({ ...saved, theme: saved.theme === 'plant3d' ? 'mono' : 'plant3d' })}
+        className="h-7 px-2 rounded bg-[#212631] border border-[#343b48] text-[10px] font-bold text-sky-300 hover:border-[#38bdf8]"
+        title="Cambiar estilo visual del plano"
+      >
+        {saved.theme === 'plant3d' ? 'Plant 3D' : 'B/N'}
+      </button>
+    </>
+  );
 
   return (
+    <>
     <div className="bg-[#252830] border border-emerald-600/60 rounded-lg p-4 shadow-sm">
       <div className="flex items-center justify-between mb-2">
         <span className="font-bold text-slate-100">Planos isométricos (PDF)</span>
@@ -227,7 +158,7 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
       </div>
       <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
         Estilo AutoCAD Plant 3D: cotas con flechas cerradas y total de tramo, símbolos por tipo de válvula, soportes, triángulos de desvío,
-        recuadros de BOM con Sch/Cl, diamantes de corte y Norte rotativo.
+        recuadros de BOM con Sch/Cl, diamantes de corte y Norte rotativo. El plano de cada spool lleva un código QR que lo abre en la app.
       </p>
 
       <div className="grid grid-cols-2 gap-2 mb-2">
@@ -291,7 +222,7 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
           </div>
         </label>
       </div>
-      <div className="flex gap-4 mb-3 text-[11px] text-slate-300">
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 mb-3 text-[11px] text-slate-300">
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={includeLine} onChange={(e) => setIncludeLine(e.target.checked)} className="accent-[#0696d7]" />
           Línea completa
@@ -300,49 +231,13 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
           <input type="checkbox" checked={includeSpools} onChange={(e) => setIncludeSpools(e.target.checked)} className="accent-[#0696d7]" />
           Un plano por spool
         </label>
+        <label className="flex items-center gap-1.5" title="Si la línea tiene muchas piezas se reparte en varias hojas para que se lea">
+          <input type="checkbox" checked={splitLine} disabled={!includeLine} onChange={(e) => setSplitLine(e.target.checked)} className="accent-[#0696d7]" />
+          Repartir líneas largas
+        </label>
       </div>
 
-      {current && (
-        <div className="mb-3">
-          <div className="flex items-center justify-between gap-1 mb-1">
-            <div className="flex items-center gap-1 overflow-x-auto">
-              {sheets.map((s, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setPage(i)}
-                  className={`h-6 px-2 rounded text-[10px] font-mono font-bold border shrink-0 ${
-                    i === safePage ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-[#181a20] text-slate-400 border-[#343b48]'
-                  }`}
-                >
-                  {s.name}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setZoom(1);
-                setExpanded(true);
-              }}
-              className="h-6 px-2 rounded bg-[#181a20] hover:bg-[#232832] border border-[#38bdf8]/50 text-[10px] font-bold text-sky-300 flex items-center gap-1 shrink-0"
-              title="Ampliar plano en pantalla completa"
-            >
-              <Maximize2 size={11} />
-              Ampliar
-            </button>
-          </div>
-          <div
-            className="rounded border border-[#343b48] overflow-hidden bg-white cursor-zoom-in"
-            onClick={() => {
-              setZoom(1);
-              setExpanded(true);
-            }}
-            title="Tocá para ampliar"
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
-        </div>
-      )}
+      <SheetPreview sheets={sheets} onPdf={download} extra={extra} />
 
       <div className="flex gap-2">
         <button
@@ -363,7 +258,8 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
         </button>
       </div>
       {msg && <p className="text-[10px] text-amber-300 mt-1">{msg}</p>}
-      {previewModal}
     </div>
+    <OrthoSection saved={saved} fileBase={lineRef || graph.activeLineNumber} />
+    </>
   );
 };

@@ -67,7 +67,7 @@ export function pieceRows(graph: PipingGraph, spools: SpoolResult): PieceRow[] {
       spool: spools.spoolOf.get(c.id) ?? '',
       nd: p.nominalDiameter,
       nd2: p.reducedNominalDiameter && p.reducedNominalDiameter !== p.nominalDiameter ? p.reducedNominalDiameter : null,
-      schedule: p.schedule || '',
+      schedule: p.scheduleAssumed ? '' : p.schedule || '',
       pressureClass: p.pressureClass || c.ports.find((q) => q.pressureClass)?.pressureClass || '',
       description: p.description || p.familyDescription || '',
       spec: c.specCode || '',

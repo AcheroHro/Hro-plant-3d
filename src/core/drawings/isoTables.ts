@@ -81,7 +81,9 @@ function schClassOf(c: Component): string {
     if (sch) return sch[1].toUpperCase();
   }
   const cls = p.pressureClass || c.ports.find((q) => q.pressureClass)?.pressureClass;
-  const sch = p.schedule || c.ports.find((q) => q.schedule)?.schedule;
+  // Un schedule supuesto no se escribe en el plano: mejor en blanco que equivocado
+  if (c.type === 'PIPE' && p.scheduleAssumed) return '—';
+  const sch = p.scheduleAssumed ? undefined : p.schedule || c.ports.find((q) => q.schedule)?.schedule;
   if (c.type === 'PIPE') return (sch || '').replace(/^SCH\s*/i, '') || 'STD';
   if (cls && cls !== '0') return cls;
   if (sch) return sch.replace(/^SCH\s*/i, '');

@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { bomSheet, cutSheet, PieceRow, pieceRows, pieceSheet } from '../core/data/pieceTable';
+import { buildXlsx, XLSX_MIME } from '../core/export/xlsx';
+import { computeSpools } from '../core/spools/spoolEngine';
 import { usePipingStore } from '../store/usePipingStore';
 import { NippleEndFinish } from '../types/piping';
-import { downloadFile } from '../utils/fileDownloader';
+import { downloadBytes, downloadFile } from '../utils/fileDownloader';
+import { CutPlanTab } from './CutPlanTab';
+import { DataTab } from './DataTab';
+import { Modal } from './Modal';
 
 export const BomModal: React.FC = () => {
   const isBomOpen = usePipingStore((s) => s.isBomOpen);
@@ -13,7 +19,11 @@ export const BomModal: React.FC = () => {
   const updatePipeEndFinishes = usePipingStore((s) => s.updatePipeEndFinishes);
   const setSelectedComponentId = usePipingStore((s) => s.setSelectedComponentId);
 
-  const [activeTab, setActiveTab] = useState<'CUT_LIST' | 'BOM'>('CUT_LIST');
+  const [activeTab, setActiveTab] = useState<'DATA' | 'CUT_LIST' | 'CUT_PLAN' | 'BOM'>('DATA');
+  // Las filas que se ven en la tabla, con su filtro y su orden: eso es lo que va al Excel
+  const [shownPieces, setShownPieces] = useState<PieceRow[]>([]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pieces = useMemo(() => (isBomOpen ? pieceRows(graph, computeSpools(graph)) : []), [isBomOpen, graph, version]);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
 
   if (!isBomOpen) return null;
@@ -47,6 +57,12 @@ export const BomModal: React.FC = () => {
     const csvContent =
       '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\r\n');
     downloadFile(`Lista_Cortes_${lineNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`, csvContent, 'text/csv');
+  };
+
+  const handleExportXlsx = () => {
+    const name = `Piezas_${lineNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`;
+    downloadBytes(name, buildXlsx([pieceSheet(activeTab === 'DATA' ? shownPieces : pieces), bomSheet(graph), cutSheet(graph)]), XLSX_MIME);
+    usePipingStore.setState({ statusMessage: `Planilla exportada: ${name} (piezas, materiales y cortes).` });
   };
 
   const handleShareOrCopyCutList = async () => {
@@ -107,8 +123,8 @@ export const BomModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm select-none">
-      <div className="w-full max-w-3xl bg-[#1b1f26] border border-[#343b48] rounded-xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+    <Modal label="Piezas, cortes y materiales" onClose={toggleBom}>
+      <div className="w-full max-w-6xl bg-[#1b1f26] border border-[#343b48] rounded-xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
         {/* Cabecera estilo AutoCAD Plant 3D Data Manager */}
         <div className="h-14 px-4 bg-[#232832] border-b border-[#343b48] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
@@ -117,7 +133,7 @@ export const BomModal: React.FC = () => {
             </span>
             <div className="flex flex-col">
               <span className="font-bold text-sm text-slate-100">
-                Lista de cortes y materiales
+                Piezas, cortes y materiales
               </span>
               <span className="text-[11px] text-slate-400 font-mono">
                 Línea: <strong className="text-amber-300">{lineNumber}</strong> • Spec:{' '}
@@ -136,34 +152,35 @@ export const BomModal: React.FC = () => {
         </div>
 
         {/* Pestañas de navegación */}
-        <div className="flex px-4 pt-2 bg-[#161920] border-b border-[#343b48] gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('CUT_LIST')}
-            className={`px-3.5 py-2 text-xs font-bold rounded-t border-t border-x transition-all ${
-              activeTab === 'CUT_LIST'
-                ? 'bg-[#1b1f26] text-emerald-400 border-[#343b48]'
-                : 'bg-transparent text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            Lista de cortes ({cutList.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('BOM')}
-            className={`px-3.5 py-2 text-xs font-bold rounded-t border-t border-x transition-all ${
-              activeTab === 'BOM'
-                ? 'bg-[#1b1f26] text-[#38bdf8] border-[#343b48]'
-                : 'bg-transparent text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            Lista de Materiales BOM ({bom.length})
-          </button>
+        <div className="flex px-4 pt-2 bg-[#161920] border-b border-[#343b48] gap-1 overflow-x-auto no-scrollbar shrink-0">
+          {(
+            [
+              ['DATA', `Piezas (${graph.components.size})`],
+              ['CUT_LIST', `Cortes (${cutList.length})`],
+              ['CUT_PLAN', 'Plan de corte'],
+              ['BOM', `Materiales (${bom.length})`]
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`px-3 py-2 text-xs font-bold rounded-t border-t border-x transition-all shrink-0 ${
+                activeTab === id ? 'bg-[#1b1f26] text-emerald-400 border-[#343b48]' : 'bg-transparent text-slate-400 border-transparent hover:text-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* Contenido tabular */}
         <div className="flex-1 overflow-y-auto p-3">
-          {activeTab === 'CUT_LIST' ? (
+          {activeTab === 'DATA' ? (
+            <DataTab rows={pieces} onShownChange={setShownPieces} onClose={toggleBom} />
+          ) : activeTab === 'CUT_PLAN' ? (
+            <CutPlanTab />
+          ) : activeTab === 'CUT_LIST' ? (
             cutList.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs">
                 Todavía no hay caños en el modelo.
@@ -297,20 +314,35 @@ export const BomModal: React.FC = () => {
         {/* Pie del modal con exportación directa a CSV (Excel) y compartir por WhatsApp */}
         <div className="px-4 py-2.5 bg-[#232832] border-t border-[#343b48] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-xs transition-all"
-            >
-              Exportar CSV (Excel)
-            </button>
-            <button
-              type="button"
-              onClick={handleShareOrCopyCutList}
-              className="px-3 py-1.5 bg-[#2f3542] hover:bg-[#3b4252] border border-[#4b5563] text-slate-100 font-bold rounded text-xs transition-all"
-            >
-              {copiedMsg || 'Compartir / Copiar Lista'}
-            </button>
+            {activeTab !== 'CUT_PLAN' && (
+              <button
+                type="button"
+                onClick={handleExportXlsx}
+                disabled={!pieces.length}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-xs transition-all disabled:opacity-40"
+                title="Una planilla con tres hojas: piezas, materiales y cortes"
+              >
+                Exportar Excel
+              </button>
+            )}
+            {activeTab === 'CUT_LIST' && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="px-3 py-1.5 bg-[#2f3542] hover:bg-[#3b4252] border border-[#4b5563] text-slate-100 font-bold rounded text-xs transition-all"
+                >
+                  CSV de cortes
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareOrCopyCutList}
+                  className="px-3 py-1.5 bg-[#2f3542] hover:bg-[#3b4252] border border-[#4b5563] text-slate-100 font-bold rounded text-xs transition-all"
+                >
+                  {copiedMsg || 'Compartir lista'}
+                </button>
+              </>
+            )}
           </div>
           <button
             type="button"
@@ -321,6 +353,6 @@ export const BomModal: React.FC = () => {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

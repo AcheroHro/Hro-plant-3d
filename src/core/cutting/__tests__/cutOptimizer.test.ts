@@ -8,6 +8,7 @@ const group = (lengths: number[]): CutGroup => ({
   nominalDiameter: 2,
   schedule: '40',
   material: 'A53',
+  spec: 'CS150',
   pieces: lengths.map((lengthMm, i) => ({ id: `p${i}`, label: `N-${i + 1}`, spool: '', lengthMm }))
 });
 const opts = (o: Partial<CutOptions> = {}): CutOptions => ({ barMm: 6000, kerfMm: 3, minUsefulMm: 500, ...o });
@@ -87,5 +88,15 @@ describe('Optimizador de cortes', () => {
     for (const x of groups) for (const p of x.pieces) expect(g.components.get(p.id)!.parameters.nominalDiameter).toBe(x.nominalDiameter);
     // "Cano" y 'Cano 3" L=100 (TD-1041)' son el mismo material
     expect(groups.filter((x) => x.nominalDiameter === 3)).toHaveLength(1);
+  });
+
+  it('no corta acero y CPVC de la misma tira, y no inventa el schedule que el PCF no trae', async () => {
+    const spec = await loadSpec('AES-CS150-A53');
+    const files = ['L01.pcf', 'L06.pcf'].map((name) => ({ name, content: readFixtureText('pcf/acido', name) }));
+    const g = PcfImporter.importBatch(files, { specReader: spec }).graph;
+    const small = cutGroups(g).filter((x) => x.nominalDiameter === 1.5);
+    expect(small.map((x) => x.spec).sort()).toEqual(['AES-CPVC80', 'AES-CS150-A53']);
+    expect(small.find((x) => x.spec === 'AES-CPVC80')!.schedule).toBe('S/D');
+    expect(small.find((x) => x.spec === 'AES-CS150-A53')!.schedule).not.toBe('S/D');
   });
 });
