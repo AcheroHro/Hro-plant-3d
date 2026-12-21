@@ -36,10 +36,15 @@ const LINE_OVER: Partial<Record<Layer, number>> = {
 const TEXT_ON_TEXT = 2000;
 const LINE_ON_TEXT = 140;
 
+/** Lado de cada zona del índice de obstáculos, en mm de papel */
+const CELL = 6;
+
 interface Obstacle {
   a: Pt;
   b: Pt;
   layer: Layer;
+  /** Última búsqueda que ya lo contó */
+  seen: number;
 }
 
 export interface PlaceOptions {
@@ -55,11 +60,12 @@ export interface PlaceOptions {
 export class SheetBuilder {
   prims: Prim[] = [];
   boxes: Obb[] = [];
-  private obstacles: Obstacle[] = [];
+  private cells = new Map<number, Obstacle[]>();
+  private query = 0;
   constructor(public width: number, public height: number, public area: DrawArea) {}
 
   private block(a: Pt, b: Pt, layer: Layer) {
-    if (TEXT_OVER[layer] !== undefined) this.obstacles.push({ a, b, layer });
+    if (TEXT_OVER[layer] !== undefined) this.index({ a, b, layer, seen: 0 });
   }
 
   line(a: Pt, b: Pt, w: number, layer: Layer, dash = false) {
@@ -104,12 +110,48 @@ export class SheetBuilder {
     this.boxes.push(box);
   }
 
+  private index(o: Obstacle) {
+    // Un tramo largo en diagonal se anota solo en las zonas por las que pasa
+    const n = Math.max(1, Math.ceil(len(sub(o.b, o.a)) / CELL));
+    let last = '';
+    for (let i = 0; i <= n; i++) {
+      const p = add(o.a, mul(sub(o.b, o.a), i / n));
+      const cx = Math.floor(p[0] / CELL);
+      const cy = Math.floor(p[1] / CELL);
+      const key = `${cx},${cy}`;
+      if (key === last) continue;
+      last = key;
+      const cell = this.cells.get(cx * 4096 + cy);
+      if (cell) cell.push(o);
+      else this.cells.set(cx * 4096 + cy, [o]);
+    }
+  }
+
+  /** Obstáculos cerca de un rectángulo, sin repetir */
+  private near(x0: number, y0: number, x1: number, y1: number, visit: (o: Obstacle) => void) {
+    const stamp = ++this.query;
+    // Una zona de margen: el anotado por muestras puede saltear una esquina
+    for (let cx = Math.floor(x0 / CELL) - 1; cx <= Math.floor(x1 / CELL) + 1; cx++) {
+      for (let cy = Math.floor(y0 / CELL) - 1; cy <= Math.floor(y1 / CELL) + 1; cy++) {
+        for (const o of this.cells.get(cx * 4096 + cy) ?? []) {
+          if (o.seen === stamp) continue;
+          o.seen = stamp;
+          if (Math.max(o.a[0], o.b[0]) < x0 || Math.min(o.a[0], o.b[0]) > x1 || Math.max(o.a[1], o.b[1]) < y0 || Math.min(o.a[1], o.b[1]) > y1) continue;
+          visit(o);
+        }
+      }
+    }
+  }
+
   /** Cuánto molesta un texto en ese lugar (0 = libre; infinito = fuera del área de dibujo) */
   textCost(box: Obb): number {
     if (!this.inArea(box)) return Infinity;
     let cost = 0;
     for (const other of this.boxes) if (obbOverlap(other, box)) cost += TEXT_ON_TEXT;
-    for (const o of this.obstacles) if (segmentInObb(o.a, o.b, box) > 0) cost += TEXT_OVER[o.layer]!;
+    const r = Math.hypot(box.hw, box.hh);
+    this.near(box.c[0] - r, box.c[1] - r, box.c[0] + r, box.c[1] + r, (o) => {
+      if (segmentInObb(o.a, o.b, box) > 0) cost += TEXT_OVER[o.layer]!;
+    });
     return cost;
   }
 
@@ -117,7 +159,9 @@ export class SheetBuilder {
   lineCost(a: Pt, b: Pt, factor = 1): number {
     let cost = 0;
     for (const box of this.boxes) if (segmentInObb(a, b, box) > 0) cost += LINE_ON_TEXT;
-    for (const o of this.obstacles) if (segmentsCross(a, b, o.a, o.b)) cost += LINE_OVER[o.layer]! * factor;
+    this.near(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), (o) => {
+      if (segmentsCross(a, b, o.a, o.b)) cost += LINE_OVER[o.layer]! * factor;
+    });
     return cost;
   }
 
