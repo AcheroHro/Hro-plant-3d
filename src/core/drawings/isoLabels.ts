@@ -106,11 +106,18 @@ export function placeLabel(b: SheetBuilder, p: Pt, s: string, size: number, laye
   b.text([c[0] - w / 2, c[1] - size * 0.36], s, size, layer, { bold });
 }
 
-/** Recuadro cuadrado estilo Plant 3D [2] con guía a la pieza */
-export function itemBoxCallout(b: SheetBuilder, p: Pt, label: string, layer: Layer = 'TEXT') {
+/** Recuadro cuadrado estilo Plant 3D [2] con guía a la pieza; `note` va debajo del número */
+export function itemBoxCallout(b: SheetBuilder, p: Pt, label: string, layer: Layer = 'TEXT', note = '') {
   const hw = Math.max(2.1, textWidth(label, 2.2, true) / 2 + 1.0);
   const hh = 2.1;
-  const { c, edge } = b.place(p, hw, hh, { gaps: [5, 7.5, 10.5, 14, 18, 23, 29, 36], leaderFrom: 0, prefer: [55, 125, -55, -125] });
+  const noteH = note ? 2.6 : 0;
+  const placed = b.place(p, Math.max(hw, textWidth(note, 1.75, true) / 2), hh + noteH / 2, { gaps: [5, 7.5, 10.5, 14, 18, 23, 29, 36], leaderFrom: 0, prefer: [55, 125, -55, -125] });
+  // Centro del recuadro: la nota ocupa la parte de abajo del lugar reservado
+  const c: Pt = [placed.c[0], placed.c[1] + noteH / 2];
+  // Si la pieza queda abajo, la guía llega a la nota; si no, al recuadro
+  const below = note !== '' && p[1] < placed.c[1] - hh - noteH / 2;
+  const edge: Pt = below ? placed.edge : [Math.max(c[0] - hw, Math.min(c[0] + hw, p[0])), Math.max(c[1] - hh, Math.min(c[1] + hh, p[1]))];
+  if (note) b.text([c[0], c[1] - hh - 1.9], note, 1.75, layer, { align: 'c', bold: true });
   b.line(edge, p, 0.16, layer);
   b.circle(p, 0.45, 0.12, layer, true);
   b.rect(c[0] - hw, c[1] - hh, hw * 2, hh * 2, 0.28, layer);
@@ -118,13 +125,17 @@ export function itemBoxCallout(b: SheetBuilder, p: Pt, label: string, layer: Lay
 }
 
 /** Hexágono alargado estilo Isogen <N-01> para identificar cortes de caño */
-export function cutDiamond(b: SheetBuilder, p: Pt, label: string) {
+export function cutDiamond(b: SheetBuilder, ends: [Pt, Pt], label: string) {
+  const along = (t: number): Pt => add(ends[0], mul(sub(ends[1], ends[0]), t));
   const size = 1.9;
   const hw = textWidth(label, size, true) / 2 + 1.1;
   const tip = 1.6;
   const hh = 1.75;
-  const { c, edge, leader } = b.place(p, hw + tip, hh, { gaps: [1.8, 3.5, 6, 9, 13, 18, 24, 31], leaderFrom: 5, prefer: [-60, 120, 60, -120] });
-  if (leader) b.line(edge, p, 0.13, 'TEXT');
+  const { c, edge, leader, from } = b.place(along(0.5), hw + tip, hh, {
+    gaps: [1.8, 3.5, 6, 9, 13, 18, 24, 31, 40, 50],
+    anchors: [0.35, 0.65, 0.2, 0.8].map(along),
+    leaderFrom: 5, prefer: [-60, 120, 60, -120] });
+  if (leader) b.line(edge, from, 0.13, 'TEXT');
   b.poly(
     [
       [c[0] - hw - tip, c[1]],

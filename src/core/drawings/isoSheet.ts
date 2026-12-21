@@ -4,6 +4,7 @@ import { isFaceEnd } from '../graph/PipingGraph';
 import { computeSpools, Spool, SpoolResult, SpoolWeld } from '../spools/spoolEngine';
 import { Component, Port, SupportMark } from '../../types/piping';
 import { drawDimensions } from './isoDimensions';
+import { flatSideLabel, reducerShape } from './reducerShape';
 import { cutDiamond, drawContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
 import { buildLayout } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawRollingOffset, drawSupport, midPoint, symSize } from './isoSymbols';
@@ -282,9 +283,9 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   }
 
   // Contexto en gris
-  for (const c of context) drawComponent(b, graph, c, P, 'FADED');
+  for (const c of context) drawComponent(b, graph, c, P, 'FADED', iso);
   // Piezas de la hoja
-  for (const c of main) drawComponent(b, graph, c, P, 'PIPE');
+  for (const c of main) drawComponent(b, graph, c, P, 'PIPE', iso);
 
   // Lista de materiales (incluyendo soportes) para asignar ítems [1], [2], [3]...
   // Junta y bulones: en el spool, si las dos bridas son suyas; en la línea, en la hoja de la primera pieza
@@ -324,7 +325,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   for (const c of main) {
     const mid = midPoint(c);
     const item = itemOf.get(c.id);
-    if (mid && c.type !== 'PIPE' && item !== undefined) itemBoxCallout(b, P(mid), String(item));
+    const flat = reducerShape(graph, c)?.flat;
+    if (mid && c.type !== 'PIPE' && item !== undefined) itemBoxCallout(b, P(mid), String(item), 'TEXT', flat ? flatSideLabel(flat) : '');
   }
   for (const { mark, tip } of supportTips) {
     const item = supportItemOf.get(mark.id);
@@ -336,9 +338,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
     placeLabel(b, P(w.position), w.number + (w.allowanceMm ? ` +${w.allowanceMm}` : ''), field ? 2.1 : 1.75, field ? 'FIELD' : 'WELD', field, field ? 4 : 3.4);
   }
   for (const c of main) {
-    const mid = c.type === 'PIPE' ? midPoint(c) : null;
     const cut = cutOf.get(c.id);
-    if (mid && cut) cutDiamond(b, P(mid), cut.nippleId);
+    if (cut && c.type === 'PIPE' && c.ports.length >= 2) cutDiamond(b, [P(c.ports[0].position), P(c.ports[1].position)], cut.nippleId);
   }
 
   // Columna derecha: tablas Plant 3D (BOM con SCH/CL, Lista de Cortes, Soldaduras/Spools) y rótulo

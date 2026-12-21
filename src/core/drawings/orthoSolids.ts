@@ -4,6 +4,7 @@ import { isFaceEnd } from '../graph/PipingGraph';
 import { EquipmentRecord, nozzleWorldPose } from '../equipment/equipmentCatalog';
 import { valveShapeOf, valveStemDirection } from '../../viewport/buildComponentMesh';
 import { Component, Port } from '../../types/piping';
+import { reducerShape } from './reducerShape';
 
 /**
  * Cada pieza como un grupo de cuerpos convexos (cilindros, conos, cajas). Proyectando los puntos y
@@ -140,7 +141,7 @@ function valveSolids(c: Component): THREE.Vector3[][] {
   return solids;
 }
 
-function componentSolids(c: Component): THREE.Vector3[][] {
+function componentSolids(graph: PipingGraph, c: Component): THREE.Vector3[][] {
   const ps = c.ports;
   switch (c.type) {
     case 'ELBOW':
@@ -165,6 +166,12 @@ function componentSolids(c: Component): THREE.Vector3[][] {
     case 'VALVE':
       if (ps.length >= 2) return valveSolids(c);
       break;
+    case 'REDUCER': {
+      // Las dos caras van a escuadra con el caño, también en la excéntrica
+      const shape = reducerShape(graph, c);
+      if (shape) return [[...ring(ps[0].position, shape.axis, odOf(c, ps[0]) / 2), ...ring(ps[1].position, shape.axis, odOf(c, ps[1]) / 2)]];
+      break;
+    }
   }
   if (ps.length >= 2) return [cylinder(ps[0].position, ps[1].position, odOf(c, ps[0]) / 2, odOf(c, ps[1]) / 2)];
   const line = c.centerline;
@@ -215,7 +222,7 @@ export function pipingBodies(graph: PipingGraph, ids: ReadonlySet<string> | null
     if (!pts.length) continue;
     const center = pts.reduce((n, v) => n.add(v), new THREE.Vector3()).divideScalar(pts.length);
     if (box && !inside(center, box)) continue;
-    const solids = componentSolids(c);
+    const solids = componentSolids(graph, c);
     if (solids.length) out.push({ id: c.id, kind: 'fitting', solids });
   }
   return out;

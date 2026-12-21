@@ -52,6 +52,8 @@ export interface PlaceOptions {
   gaps?: number[];
   /** Dibujar línea guía cuando queda más lejos que esto (mm) */
   leaderFrom?: number;
+  /** Otros puntos de la pieza desde donde también se la puede señalar */
+  anchors?: Pt[];
   /** Ángulos preferidos primero (grados) */
   prefer?: number[];
 }
@@ -170,26 +172,27 @@ export class SheetBuilder {
    * prueba en círculos cada vez más grandes y se queda con el que menos molesta. Siempre ubica
    * la etiqueta (nunca la omite) y reserva su lugar.
    */
-  place(p: Pt, hw: number, hh: number, opts: PlaceOptions = {}): { c: Pt; edge: Pt; leader: boolean } {
+  place(at: Pt, hw: number, hh: number, opts: PlaceOptions = {}): { c: Pt; edge: Pt; leader: boolean; from: Pt } {
     const gaps = opts.gaps ?? [2, 4, 7, 10, 14, 19, 25, 32, 40];
     const leaderFrom = opts.leaderFrom ?? 3;
     const prefer = opts.prefer ?? [];
     const angles = [...prefer, ...Array.from({ length: 24 }, (_, i) => i * 15).filter((a) => !prefer.includes(a))];
-    const edgeOf = (c: Pt): Pt => [Math.max(c[0] - hw, Math.min(c[0] + hw, p[0])), Math.max(c[1] - hh, Math.min(c[1] + hh, p[1]))];
-    type Spot = { c: Pt; edge: Pt; leader: boolean; cost: number };
+    const edgeOf = (c: Pt, p: Pt): Pt => [Math.max(c[0] - hw, Math.min(c[0] + hw, p[0])), Math.max(c[1] - hh, Math.min(c[1] + hh, p[1]))];
+    type Spot = { c: Pt; edge: Pt; leader: boolean; from: Pt; cost: number };
     let best: Spot | undefined;
-    for (const gap of gaps) {
+    const tries = gaps.flatMap((gap) => [at, ...(opts.anchors ?? [])].map((p, k) => ({ gap, p, base: gap * 1.2 + k * 1.5 })));
+    for (const { gap, p, base } of tries) {
       if (best && best.cost <= gap * 1.2) break;
       for (const [i, deg] of angles.entries()) {
         const u: Pt = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
         // Del centro al borde de la caja en esa dirección, más la separación
         const reach = Math.min(hw / Math.max(Math.abs(u[0]), 1e-6), hh / Math.max(Math.abs(u[1]), 1e-6));
         const c = add(p, mul(u, reach + gap));
-        let cost = gap * 1.2 + (prefer.length && i >= prefer.length ? 1.5 : 0);
+        let cost = base + (prefer.length && i >= prefer.length ? 1.5 : 0);
         if (best && cost >= best.cost) continue;
         cost += this.textCost(obb(c, hw + 0.35, hh + 0.35));
         if (best && cost >= best.cost) continue;
-        const edge = edgeOf(c);
+        const edge = edgeOf(c, p);
         const leader = gap >= leaderFrom;
         if (leader) {
           // La guía sale de la pieza: ahí no cuenta cruzarla
@@ -197,14 +200,14 @@ export class SheetBuilder {
           const start = add(p, mul(d, Math.min(1.5, len(sub(edge, p)) / 2)));
           cost += this.lineCost(start, edge);
         }
-        if (!best || cost < best.cost) best = { c, edge, leader, cost };
+        if (!best || cost < best.cost) best = { c, edge, leader, from: p, cost };
       }
     }
     if (!best) {
       // Punto pegado al marco: adentro del área, lo más cerca posible
       const { x0, y0, x1, y1 } = this.area;
-      const c: Pt = [Math.max(x0 + hw, Math.min(x1 - hw, p[0])), Math.max(y0 + hh, Math.min(y1 - hh, p[1]))];
-      best = { c, edge: edgeOf(c), leader: false, cost: 0 };
+      const c: Pt = [Math.max(x0 + hw, Math.min(x1 - hw, at[0])), Math.max(y0 + hh, Math.min(y1 - hh, at[1]))];
+      best = { c, edge: edgeOf(c, at), leader: false, from: at, cost: 0 };
     }
     this.reserve(obb(best.c, hw + 0.35, hh + 0.35));
     return best;

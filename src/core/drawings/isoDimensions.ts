@@ -7,6 +7,7 @@ import { Obb, add, len, mul, norm, obb, obbOverlap, perp, segmentInObb, sub } fr
 import { Pt, textWidth } from './sheet';
 import { SheetBuilder } from './sheetBuilder';
 import { filledArrow } from './isoSymbols';
+import { reducerShape } from './reducerShape';
 
 /**
  * Cotas del isométrico. Todas las parciales de un tramo van sobre la misma línea y la total va
@@ -50,9 +51,13 @@ export function drawDimensions(
   P: (v: THREE.Vector3) => Pt,
   iso: (v: THREE.Vector3) => Pt
 ) {
-  const legs: { o: THREE.Vector3; d: THREE.Vector3; ids: Set<string> }[] = [];
+  const legs: { o: THREE.Vector3; d: THREE.Vector3; ids: Set<string>; shifts: THREE.Vector3[] }[] = [];
   const legOf = new Map<string, number>();
+  // Después de una excéntrica el eje sigue paralelo, corrido: es el mismo tramo y se acota seguido
+  const lateralOf = (c: Component) => reducerShape(graph, c)?.lateral ?? new THREE.Vector3();
   const axisOf = (c: Component) => {
+    const shape = reducerShape(graph, c);
+    if (shape) return { o: c.ports[0].position, d: shape.axis.clone().multiplyScalar(c.ports[1].position.distanceTo(c.ports[0].position)) };
     if (c.ports.length >= 2) return { o: c.ports[0].position, d: c.ports[1].position.clone().sub(c.ports[0].position) };
     if (c.centerline.length >= 2) return { o: c.centerline[0], d: c.centerline[1].clone().sub(c.centerline[0]) };
     return null;
@@ -61,30 +66,35 @@ export function drawDimensions(
     const v = p.clone().sub(o);
     return v.clone().sub(d.clone().multiplyScalar(v.dot(d))).length() < 1.0;
   };
+  const onLeg = (leg: { o: THREE.Vector3; d: THREE.Vector3; shifts: THREE.Vector3[] }, p: THREE.Vector3) =>
+    leg.shifts.some((s) => onLine(leg.o, leg.d, p.clone().sub(s)));
   for (const c of comps) {
     if (!INLINE.has(c.type) || legOf.has(c.id)) continue;
     const ax = axisOf(c);
     if (!ax || ax.d.length() < 0.5) continue;
     const d = ax.d.clone().normalize();
-    const leg = { o: ax.o.clone(), d, ids: new Set([c.id]) };
+    const leg = { o: ax.o.clone(), d, ids: new Set([c.id]), shifts: [new THREE.Vector3()] };
     const idx = legs.length;
     legs.push(leg);
     legOf.set(c.id, idx);
-    const queue = [c];
+    // `shift`: corrimiento del eje en la boca por la que se entró a la pieza
+    const queue = [{ c, entry: c.ports[0], shift: new THREE.Vector3() }];
     while (queue.length) {
-      const cur = queue.shift()!;
+      const { c: cur, entry, shift } = queue.shift()!;
       for (const p of cur.ports) {
+        const here = p === entry ? shift : shift.clone().addScaledVector(lateralOf(cur), entry === cur.ports[0] ? 1 : -1);
+        if (!leg.shifts.some((s) => s.distanceTo(here) < 0.01)) leg.shifts.push(here);
         const j = p.connectedJointId ? graph.joints.get(p.connectedJointId) : undefined;
         if (!j) continue;
         const op = graph.ports.get(j.portAId === p.id ? j.portBId : j.portAId);
         const oc = op ? graph.components.get(op.componentId) : undefined;
-        if (!oc || legOf.has(oc.id) || !INLINE.has(oc.type) || !comps.includes(oc)) continue;
+        if (!op || !oc || legOf.has(oc.id) || !INLINE.has(oc.type) || !comps.includes(oc)) continue;
         const oax = axisOf(oc);
         if (!oax || oax.d.length() < 0.5) continue;
-        if (Math.abs(Math.abs(oax.d.clone().normalize().dot(d)) - 1) > 1e-3 || !onLine(leg.o, d, oax.o)) continue;
+        if (Math.abs(Math.abs(oax.d.clone().normalize().dot(d)) - 1) > 1e-3 || !onLine(leg.o, d, op.position.clone().sub(here))) continue;
         legOf.set(oc.id, idx);
         leg.ids.add(oc.id);
-        queue.push(oc);
+        queue.push({ c: oc, entry: op, shift: here });
       }
     }
   }
@@ -103,11 +113,11 @@ export function drawDimensions(
       }
     }
     for (const c of comps) if (c.type === 'OLET') candidates.add(c);
-    for (const c of candidates) for (const p of dimPoints(graph, c)) if (onLine(leg.o, leg.d, p)) pts.push(p);
+    for (const c of candidates) for (const p of dimPoints(graph, c)) if (onLeg(leg, p)) pts.push(p);
     // Incluir posiciones de soportes sobre el tramo
     for (const sup of supports) {
       const host = graph.supportHost(sup);
-      if (host && leg.ids.has(host.id) && onLine(leg.o, leg.d, sup.position)) pts.push(sup.position);
+      if (host && leg.ids.has(host.id) && onLeg(leg, sup.position)) pts.push(sup.position);
     }
     const sorted = pts
       .map((p) => ({ p, t: p.clone().sub(leg.o).dot(leg.d) }))

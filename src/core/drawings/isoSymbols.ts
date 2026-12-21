@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { reducerShape } from './reducerShape';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { isFaceEnd } from '../graph/PipingGraph';
 import { supportFrame } from '../graph/supportFrame';
@@ -165,7 +166,7 @@ export function drawRollingOffset(b: SheetBuilder, a3: THREE.Vector3, b3: THREE.
   }
 }
 
-export function drawComponent(b: SheetBuilder, graph: PipingGraph, c: Component, P: (v: THREE.Vector3) => Pt, layer: 'PIPE' | 'FADED') {
+export function drawComponent(b: SheetBuilder, graph: PipingGraph, c: Component, P: (v: THREE.Vector3) => Pt, layer: 'PIPE' | 'FADED', iso?: (v: THREE.Vector3) => Pt) {
   const isFaded = layer === 'FADED';
   const pipeW = isFaded ? 0.26 : 0.75;
   const symW = isFaded ? 0.2 : 0.38;
@@ -217,19 +218,25 @@ export function drawComponent(b: SheetBuilder, graph: PipingGraph, c: Component,
     }
     case 'REDUCER': {
       if (ports.length < 2) return;
+      const shape = reducerShape(graph, c);
       const d = norm(sub(ports[1], ports[0]));
-      const n = perp(d);
+      let n = perp(d);
+      if (shape?.flat && iso) {
+        // El lado recto va del lado que le toca en el modelo
+        const f = iso(shape.flat);
+        if (f[0] * n[0] + f[1] * n[1] < 0) n = mul(n, -1);
+      }
       // La diferencia se exagera: el símbolo tiene que leerse como cono aunque sea de 3" a 2"
       const s1 = s * 0.95;
       const small = c.parameters.reducedNominalDiameter ?? c.parameters.nominalDiameter;
       const ratio = Math.min(small, c.parameters.nominalDiameter) / Math.max(small, c.parameters.nominalDiameter);
-      const s2 = s1 * clamp(ratio * 0.75, 0.3, 0.6);
-      const ecc = (c.parameters.lateralOffset ?? 0) > 0.01;
-      const pts: Pt[] = ecc
-        ? [add(ports[0], mul(n, s1)), add(ports[1], mul(n, s1)), add(ports[1], mul(n, s1 - 2 * s2)), add(ports[0], mul(n, -s1))]
-        : [add(ports[0], mul(n, s1)), add(ports[1], mul(n, s2)), add(ports[1], mul(n, -s2)), add(ports[0], mul(n, -s1))];
-      b.poly(pts, true, symW, symLayer);
-      if (ecc) b.line(add(ports[0], mul(n, s1)), add(ports[1], mul(n, s1)), symW * 1.6, symLayer);
+      const ecc = !!shape?.flat;
+      // En la excéntrica la boca chica tiene que seguir abarcando el eje, donde llega el caño
+      const s2 = s1 * (ecc ? 0.62 : clamp(ratio * 0.75, 0.3, 0.6));
+      const [big, little] = shape?.smallLast === false ? [ports[1], ports[0]] : [ports[0], ports[1]];
+      const top = ecc ? s1 : s2;
+      b.poly([add(big, mul(n, s1)), add(little, mul(n, top)), add(little, mul(n, top - 2 * s2)), add(big, mul(n, -s1))], true, symW, symLayer);
+      if (ecc) b.line(add(big, mul(n, s1)), add(little, mul(n, s1)), symW * 2, symLayer);
       if (portEndKind(c, c.ports[0], graph) === 'SW') drawSocketCup(b, ports[0], mul(d, -1), s, weldLayer);
       if (portEndKind(c, c.ports[1], graph) === 'SW') drawSocketCup(b, ports[1], d, s, weldLayer);
       return;

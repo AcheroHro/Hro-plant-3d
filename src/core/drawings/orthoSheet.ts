@@ -443,7 +443,10 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
     const put = (a: number, z: number, across: number, bold: boolean) => {
       drawDimLine(b, pt(a, across), pt(z, across), horizontal ? [0, 1] : [1, 0], bold ? 0.2 : 0.16);
       const label = String(Math.round(Math.abs(z - a)));
-      const c = pt((a + z) / 2, across);
+      // En una cota muy corta las marcas oblicuas ocupan el lugar del número: se escribe más afuera
+      const tiny = Math.abs(z - a) / mm < 3.2 ? 1.4 : 0;
+      const mid = pt((a + z) / 2, across);
+      const c: Pt = horizontal ? [mid[0], mid[1] + tiny] : [mid[0] - tiny, mid[1]];
       const size = bold ? 2.2 : 2;
       const hw = textWidth(label, size, bold) / 2 + 0.4;
       if (horizontal) b.text([c[0], c[1] + 0.8], label, size, 'DIM', { align: 'c', bold });
@@ -475,10 +478,14 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
     return;
   }
   // Niveles a la derecha del alzado y del perfil
+  // Dos niveles casi iguales (una excéntrica): el de arriba se escribe más alto, con la línea quebrada
+  let lastY = -Infinity;
   for (const lv of thin(vertical.map((x) => ({ ...x, q: -x.q })), 4.2 * mm)) {
-    const y = at(0, lv.t)[1];
-    b.line([at(-lv.q, 0)[0], y], [x1 + 5, y], 0.1, 'DIM');
+    const real = at(0, lv.t)[1];
+    const y = Math.max(real, lastY + 3.2);
+    lastY = y;
     const x = x1 + 5;
+    b.poly(y === real ? [[at(-lv.q, 0)[0], y], [x, y]] : [[at(-lv.q, 0)[0], real], [x1 + 1.5, real], [x1 + 3, y], [x, y]], false, 0.1, 'DIM');
     b.poly([[x, y], [x + 1, y + 1.5], [x - 1, y + 1.5]], true, 0.15, 'DIM', false);
     const text = `EL ${lv.t >= 0 ? '+' : ''}${Math.round(lv.t)}`;
     b.text([x + 1.8, y + 0.3], text, 1.9, 'TEXT');
