@@ -106,7 +106,7 @@ export interface PipingState {
   version: number;
   triggerFrameAll: number;
   /** Pedido de encuadrar una pieza (la lista de avisos); seq cambia en cada pedido */
-  focusRequest: { id: string; seq: number; ids?: string[] } | null;
+  focusRequest: { id: string; seq: number; ids?: string[]; points?: THREE.Vector3[] } | null;
   cameraViewPreset: { azimuth: number; polar: number; seq: number } | null;
   /** Familia de Plant fijada por el usuario para cada tipo de pieza (PartFamilyId) */
   preferredFamilies: Record<string, string>;
@@ -274,6 +274,8 @@ export interface PipingState {
   redo: () => void;
   frameAll: () => void;
   /** Elige una pieza y lleva la cámara a ella, aunque estuviera oculta por un aislamiento o un corte */
+  /** Encuadra un lugar del modelo sin elegir nada */
+  focusPoints: (points: THREE.Vector3[]) => void;
   focusComponent: (compId: string, together?: string[]) => void;
   toggleBom: () => void;
   toggleExport: () => void;
@@ -2361,6 +2363,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
       get().setSelectedComponentId(compId);
       set({ focusRequest: { id: compId, ids: together, seq: (get().focusRequest?.seq ?? 0) + 1 } });
     },
+
+    focusPoints: (points) => set({ focusRequest: { id: '', points, seq: (get().focusRequest?.seq ?? 0) + 1 } }),
 
     toggleBom: () => set((state) => ({ isBomOpen: !state.isBomOpen })),
 

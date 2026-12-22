@@ -60,6 +60,8 @@ const TOUCH: HelpGroup[] = [
     title: 'Arriba',
     rows: [
       ['Archivo', 'Proyectos, spec y número de línea; abrir y exportar el PCF, informe de campo, planos, spools con registro de soldaduras, y piezas y cortes.'],
+      ['Peso de un spool', 'En Spools, pestaña Pesos: peso vacío y lleno de agua, y "Ver CG" marca el centro de gravedad en el modelo. Ahí mismo se carga el peso real de válvulas e instrumentos.'],
+      ['Revisión nueva', 'Abrí el PCF nuevo con el proyecto abierto y elegí "Comparar como revisión nueva": muestra qué cambió en piezas, materiales, cortes y spools, sin modificar el modelo.'],
       ['Vistas (el cubo)', 'Encuadrar, medir, caja de corte, aislar una línea, cotas y el plano DXF de fondo.']
     ]
   },
