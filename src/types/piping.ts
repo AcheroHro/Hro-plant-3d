@@ -189,6 +189,10 @@ export interface Component {
     reducedOuterDiameter?: number;
     /** Descripción técnica normalizada */
     description?: string;
+    /** Peso real cargado a mano (kg): manda sobre cualquier otro */
+    weightKg?: number;
+    /** Peso que trae la pieza en la spec (kg) */
+    specWeightKg?: number;
     /** Elementos de la matriz de transformación 4x4 (TRS) para accesorios */
     matrixElements?: number[];
     /** Sub-partes automáticas de conexión bridada P3dJoint (Gasket & BoltSet) */
@@ -332,6 +336,8 @@ export interface SpecFitting {
   takeOff2?: number;
   /** Corrimiento lateral de reducciones excéntricas */
   lateralOffset?: number;
+  /** Peso de catálogo (kg) */
+  weightKg?: number;
   visual?: PartVisualDims;
 }
 

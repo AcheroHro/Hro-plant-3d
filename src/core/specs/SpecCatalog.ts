@@ -362,6 +362,7 @@ export class SpecCatalog {
       portNominalDiameters: part.ports.map((p) => p.nominalDiameter),
       portOuterDiameters: part.ports.map((p) => p.outerDiameterMm),
       visual: g.visual,
+      weightKg: part.weightKg,
       boltCircle,
       boltHoles
     };

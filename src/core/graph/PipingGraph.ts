@@ -108,7 +108,8 @@ export class PipingGraph {
       pressureClass: spec.pressureClass,
       geometryConfidence: spec.geometryConfidence,
       geometryNote: spec.geometryNote,
-      visual: spec.visual
+      visual: spec.visual,
+      specWeightKg: spec.weightKg
     };
   }
 
@@ -1448,7 +1449,7 @@ export class PipingGraph {
    */
   public updateComponentMetadata(
     componentId: string,
-    metadata: { nippleTag?: string; lineNumber?: string; description?: string }
+    metadata: { nippleTag?: string; lineNumber?: string; description?: string; weightKg?: number | null }
   ): Component | null {
     const comp = this.components.get(componentId);
     if (!comp) return null;
@@ -1461,6 +1462,7 @@ export class PipingGraph {
     if (metadata.description !== undefined) {
       comp.parameters.description = metadata.description;
     }
+    if (metadata.weightKg !== undefined) comp.parameters.weightKg = metadata.weightKg ?? undefined;
     return comp;
   }
 

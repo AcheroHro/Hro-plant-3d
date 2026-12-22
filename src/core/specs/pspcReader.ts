@@ -257,6 +257,7 @@ export function readPlantPartsDatabase(db: Database, sourceFile: string): SpecCa
 
     if (!template && category !== 'BOLT_SET' && category !== 'ACTUATOR') missingTemplate++;
 
+    const weight = num(r.Weight);
     parts.push({
       pnpid,
       category,
@@ -276,6 +277,7 @@ export function readPlantPartsDatabase(db: Database, sourceFile: string): SpecCa
       params: parseParamDefinition(str(r.ContentGeometryParamDefinition)),
       lengthScale,
       ports,
+      weightKg: weight !== undefined && weight > 0 ? weight * (/^KG/i.test(str(r.WeightUnit) ?? '') ? 1 : 0.45359237) : undefined,
       extra
     });
   }

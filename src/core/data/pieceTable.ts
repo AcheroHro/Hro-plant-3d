@@ -2,6 +2,7 @@ import type { XlsxSheet } from '../export/xlsx';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { pieceName } from '../pieceNames';
 import { SpoolResult } from '../spools/spoolEngine';
+import { computeWeights, SOURCE_LABEL } from '../weights/weights';
 import { ComponentType } from '../../types/piping';
 
 /** Tabla de todas las piezas del modelo, como el Data Manager de Plant 3D */
@@ -22,6 +23,8 @@ export interface PieceRow {
   itemCode: string;
   /** Largo de corte (caños) o cara a cara */
   lengthMm: number | null;
+  weightKg: number | null;
+  weightSource: string;
   east: number;
   north: number;
   elevation: number;
@@ -44,6 +47,8 @@ export const PIECE_COLUMNS: { key: PieceColumn; header: string; width: number; n
   { key: 'spec', header: 'Spec', width: 18 },
   { key: 'itemCode', header: 'Código', width: 16 },
   { key: 'lengthMm', header: 'Largo (mm)', width: 11, numeric: true },
+  { key: 'weightKg', header: 'Peso (kg)', width: 10, numeric: true },
+  { key: 'weightSource', header: 'Origen del peso', width: 15 },
   { key: 'east', header: 'E', width: 9, numeric: true },
   { key: 'north', header: 'N', width: 9, numeric: true },
   { key: 'elevation', header: 'EL', width: 9, numeric: true },
@@ -52,7 +57,9 @@ export const PIECE_COLUMNS: { key: PieceColumn; header: string; width: number; n
 
 export function pieceRows(graph: PipingGraph, spools: SpoolResult): PieceRow[] {
   const cuts = new Map(graph.calculatePipeCutList().map((c) => [c.componentId, c]));
+  const { pieces } = computeWeights(graph, spools);
   return Array.from(graph.components.values()).map((c) => {
+    const weight = pieces.get(c.id);
     const p = c.parameters;
     const cut = cuts.get(c.id);
     const pts = c.ports.length ? c.ports.map((q) => q.position) : c.centerline;
@@ -73,6 +80,8 @@ export function pieceRows(graph: PipingGraph, spools: SpoolResult): PieceRow[] {
       spec: c.specCode || '',
       itemCode: p.itemCode || '',
       lengthMm: length ? Math.round(length * 10) / 10 : null,
+      weightKg: weight?.kg != null ? Math.round(weight.kg * 100) / 100 : null,
+      weightSource: weight ? SOURCE_LABEL[weight.source] : '',
       east: mid('x'),
       north: mid('y'),
       elevation: mid('z'),

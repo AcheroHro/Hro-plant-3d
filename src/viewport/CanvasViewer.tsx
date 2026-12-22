@@ -82,6 +82,7 @@ export const CanvasViewer: React.FC = () => {
   const hiddenLines = usePipingStore((s) => s.hiddenLines);
   const measureActive = usePipingStore((s) => s.measureActive);
   const measurePoints = usePipingStore((s) => s.measurePoints);
+  const liftMark = usePipingStore((s) => s.liftMark);
   const sectionBox = usePipingStore((s) => s.sectionBox);
   const cameraProjection = useUiConfigStore((s) => s.cameraProjection);
   const toggleCameraProjection = useUiConfigStore((s) => s.toggleCameraProjection);
@@ -162,6 +163,8 @@ export const CanvasViewer: React.FC = () => {
   // Medida entre dos puntos: marcas de tamaño fijo en pantalla y cartel en el medio
   const measureDotsRef = useRef<THREE.Object3D[]>([]);
   const measureLabelRef = useRef<HTMLDivElement>(null);
+  const liftDotRef = useRef<THREE.Object3D | null>(null);
+  const liftLabelRef = useRef<HTMLDivElement>(null);
   const measureMidRef = useRef<THREE.Vector3 | null>(null);
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
 
@@ -477,6 +480,21 @@ export const CanvasViewer: React.FC = () => {
           mLabel.style.transform = `translate(${Math.round(Math.max(4, Math.min(x - 70, viewW - 170)))}px, ${Math.round(Math.max(y - 52, 4))}px)`;
           mLabel.style.visibility = 'visible';
         } else mLabel.style.visibility = 'hidden';
+      }
+
+      const liftDot = liftDotRef.current;
+      const liftLabel = liftLabelRef.current;
+      if (liftDot) liftDot.scale.setScalar(unitsPerPixel(liftDot.position));
+      if (liftDot && liftLabel) {
+        const ndc = liftDot.position.clone().project(camera);
+        const seen = ndc.z < 1 && Math.abs(ndc.x) < 1 && Math.abs(ndc.y) < 1;
+        if (seen) {
+          const w = liftLabel.offsetWidth;
+          const x = THREE.MathUtils.clamp(((ndc.x + 1) / 2) * viewW - w / 2, 4, Math.max(4, viewW - w - 4));
+          const y = ((1 - ndc.y) / 2) * viewH;
+          liftLabel.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(4, y - liftLabel.offsetHeight - 16))}px)`;
+        }
+        liftLabel.style.visibility = seen ? 'visible' : 'hidden';
       }
 
       // Etiquetas del modelo: siguen a su caño y se ocultan cuando el caño queda muy chico en pantalla
@@ -1040,6 +1058,34 @@ export const CanvasViewer: React.FC = () => {
     };
   }, [measurePoints]);
 
+  // Centro de gravedad de un spool: cruz de tres ejes; el largo vertical es la línea del gancho
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || !liftMark) return;
+    const group = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: false, depthWrite: false, transparent: true });
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(7, 16, 16), mat);
+    ball.renderOrder = 22;
+    group.add(ball);
+    const pts = [[-22, 0, 0], [22, 0, 0], [0, -22, 0], [0, 22, 0], [0, 0, -22], [0, 0, 70]].map((p) => new THREE.Vector3(...(p as [number, number, number])));
+    const cross = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: 0xfacc15, depthTest: false, transparent: true })
+    );
+    cross.renderOrder = 21;
+    group.add(cross);
+    group.position.copy(liftMark.position);
+    scene.add(group);
+    liftDotRef.current = group;
+    requestRenderRef.current();
+    return () => {
+      scene.remove(group);
+      disposeObject(group);
+      liftDotRef.current = null;
+      requestRenderRef.current();
+    };
+  }, [liftMark]);
+
   // Caja de corte: seis planos de recorte y el contorno de la caja
   useEffect(() => {
     const scene = sceneRef.current;
@@ -1487,12 +1533,13 @@ export const CanvasViewer: React.FC = () => {
   };
 
   /** Encuadra una pieza respetando los paneles del teléfono (doble toque o navegación ◀/▶) */
-  const frameComponent = (compId: string, opts?: { tightFitting?: boolean }) => {
+  const frameComponent = (compId: string, opts?: { tightFitting?: boolean; ids?: string[] }) => {
     const comp = usePipingStore.getState().graph.components.get(compId);
     if (!comp || !cameraRef.current || !containerRef.current) return;
     const box = new THREE.Box3();
     for (const p of comp.ports) box.expandByPoint(p.position);
     for (const pt of comp.centerline) box.expandByPoint(pt);
+    for (const id of opts?.ids ?? []) for (const p of usePipingStore.getState().graph.components.get(id)?.ports ?? []) box.expandByPoint(p.position);
     if (box.isEmpty()) return;
     const viewW = containerRef.current.clientWidth || window.innerWidth;
     const viewH = containerRef.current.clientHeight || window.innerHeight;
@@ -1537,7 +1584,7 @@ export const CanvasViewer: React.FC = () => {
 
   // La lista de avisos pide mostrar una pieza
   useEffect(() => {
-    if (focusRequest) frameComponent(focusRequest.id, { tightFitting: true });
+    if (focusRequest) frameComponent(focusRequest.id, { tightFitting: true, ids: focusRequest.ids });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRequest]);
 
@@ -2118,6 +2165,27 @@ export const CanvasViewer: React.FC = () => {
               ΔX {Math.round(Math.abs(measurePoints[1].x - measurePoints[0].x))} · ΔY {Math.round(Math.abs(measurePoints[1].y - measurePoints[0].y))} · ΔZ{' '}
               {Math.round(Math.abs(measurePoints[1].z - measurePoints[0].z))}
             </div>
+          </div>
+        )}
+      </div>
+      {/* Cartel del centro de gravedad */}
+      <div ref={liftLabelRef} style={{ visibility: 'hidden' }} className="absolute left-0 top-0 z-10 pointer-events-none">
+        {liftMark && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-[#2b2407]/95 border border-yellow-400 text-yellow-100 font-mono text-[11px] shadow-lg leading-tight max-w-[280px]">
+            <div className="flex items-start justify-between gap-2">
+              <strong className="text-yellow-300">{liftMark.title}</strong>
+              <button
+                type="button"
+                onClick={() => usePipingStore.setState({ liftMark: null })}
+                className="pointer-events-auto -m-1.5 w-8 h-8 shrink-0 font-bold text-yellow-300"
+                aria-label="Quitar el centro de gravedad"
+              >
+                ✕
+              </button>
+            </div>
+            {liftMark.lines.map((l) => (
+              <div key={l}>{l}</div>
+            ))}
           </div>
         )}
       </div>

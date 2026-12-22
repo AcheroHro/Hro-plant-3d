@@ -73,8 +73,6 @@ export interface Spool {
   /** Pulgadas-diámetro de soldadura de taller */
   weldInches: number;
   pipeLengthMm: number;
-  /** Peso aproximado del caño (acero al carbono); los accesorios no se suman */
-  pipeWeightKg: number;
   /** Medidas de la caja que lo envuelve, de mayor a menor (para transporte) */
   envelopeMm: [number, number, number];
   colorIndex: number;
@@ -95,8 +93,6 @@ export interface SpoolResult {
   erection: LooseItem[];
   spoolOf: Map<string, string>;
 }
-
-const STEEL_KG_PER_M = (od: number, wt: number) => 0.0246615 * (od - wt) * wt;
 
 class UnionFind {
   private parent = new Map<string, string>();
@@ -251,7 +247,6 @@ export function computeSpools(graph: PipingGraph): SpoolResult {
       fieldWelds: [],
       weldInches: 0,
       pipeLengthMm: 0,
-      pipeWeightKg: 0,
       envelopeMm: [0, 0, 0],
       colorIndex: gi
     };
@@ -348,7 +343,6 @@ export function computeSpools(graph: PipingGraph): SpoolResult {
             endFinish2: cut.endFinish2
           });
           sp.pipeLengthMm += cut.cutLengthMm + extra;
-          sp.pipeWeightKg += ((cut.cutLengthMm + extra) / 1000) * STEEL_KG_PER_M(comp.parameters.outerDiameter, comp.parameters.wallThickness);
         }
         continue;
       }
@@ -384,7 +378,6 @@ export function computeSpools(graph: PipingGraph): SpoolResult {
     const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
     sp.envelopeMm = [size.x, size.y, size.z].sort((a, b) => b - a) as [number, number, number];
     sp.weldInches = Math.round(sp.weldInches * 100) / 100;
-    sp.pipeWeightKg = Math.round(sp.pipeWeightKg * 10) / 10;
   }
 
   // Materiales de montaje: piezas fuera de spool + una junta y un juego de bulones por unión bridada
@@ -409,11 +402,12 @@ export function computeSpools(graph: PipingGraph): SpoolResult {
 }
 
 /** Texto plano de la hoja de un spool (para compartir por WhatsApp o copiar) */
-export function spoolSheetText(sp: Spool): string {
+export function spoolSheetText(sp: Spool, weightLines: string[] = []): string {
   const fmt = (nd: number) => `${nd}"`;
   const lines = [
     `SPOOL ${sp.id}  (linea ${sp.lineNumber})`,
-    `Envolvente: ${sp.envelopeMm.map((v) => Math.round(v)).join(' x ')} mm  |  Cano: ${(sp.pipeLengthMm / 1000).toFixed(2)} m, ~${sp.pipeWeightKg} kg`,
+    `Envolvente: ${sp.envelopeMm.map((v) => Math.round(v)).join(' x ')} mm  |  Cano: ${(sp.pipeLengthMm / 1000).toFixed(2)} m`,
+    ...weightLines,
     `Soldaduras de taller: ${sp.shopWelds.length} (${sp.weldInches} pulg-diam)  |  De campo: ${sp.fieldWelds.map((w) => w.number).join(', ') || 'ninguna'}`,
     '-- CORTES --',
     ...sp.cuts.map(

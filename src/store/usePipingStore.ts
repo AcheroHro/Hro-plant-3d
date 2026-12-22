@@ -36,6 +36,12 @@ export interface SectionBox {
 }
 
 /** Número de línea de una pieza: el suyo o, si no tiene, el de la línea activa */
+export interface LiftMark {
+  position: THREE.Vector3;
+  title: string;
+  lines: string[];
+}
+
 export function lineOf(graph: PipingGraph, comp: { parameters: { lineNumber?: string } }): string {
   return comp.parameters.lineNumber || graph.activeLineNumber || '';
 }
@@ -100,7 +106,7 @@ export interface PipingState {
   version: number;
   triggerFrameAll: number;
   /** Pedido de encuadrar una pieza (la lista de avisos); seq cambia en cada pedido */
-  focusRequest: { id: string; seq: number } | null;
+  focusRequest: { id: string; seq: number; ids?: string[] } | null;
   cameraViewPreset: { azimuth: number; polar: number; seq: number } | null;
   /** Familia de Plant fijada por el usuario para cada tipo de pieza (PartFamilyId) */
   preferredFamilies: Record<string, string>;
@@ -122,6 +128,8 @@ export interface PipingState {
   /** Medir: puntos tocados en el modelo (dos hacen una medida) */
   measureActive: boolean;
   measurePoints: THREE.Vector3[];
+  /** Centro de gravedad marcado en el modelo, con los renglones de su cartel */
+  liftMark: LiftMark | null;
   sectionBox: SectionBox | null;
   /** Giro libre: grados que se desvía la línea al tocar un eje; null = sale derecho por el eje */
   turnAngleDeg: number | null;
@@ -226,7 +234,7 @@ export interface PipingState {
   toggleSpoolView: () => void;
   toggleSpools: () => void;
   /** Cambia los datos de varias piezas en un solo paso de Deshacer */
-  bulkUpdateMetadata: (changes: { id: string; metadata: { nippleTag?: string; lineNumber?: string; description?: string } }[]) => void;
+  bulkUpdateMetadata: (changes: { id: string; metadata: { nippleTag?: string; lineNumber?: string; description?: string; weightKg?: number | null } }[]) => void;
   updateComponentMetadata: (
     componentId: string,
     metadata: { nippleTag?: string; lineNumber?: string; description?: string }
@@ -266,7 +274,7 @@ export interface PipingState {
   redo: () => void;
   frameAll: () => void;
   /** Elige una pieza y lleva la cámara a ella, aunque estuviera oculta por un aislamiento o un corte */
-  focusComponent: (compId: string) => void;
+  focusComponent: (compId: string, together?: string[]) => void;
   toggleBom: () => void;
   toggleExport: () => void;
   toggleToolPalette: () => void;
@@ -484,6 +492,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
     hiddenLines: new Set<string>(),
     measureActive: false,
     measurePoints: [],
+    liftMark: null,
     sectionBox: null,
     turnAngleDeg: null,
     slopePct: 0,
@@ -2338,7 +2347,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       set({ triggerFrameAll: get().triggerFrameAll + 1 });
     },
 
-    focusComponent: (compId) => {
+    focusComponent: (compId, together) => {
       const { graph, isolation, hiddenLines } = get();
       const comp = graph.components.get(compId);
       if (!comp) return;
@@ -2350,7 +2359,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
       if (get().sectionBox) set({ sectionBox: null });
       get().setSelectedComponentId(compId);
-      set({ focusRequest: { id: compId, seq: (get().focusRequest?.seq ?? 0) + 1 } });
+      set({ focusRequest: { id: compId, ids: together, seq: (get().focusRequest?.seq ?? 0) + 1 } });
     },
 
     toggleBom: () => set((state) => ({ isBomOpen: !state.isBomOpen })),
@@ -2699,6 +2708,11 @@ export const usePipingStore = create<PipingState>((set, get) => {
 });
 
 usePipingStore.subscribe((state, prev) => {
+  // Si el modelo cambia, el centro de gravedad marcado ya no vale
+  if (state.liftMark && state.liftMark === prev.liftMark && (state.graph !== prev.graph || state.version !== prev.version)) {
+    usePipingStore.setState({ liftMark: null });
+    return;
+  }
   // Modelo nuevo: las ayudas de vista del anterior ya no valen
   if (state.graph !== prev.graph && (state.isolation || state.hiddenLines.size > 0 || state.sectionBox || state.measurePoints.length)) {
     usePipingStore.setState({ isolation: null, hiddenLines: new Set<string>(), sectionBox: null, measurePoints: [] });

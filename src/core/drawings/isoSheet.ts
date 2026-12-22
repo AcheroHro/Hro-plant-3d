@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { isFaceEnd } from '../graph/PipingGraph';
 import { computeSpools, Spool, SpoolResult, SpoolWeld } from '../spools/spoolEngine';
+import { computeWeights, fmtKg, weightLabel } from '../weights/weights';
 import { Component, Port, SupportMark } from '../../types/piping';
 import { drawDimensions } from './isoDimensions';
 import { flatSideLabel, reducerShape } from './reducerShape';
@@ -362,7 +363,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const fit = (max: number, below: number) => Math.max(1, Math.min(max, Math.floor((y - 1.8 - floorY - below) / TABLE_ROW) - 4));
   const spoolWelds = spool ? [...spool.shopWelds, ...spool.fieldWelds] : [];
   const sheetSpools = res.spools.filter((s) => s.componentIds.some((id) => mainIds.has(id)));
-  const lastTable = spool ? block(spoolWelds.length) + 5.5 : block(sheetSpools.length);
+  const lastTable = spool ? block(spoolWelds.length) + 8.5 : block(sheetSpools.length);
   y = table(
     b,
     tx,
@@ -429,17 +430,29 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
           fmtNd(w.nominalDiameter),
           w.kind === 'SHOP' ? 'Taller' : w.kind === 'FW' ? 'Campo' : `Campo +${w.allowanceMm} mm`
         ]),
-        fit(options.paper === 'A4' ? 8 : 11, 5.5)
+        fit(options.paper === 'A4' ? 8 : 11, 8.5)
       );
     }
     const env = spool.envelopeMm.map((v) => Math.round(v)).join(' x ');
     b.text(
       [tx + 2, y - 3.6],
-      fitText(`Envolvente ${env} mm · Caño ${(spool.pipeLengthMm / 1000).toFixed(2)} m · ~${spool.pipeWeightKg} kg`, 1.9, tableW - 4),
+      fitText(`Envolvente ${env} mm · Caño ${(spool.pipeLengthMm / 1000).toFixed(2)} m`, 1.9, tableW - 4),
       1.9,
       'TABLE_TEXT'
     );
-    y -= 5.5;
+    const weight = computeWeights(graph, res).spools.get(spool.id)!;
+    const cg = weight.center;
+    b.text(
+      [tx + 2, y - 6.6],
+      fitText(
+        `Peso ${weightLabel(weight)} (lleno ${fmtKg(weight.wetKg)})${cg ? ` · CG E ${Math.round(cg.x)} N ${Math.round(cg.y)} EL ${Math.round(cg.z)}` : ''}`,
+        1.9,
+        tableW - 4
+      ),
+      1.9,
+      'TABLE_TEXT'
+    );
+    y -= 8.5;
   } else if (sheetSpools.length) {
     y = table(
       b,

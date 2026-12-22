@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { computeWeights, weightSheet } from '../core/weights/weights';
 import { bomSheet, cutSheet, PieceRow, pieceRows, pieceSheet } from '../core/data/pieceTable';
 import { buildXlsx, XLSX_MIME } from '../core/export/xlsx';
 import { computeSpools } from '../core/spools/spoolEngine';
@@ -61,8 +62,9 @@ export const BomModal: React.FC = () => {
 
   const handleExportXlsx = () => {
     const name = `Piezas_${lineNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`;
-    downloadBytes(name, buildXlsx([pieceSheet(activeTab === 'DATA' ? shownPieces : pieces), bomSheet(graph), cutSheet(graph)]), XLSX_MIME);
-    usePipingStore.setState({ statusMessage: `Planilla exportada: ${name} (piezas, materiales y cortes).` });
+    const spoolResult = computeSpools(graph);
+    downloadBytes(name, buildXlsx([pieceSheet(activeTab === 'DATA' ? shownPieces : pieces), bomSheet(graph), cutSheet(graph), weightSheet(spoolResult.spools, computeWeights(graph, spoolResult))]), XLSX_MIME);
+    usePipingStore.setState({ statusMessage: `Planilla exportada: ${name} (piezas, materiales, cortes y pesos).` });
   };
 
   const handleShareOrCopyCutList = async () => {
