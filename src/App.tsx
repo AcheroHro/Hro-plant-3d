@@ -11,6 +11,7 @@ import { ContextDock } from './ui/ContextDock';
 import { SupportEditor } from './ui/SupportEditor';
 import { PieceMenu } from './ui/PieceMenu';
 import { MultiSelectBar } from './ui/MultiSelectBar';
+import { SupportPicker, SupportPlacingBar } from './ui/SupportPicker';
 import { RevisionBar } from './ui/RevisionBar';
 import { useRevisionStore } from './store/useRevisionStore';
 import { ModelCheck } from './ui/ModelCheck';
@@ -109,6 +110,7 @@ export default function App() {
       {/* Edición con gestos: menú de la pieza apretada y barra de selección múltiple */}
       <PieceMenu />
       <MultiSelectBar />
+      <SupportPlacingBar />
       <RevisionBar />
 
       {/* Revisión del modelo, ayuda con los gestos y recorrido guiado */}
@@ -123,6 +125,7 @@ export default function App() {
       <LazyModal open={isToolPaletteOpen} onFail={() => usePipingStore.setState({ isToolPaletteOpen: false })}>
         <ToolPaletteModal />
       </LazyModal>
+      <SupportPicker />
       <LazyModal open={isBomOpen} onFail={() => usePipingStore.setState({ isBomOpen: false })}>
         <BomModal />
       </LazyModal>

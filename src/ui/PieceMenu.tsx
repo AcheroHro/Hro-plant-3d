@@ -3,7 +3,8 @@ import { useEscape } from './Modal';
 import * as THREE from 'three';
 import { CopyPlus, MessageSquarePlus, Replace, Waypoints } from 'lucide-react';
 import { IconAislarLinea, IconBorrar, IconDarVuelta, IconDatos, IconDerivar, IconDiametroTramo, IconGirarEje, IconPartir, IconSoporte } from './icons/ActionIcons';
-import type { SupportKind } from '../types/piping';
+import { SHAPE_LIST, SUPPORT_SHAPES } from '../core/supports/supportTypes';
+import { SupportIcon } from './icons/SupportIcons';
 import { usePipingStore } from '../store/usePipingStore';
 import { sameSizeRun } from '../core/graph/resizeRun';
 import { useProjectStore } from '../store/useProjectStore';
@@ -20,13 +21,6 @@ const BRANCH_AXES: { label: string; v: [number, number, number]; cls: string }[]
   { label: '−Y', v: [0, -1, 0], cls: 'text-emerald-400' },
   { label: '+Z', v: [0, 0, 1], cls: 'text-sky-400' },
   { label: '−Z', v: [0, 0, -1], cls: 'text-sky-400' }
-];
-
-const SUPPORT_KINDS: { kind: SupportKind; label: string }[] = [
-  { kind: 'APOYO', label: 'Apoyo' },
-  { kind: 'GUIA', label: 'Guía' },
-  { kind: 'ANCLAJE', label: 'Anclaje' },
-  { kind: 'COLGANTE', label: 'Colgante' }
 ];
 
 /** Menú que aparece en el lugar al mantener apretada una pieza del modelo */
@@ -241,16 +235,17 @@ export const PieceMenu: React.FC = () => {
             </button>
             {section === 'support' && (
               <div className="px-3 py-2 bg-[#111419] border-y border-[#2b313d] space-y-1.5">
-                <div className="text-[11px] text-slate-400">Marcar a {offset} mm del inicio:</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {SUPPORT_KINDS.map((k) => (
+                <div className="text-[11px] text-slate-400">Poner a {offset} mm del inicio:</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {SHAPE_LIST.map((shape) => (
                     <button
-                      key={k.kind}
+                      key={shape}
                       type="button"
-                      className={`${cell} text-slate-100`}
-                      onClick={run(() => store().addSupportOnPipe(comp.id, offset ?? 0, k.kind))}
+                      className={`${cell} !h-16 px-0.5 text-slate-100 !text-[10px] leading-tight flex flex-col items-center justify-center gap-0.5`}
+                      onClick={run(() => store().placeSupportOn(comp.id, offset ?? 0, { shape, kind: SUPPORT_SHAPES[shape].kind }))}
                     >
-                      {k.label}
+                      <SupportIcon shape={shape} className="w-7 h-7 shrink-0" />
+                      {SUPPORT_SHAPES[shape].name}
                     </button>
                   ))}
                 </div>
@@ -266,6 +261,13 @@ export const PieceMenu: React.FC = () => {
               </div>
             )}
           </>
+        )}
+
+        {comp.type === 'ELBOW' && (
+          <button type="button" role="menuitem" className={item} onClick={run(() => store().placeSupportOn(comp.id, 0, { shape: 'DUMMY_LEG', kind: 'APOYO' }))}>
+            <SupportIcon shape="DUMMY_LEG" className="w-5 h-5 text-yellow-300 shrink-0" />
+            <span className="flex-1">Dummy leg en el codo</span>
+          </button>
         )}
 
         <div className="px-3 py-2 border-b border-[#2b313d]">

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Component, SupportMark } from '../../types/piping';
 import type { PipingGraph } from './PipingGraph';
 import { pieceName } from '../pieceNames';
+import { elbowVertex } from './supportFrame';
 
 /** Cota de un soporte hasta lo que tiene a un lado sobre su tramo recto */
 export interface SupportSideDim {
@@ -25,17 +26,7 @@ export interface SupportDims {
 const ALIGNED = 0.9995;
 
 const centreOf = (comp: Component): THREE.Vector3 | null => {
-  if (comp.type === 'ELBOW' && comp.ports.length >= 2) {
-    // Vértice: donde se cruzan los ejes de las dos bocas
-    const [a, b] = comp.ports;
-    const ua = a.direction.clone().negate().normalize();
-    const ub = b.direction.clone().negate().normalize();
-    const k = ua.dot(ub);
-    if (1 - k * k < 1e-8) return null;
-    const w = b.position.clone().sub(a.position);
-    const s = (w.dot(ua) - k * w.dot(ub)) / (1 - k * k);
-    return a.position.clone().addScaledVector(ua, s);
-  }
+  if (comp.type === 'ELBOW') return elbowVertex(comp);
   if ((comp.type === 'TEE' || comp.type === 'CROSS') && comp.ports.length >= 2) {
     return comp.ports[0].position.clone().lerp(comp.ports[1].position, 0.5);
   }
@@ -50,7 +41,8 @@ const centreOf = (comp: Component): THREE.Vector3 | null => {
  */
 export function supportDimensions(graph: PipingGraph, mark: SupportMark): SupportDims | null {
   const host = graph.supportHost(mark);
-  if (!host || host.ports.length < 2) return null;
+  // El dummy leg de un codo no se corre: va en el codo
+  if (!host || host.type !== 'PIPE' || host.ports.length < 2) return null;
   const axis = host.ports[1].position.clone().sub(host.ports[0].position).normalize();
   const others = [...graph.supports.values()].filter((s) => s.id !== mark.id);
 

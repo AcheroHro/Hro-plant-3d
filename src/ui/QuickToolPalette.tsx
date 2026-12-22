@@ -3,6 +3,7 @@ import { usePipingStore } from '../store/usePipingStore';
 import { useUiConfigStore, ToolsLayoutMode } from '../store/useUiConfigStore';
 import { FloatingPalette } from './FloatingPalette';
 import { PieceGrid } from './PieceGrid';
+import { IconSoporte } from './icons/ActionIcons';
 import { usePhoneLayout, vibrate } from './useIsPhone';
 
 /** Paleta de piezas: se arma con lo que la spec tiene en el diámetro de la boca activa */
@@ -57,6 +58,28 @@ export const QuickToolPalette: React.FC = () => {
     </button>
   );
 
+  const supportButton = (
+    <button
+      type="button"
+      onClick={() => {
+        vibrate();
+        if (phone) useUiConfigStore.getState().setMobilePanel('trazar', false);
+        usePipingStore.setState({ isSupportPickerOpen: true });
+      }}
+      className={
+        phone
+          ? 'w-full h-11 rounded-xl bg-yellow-500/15 border border-yellow-400/60 text-yellow-200 text-sm font-bold flex items-center justify-center gap-2 active:scale-95 transition-all'
+          : `py-1 px-1 rounded bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-400/60 flex flex-col items-center justify-center text-yellow-200 active:scale-95 transition-all shrink-0 min-w-[52px] ${
+              toolsLayout === '2col' ? 'col-span-2' : ''
+            }`
+      }
+      title="Soportes de cañería: elegir el tipo y tocar el caño"
+    >
+      <IconSoporte size={phone ? 20 : 22} />
+      <span className={phone ? '' : 'text-[8px] font-bold'}>Soportes</span>
+    </button>
+  );
+
   return (
     <FloatingPalette
       paletteId="tools"
@@ -82,6 +105,7 @@ export const QuickToolPalette: React.FC = () => {
       bodyClassName={gridClass}
     >
       <PieceGrid variant={phone ? 'sheet' : 'compact'} />
+      {supportButton}
       {catalogButton}
     </FloatingPalette>
   );

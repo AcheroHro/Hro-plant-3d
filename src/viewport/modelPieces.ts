@@ -3,7 +3,8 @@ import type { PipingGraph } from '../core/graph/PipingGraph';
 import type { Component, Joint, SupportKind, SupportMark } from '../types/piping';
 import { buildComponentObject, faceThicknessOf, PieceMaterials } from './buildComponentMesh';
 import { createStudsGeometry } from './geometries/flangeGeometry';
-import { supportFrame } from '../core/graph/supportFrame';
+import { supportSolids } from '../core/supports/supportGeometry';
+import { shapeOf } from '../core/supports/supportTypes';
 import { loadPbrTextures } from './pbrTextures';
 
 /**
@@ -360,14 +361,28 @@ export function modelPieces(graph: PipingGraph, opts: ModelPiecesOptions): Piece
   for (const mark of graph.liveSupports()) {
     const host = graph.supportHost(mark);
     if (!host || !visible(host.id)) continue;
-    const a = host.ports[0].position;
-    const b = host.ports[1].position;
     specs.push({
       key: `#support/${mark.id}`,
       pickable: false,
-      sig: JSON.stringify([mark.kind, vec(mark.position), host.parameters.outerDiameter, vec(a), vec(b), mark.heightMm ?? null, mark.rotationDeg ?? 0]),
+      sig: JSON.stringify([
+        shapeOf(mark),
+        vec(mark.position),
+        host.parameters.outerDiameter,
+        vec(host.ports[0].position),
+        vec(host.ports[1].position),
+        mark.heightMm ?? null,
+        mark.rotationDeg ?? 0,
+        mark.pointZ ?? null,
+        mark.dims ?? null
+      ]),
       build: () => buildSupportObject(mark, host, materials.support[mark.kind])
     });
+  }
+  // Sueltos: una marca roja donde quedaron, para verlos y llevarlos a un caño o borrarlos
+  if (!visibleIds) {
+    for (const mark of graph.looseSupports()) {
+      specs.push({ key: `#support/${mark.id}`, pickable: false, sig: JSON.stringify(['suelto', vec(mark.position)]), build: () => buildLooseSupport(mark, materials.collision) });
+    }
   }
 
   for (const joint of graph.joints.values()) {
@@ -399,31 +414,57 @@ export function modelPieces(graph: PipingGraph, opts: ModelPiecesOptions): Piece
   return specs;
 }
 
-/**
- * Soporte marcado sobre un caño: abrazadera, pie (o varilla, si cuelga) hasta el punto de apoyo
- * y placa. La altura y el giro salen de supportFrame, igual que en el PCF.
- */
+/** Soporte con su forma y sus medidas; los cuerpos salen de supportSolids */
 export function buildSupportObject(mark: SupportMark, host: Component, mat: THREE.Material): THREE.Object3D {
-  const od = host.parameters.outerDiameter || 60.3;
-  const { axis, away, reachMm } = supportFrame(mark, host);
   const group = new THREE.Group();
-  const clamp = new THREE.Mesh(new THREE.CylinderGeometry(od * 0.62, od * 0.62, Math.max(30, od * 0.5), 20), mat);
-  clamp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
-  group.add(clamp);
-  const legLen = Math.max(10, reachMm - od / 2);
-  const legSize = mark.kind === 'COLGANTE' ? od * 0.12 : od * 0.45;
-  const leg = new THREE.Mesh(new THREE.BoxGeometry(legSize, legLen, legSize), mat);
-  leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), away);
-  leg.position.copy(away).multiplyScalar(od / 2 + legLen / 2);
-  group.add(leg);
-  // Placa en el punto de apoyo (el colgante termina en la viga con una placa chica)
-  const plateW = mark.kind === 'ANCLAJE' ? od * 2 : mark.kind === 'COLGANTE' ? od * 0.8 : od * 1.4;
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(plateW, od * 0.15, plateW), mat);
-  plate.quaternion.copy(leg.quaternion);
-  plate.position.copy(away).multiplyScalar(reachMm);
-  group.add(plate);
-  group.position.copy(mark.position);
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const s of supportSolids(mark, host)) {
+    let mesh: THREE.Mesh;
+    if (s.type === 'box') {
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(...s.size), mat);
+      // La terna puede ser izquierda: una caja es simétrica, así que da igual el sentido de un eje
+      const z = new THREE.Vector3().crossVectors(s.x, s.y);
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(s.x, s.y, z));
+      mesh.position.copy(s.center);
+    } else if (s.type === 'rod') {
+      const dir = s.to.clone().sub(s.from);
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(s.radius, s.radius, dir.length(), s.radius > 20 ? 24 : 10), mat);
+      mesh.quaternion.setFromUnitVectors(up, dir.normalize());
+      mesh.position.copy(s.from).lerp(s.to, 0.5);
+    } else {
+      mesh = new THREE.Mesh(ringGeometry(s.inner, s.outer, s.width, THREE.MathUtils.degToRad(s.sweepDeg)), mat);
+      const x = s.mid.clone().addScaledVector(s.axis, -s.mid.dot(s.axis)).normalize();
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new THREE.Vector3().crossVectors(s.axis, x), s.axis));
+      mesh.position.copy(s.center);
+    }
+    group.add(mesh);
+  }
   return group;
+}
+
+/** Tramo de anillo macizo alrededor de Z, centrado en +X */
+function ringGeometry(inner: number, outer: number, width: number, sweep: number): THREE.BufferGeometry {
+  const a0 = -sweep / 2;
+  const a1 = sweep / 2;
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, outer, a0, a1, false);
+  if (sweep > 6.28) {
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, inner, 0, Math.PI * 2, true);
+    shape.holes.push(hole);
+  } else {
+    shape.lineTo(inner * Math.cos(a1), inner * Math.sin(a1));
+    shape.absarc(0, 0, inner, a1, a0, true);
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false, curveSegments: 20 });
+  geo.translate(0, 0, -width / 2);
+  return geo;
+}
+
+function buildLooseSupport(mark: SupportMark, mat: THREE.Material): THREE.Object3D {
+  const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(Math.max(60, mark.nominalDiameter * 14)), mat);
+  mesh.position.copy(mark.position);
+  return mesh;
 }
 
 /** Unión: junta y espárragos si es bridada; cordón de soldadura (más grueso si es de campo) si no */

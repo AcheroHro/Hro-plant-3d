@@ -118,6 +118,15 @@ export function findScreenComponentHit(
   };
 
   if (allowSupports) {
+    if (!visibleIds) {
+      for (const mark of graph.looseSupports()) {
+        if (inSection && !inSection(mark.position)) continue;
+        const sp = toScreenPx(mark.position, camera, viewW, viewH);
+        if (sp.z > 1) continue;
+        const distPx = Math.max(0, Math.hypot(screenX - sp.x, screenY - sp.y) - 12);
+        evalCandidate({ kind: 'support', supportId: mark.id, point: mark.position.clone(), distPx, isFitting: true }, sp.z);
+      }
+    }
     for (const mark of graph.liveSupports()) {
       const host = graph.supportHost(mark);
       if (!host || (visibleIds && !visibleIds.has(host.id))) continue;

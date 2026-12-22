@@ -392,6 +392,19 @@ export interface SerializedComponent {
 /** Tipos de soporte que se marcan en campo */
 export type SupportKind = 'APOYO' | 'GUIA' | 'ANCLAJE' | 'COLGANTE';
 
+/** Forma del soporte: cada una se dibuja distinta y tiene sus medidas (ver core/supports) */
+export type SupportShape =
+  | 'BASE'
+  | 'SHOE'
+  | 'DUMMY_LEG'
+  | 'STANCHION'
+  | 'GUIDE'
+  | 'U_BOLT'
+  | 'CLAMP'
+  | 'ANCHOR'
+  | 'ROD_HANGER'
+  | 'SPRING_HANGER';
+
 /** Soporte marcado sobre un caño: un punto del eje, no corta la cañería */
 export interface SupportMark {
   id: string;
@@ -406,6 +419,12 @@ export interface SupportMark {
   heightMm?: number;
   /** Giro del soporte alrededor del eje del caño (grados) */
   rotationDeg?: number;
+  /** Forma; los soportes de versiones anteriores no la tienen y se deduce del tipo de Plant */
+  shape?: SupportShape;
+  /** Medidas cambiadas a mano (mm); las demás salen del diámetro del caño */
+  dims?: Record<string, number>;
+  /** Elevación fija del punto de apoyo (mm): si el caño sube o baja, cambia la altura del soporte */
+  pointZ?: number;
 }
 
 export interface SerializedSupport {
@@ -420,6 +439,12 @@ export interface SerializedSupport {
   heightMm?: number;
   /** Giro del soporte alrededor del eje del caño (grados) */
   rotationDeg?: number;
+  /** Forma; los soportes de versiones anteriores no la tienen y se deduce del tipo de Plant */
+  shape?: SupportShape;
+  /** Medidas cambiadas a mano (mm); las demás salen del diámetro del caño */
+  dims?: Record<string, number>;
+  /** Elevación fija del punto de apoyo (mm): si el caño sube o baja, cambia la altura del soporte */
+  pointZ?: number;
 }
 
 export interface SerializedJoint {
