@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from './Modal';
-import { FilePlus2, FolderPlus, Layers, X } from 'lucide-react';
+import { FilePlus2, FolderPlus, GitCompareArrows, Layers, X } from 'lucide-react';
 import { useProjectStore } from '../store/useProjectStore';
 import { usePipingStore } from '../store/usePipingStore';
 
@@ -13,6 +13,7 @@ export const PcfImportModal: React.FC = () => {
   const projectName = useProjectStore((s) => s.projectName);
   const cancel = useProjectStore((s) => s.cancelPendingPcfImport);
   const confirm = useProjectStore((s) => s.confirmPendingPcfImport);
+  const compare = useProjectStore((s) => s.comparePendingPcf);
   const pieceCount = usePipingStore((s) => s.graph.components.size);
   usePipingStore((s) => s.version);
 
@@ -55,7 +56,7 @@ export const PcfImportModal: React.FC = () => {
                 {count === 1 ? 'Cargar archivo PCF' : `Cargar ${count} archivos PCF juntos`}
               </h2>
               <span className="text-[11px] text-slate-400 leading-tight">
-                Elegí si sumarlos al proyecto actual o crear uno nuevo
+                Elegí qué hacer con {count === 1 ? 'el archivo' : 'los archivos'}
               </span>
             </div>
           </div>
@@ -109,6 +110,26 @@ export const PcfImportModal: React.FC = () => {
               </div>
             </div>
           </button>
+
+          {/* Comparar con lo que ya está en el modelo */}
+          {pieceCount > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={compare}
+              className="w-full text-left rounded-xl p-3 bg-violet-500/10 border border-violet-400/60 active:scale-[0.99] transition-all flex items-start gap-3 disabled:opacity-50"
+            >
+              <div className="w-10 h-10 rounded-lg bg-violet-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+                <GitCompareArrows size={20} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold text-slate-100 leading-snug">Comparar como revisión nueva</div>
+                <div className="text-[11px] text-slate-300 leading-snug mt-0.5">
+                  Muestra qué cambió respecto del modelo actual: piezas, materiales, cortes y spools. No modifica nada.
+                </div>
+              </div>
+            </button>
+          )}
 
           {/* Opción 2: Crear un único proyecto nuevo */}
           <form

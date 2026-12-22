@@ -93,6 +93,8 @@ export interface CatalogPart {
   lengthScale: number;
   /** Puertos ordenados S1, S2, S3... */
   ports: CatalogPort[];
+  /** Peso de catálogo en kg (falta en las specs guardadas antes de leerlo) */
+  weightKg?: number;
   extra: CatalogPartExtra;
 }
 

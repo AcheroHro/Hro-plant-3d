@@ -8,6 +8,8 @@ import { SPOOL_COLORS } from '../viewport/spoolColors';
 import { useProjectStore } from '../store/useProjectStore';
 import { exportDrawingsPdf } from './DrawingsSection';
 import { WeldsTab } from './WeldsTab';
+import { WeightsTab } from './WeightsTab';
+import { centerDistances, computeWeights, fmtKg, weightLabel } from '../core/weights/weights';
 
 const mm = (v: number) => `${Math.round(v)}`;
 const nd = (v: number) => `${v}"`;
@@ -30,7 +32,7 @@ export const SpoolsModal: React.FC = () => {
   const setSelectedComponentId = usePipingStore((s) => s.setSelectedComponentId);
 
   const [openId, setOpenId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'SPOOLS' | 'SOLDADURAS' | 'MONTAJE'>('SPOOLS');
+  const [tab, setTab] = useState<'SPOOLS' | 'PESOS' | 'SOLDADURAS' | 'MONTAJE'>('SPOOLS');
   const [weldSpool, setWeldSpool] = useState<string | null>(null);
   const spoolRequest = useProjectStore((s) => s.spoolRequest);
 
@@ -45,13 +47,34 @@ export const SpoolsModal: React.FC = () => {
   const [copied, setCopied] = useState<string | null>(null);
 
   const result = useMemo(() => (isOpen ? computeSpools(graph) : null), [isOpen, graph, version]);
-  if (!isOpen || !result) return null;
+  const weights = useMemo(() => (result ? computeWeights(graph, result) : null), [graph, result]);
+  if (!isOpen || !result || !weights) return null;
   const { spools, erection, welds } = result;
   const fieldCount = welds.filter((w) => w.kind !== 'SHOP').length;
   const totalInches = spools.reduce((n, s) => n + s.weldInches, 0);
 
+  const weightLines = (id: string) => {
+    const g = weights.spools.get(id)!;
+    return [`Peso: ${weightLabel(g)}  |  Lleno de agua: ~${fmtKg(g.wetKg)} kg`, ...centerDistances(g).map((d) => `Centro de gravedad: ${d}`)];
+  };
+
+  const showCenter = (id: string) => {
+    const g = weights.spools.get(id)!;
+    const sp = spools.find((s) => s.id === id)!;
+    if (!g.center) return;
+    // Primero la vista de spools: cambia el modelo dibujado y borraría la marca
+    if (!spoolView) toggleSpoolView();
+    usePipingStore.getState().focusComponent(sp.componentIds[0], sp.componentIds);
+    setSelectedComponentId(null);
+    usePipingStore.setState({
+      liftMark: { position: g.center.clone(), title: `CG ${id} · ${weightLabel(g)}`, lines: [`Lleno de agua: ~${fmtKg(g.wetKg)} kg`, ...centerDistances(g)] },
+      statusMessage: `Centro de gravedad de ${id}. Es orientativo: verificá el peso antes de izar.`
+    });
+    toggleSpools();
+  };
+
   const share = async (sp: Spool) => {
-    const text = spoolSheetText(sp);
+    const text = spoolSheetText(sp, weightLines(sp.id));
     try {
       if (navigator.share) {
         await navigator.share({ title: `Spool ${sp.id}`, text });
@@ -68,6 +91,8 @@ export const SpoolsModal: React.FC = () => {
   const exportCsv = () => {
     const rows = [['Spool', 'Tipo', 'Item', 'ND', 'Cant', 'Largo corte (mm)', 'Sobrelargo (mm)', 'Extremo 1', 'Extremo 2', 'Descripcion']];
     for (const sp of spools) {
+      const w = weights.spools.get(sp.id)!;
+      rows.push([sp.id, 'PESO', '', '', '1', '', '', '', '', `${weightLabel(w)} vacio, ${fmtKg(w.wetKg)} kg lleno de agua`]);
       for (const c of sp.cuts) {
         rows.push([sp.id, 'CORTE', c.nippleId, nd(c.nominalDiameter), '1', mm(c.cutLengthMm), mm(c.allowanceMm), c.endFinish1, c.endFinish2, c.description]);
       }
@@ -143,8 +168,8 @@ export const SpoolsModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex px-4 pt-2 bg-[#161920] border-b border-[#343b48] gap-2">
-          {(['SPOOLS', 'SOLDADURAS', 'MONTAJE'] as const).map((t) => (
+        <div className="flex shrink-0 px-4 pt-2 bg-[#161920] border-b border-[#343b48] gap-2 overflow-x-auto [&>button]:shrink-0">
+          {(['SPOOLS', 'PESOS', 'SOLDADURAS', 'MONTAJE'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -153,7 +178,7 @@ export const SpoolsModal: React.FC = () => {
                 tab === t ? 'bg-[#1b1f26] text-emerald-400 border-[#343b48]' : 'text-slate-400 border-transparent hover:text-slate-200'
               }`}
             >
-              {t === 'SPOOLS' ? `Spools (${spools.length})` : t === 'SOLDADURAS' ? `Soldaduras (${welds.length})` : `Montaje (${erection.length})`}
+              {t === 'SPOOLS' ? `Spools (${spools.length})` : t === 'PESOS' ? 'Pesos' : t === 'SOLDADURAS' ? `Soldaduras (${welds.length})` : `Montaje (${erection.length})`}
             </button>
           ))}
         </div>
@@ -161,6 +186,8 @@ export const SpoolsModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
           {tab === 'SOLDADURAS' ? (
             <WeldsTab result={result} spoolId={weldSpool && spools.some((s) => s.id === weldSpool) ? weldSpool : null} onSpoolChange={setWeldSpool} />
+          ) : tab === 'PESOS' ? (
+            <WeightsTab result={result} report={weights} onShow={showCenter} />
           ) : tab === 'SPOOLS' ? (
             spools.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs">No hay piezas de taller en el modelo.</div>
@@ -180,11 +207,17 @@ export const SpoolsModal: React.FC = () => {
                         <span className="font-mono font-black text-amber-300 text-sm truncate">{sp.id}</span>
                       </span>
                       <span className="font-mono text-[11px] text-slate-400 text-right">
-                        {sp.cuts.length} cortes • {sp.shopWelds.length} sold. • {sp.envelopeMm.map(mm).join('×')} mm • ~{sp.pipeWeightKg} kg
+                        {sp.cuts.length} cortes • {sp.shopWelds.length} sold. • {sp.envelopeMm.map(mm).join('×')} mm • {weightLabel(weights.spools.get(sp.id)!)}
                       </span>
                     </button>
                     {open && (
                       <div className="px-3 pb-3 space-y-3 text-xs">
+                        <div className="font-mono text-[11px] text-slate-200">
+                          <div className="text-[10px] uppercase font-bold text-slate-400 mb-1 font-sans">Peso y centro de gravedad</div>
+                          {weightLines(sp.id).map((l) => (
+                            <div key={l}>{l}</div>
+                          ))}
+                        </div>
                         <div>
                           <div className="text-[10px] uppercase font-bold text-slate-400 mb-1">Cortes de caño</div>
                           {sp.cuts.map((c) => (
@@ -228,6 +261,15 @@ export const SpoolsModal: React.FC = () => {
                           >
                             Ver en 3D
                           </button>
+                          {weights.spools.get(sp.id)!.center && (
+                            <button
+                              type="button"
+                              onClick={() => showCenter(sp.id)}
+                              className="px-3 py-1.5 rounded bg-yellow-500/15 border border-yellow-500/60 text-yellow-300 text-[11px] font-bold"
+                            >
+                              Ver centro de gravedad
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => exportDrawingsPdf(graph, { includeLine: false, spoolIds: [sp.id] }, `ISO_${sp.id}`)}

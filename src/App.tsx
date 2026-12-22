@@ -11,6 +11,8 @@ import { ContextDock } from './ui/ContextDock';
 import { SupportEditor } from './ui/SupportEditor';
 import { PieceMenu } from './ui/PieceMenu';
 import { MultiSelectBar } from './ui/MultiSelectBar';
+import { RevisionBar } from './ui/RevisionBar';
+import { useRevisionStore } from './store/useRevisionStore';
 import { ModelCheck } from './ui/ModelCheck';
 import { GuidedTour } from './ui/GuidedTour';
 import { getPhoneLayout } from './ui/useIsPhone';
@@ -29,6 +31,7 @@ const ExportModal = lazy(() => import('./ui/ExportModal').then((m) => ({ default
 const ToolPaletteModal = lazy(() => import('./ui/ToolPaletteModal').then((m) => ({ default: m.ToolPaletteModal })));
 const ProjectsModal = lazy(() => import('./ui/ProjectsModal').then((m) => ({ default: m.ProjectsModal })));
 const PcfImportModal = lazy(() => import('./ui/PcfImportModal').then((m) => ({ default: m.PcfImportModal })));
+const RevisionModal = lazy(() => import('./ui/RevisionModal').then((m) => ({ default: m.RevisionModal })));
 const FieldModal = lazy(() => import('./ui/FieldModal').then((m) => ({ default: m.FieldModal })));
 const HelpSheet = lazy(() => import('./ui/HelpSheet').then((m) => ({ default: m.HelpSheet })));
 
@@ -42,6 +45,7 @@ export default function App() {
   const isProjectsOpen = useProjectStore((s) => s.isProjectsOpen);
   const isFieldOpen = useProjectStore((s) => s.isFieldOpen);
   const pcfPending = useProjectStore((s) => s.pendingPcfImport);
+  const revisionOpen = useRevisionStore((s) => s.isOpen && s.next !== null);
   const helpOpen = useUiConfigStore((s) => s.helpOpen);
 
   useEffect(() => {
@@ -105,6 +109,7 @@ export default function App() {
       {/* Edición con gestos: menú de la pieza apretada y barra de selección múltiple */}
       <PieceMenu />
       <MultiSelectBar />
+      <RevisionBar />
 
       {/* Revisión del modelo, ayuda con los gestos y recorrido guiado */}
       <ModelCheck />
@@ -129,6 +134,9 @@ export default function App() {
       </LazyModal>
       <LazyModal open={Boolean(pcfPending)} onFail={() => useProjectStore.getState().cancelPendingPcfImport()}>
         <PcfImportModal />
+      </LazyModal>
+      <LazyModal open={revisionOpen} onFail={() => useRevisionStore.setState({ isOpen: false })}>
+        <RevisionModal />
       </LazyModal>
       <LazyModal open={isFieldOpen} onFail={() => useProjectStore.setState({ isFieldOpen: false })}>
         <FieldModal />

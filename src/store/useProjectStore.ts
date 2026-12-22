@@ -27,6 +27,8 @@ import { PcfImporter } from '../core/importers/PcfImporter';
 import { computeSpools } from '../core/spools/spoolEngine';
 import { PipingGraph } from '../core/graph/PipingGraph';
 import { applyWeldPatch, WeldData, WeldRecord, WeldRow } from '../core/welds/weldLog';
+import { buildRevisionState } from '../core/revision/compareRevision';
+import { currentComparison, provideWeldLog, useRevisionStore } from './useRevisionStore';
 
 export interface PendingPcfImport {
   files: IncomingFile[];
@@ -68,6 +70,10 @@ interface ProjectState {
   exportBundle: (id: string) => Promise<void>;
   importFiles: (files: IncomingFile[]) => Promise<void>;
   cancelPendingPcfImport: () => void;
+  /** Compara los PCF elegidos con el modelo actual, sin cambiarlo */
+  comparePendingPcf: () => void;
+  /** Crea un proyecto aparte con la revisión comparada; el actual queda como está */
+  createRevisionProject: (name: string) => Promise<boolean>;
   confirmPendingPcfImport: (mode: 'new' | 'integrate', customProjectName?: string) => Promise<void>;
   addNote: (text: string, photos: File[]) => Promise<void>;
   updateNote: (id: string, text: string) => Promise<void>;
@@ -213,6 +219,47 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   cancelPendingPcfImport: () => set({ pendingPcfImport: null }),
+
+  comparePendingPcf: () => {
+    const pending = get().pendingPcfImport;
+    if (!pending) return;
+    const pipe = usePipingStore.getState();
+    const files = pending.files.map((f) => ({ name: f.name, content: f.text }));
+    try {
+      const batch = PcfImporter.importBatch(files, { baseGraph: null, specReader: pipe.specReader, activeSpec: pipe.specCode, connectionRules: pipe.graph.connectionRules });
+      if (batch.totalComponentsAdded === 0) return status('Los archivos elegidos no tienen piezas de PCF que se puedan leer.');
+      pipe.setSelectedComponentId(null);
+      useRevisionStore.setState({ files, next: batch.graph, isOpen: true, painted: true, view: 'after' });
+      set({ pendingPcfImport: null });
+    } catch (err) {
+      status(`No se pudo leer el PCF: ${(err as Error).message}`);
+    }
+  },
+
+  createRevisionProject: async (name) => {
+    const { files } = useRevisionStore.getState();
+    const comparison = currentComparison();
+    const { projectId } = get();
+    if (!comparison || !files.length) return false;
+    await flushPendingSave();
+    const pipe = usePipingStore.getState();
+    try {
+      const state = buildRevisionState(pipe.graph, comparison.scope, (baseGraph) =>
+        PcfImporter.importBatch(files, { baseGraph, specReader: pipe.specReader, activeSpec: pipe.specCode, connectionRules: pipe.graph.connectionRules })
+      );
+      const old = projectId ? await getProject(projectId) : undefined;
+      const rec = await createProject({ name: name.trim() || `${get().projectName} rev.`, state, baseline: state, sourceName: files.map((f) => f.name).join(', ') });
+      await updateProject(rec.id, { weldLog: get().weldLog, reference: old?.reference, equipment: old?.equipment });
+      useRevisionStore.getState().close();
+      await get().openProject(rec.id);
+      await get().refreshList();
+      status(`Proyecto "${rec.name}" creado con la revisión nueva. El anterior quedó igual, en Proyectos.`);
+      return true;
+    } catch (err) {
+      status(`No se pudo crear el proyecto: ${(err as Error).message}`);
+      return false;
+    }
+  },
 
   confirmPendingPcfImport: async (mode, customProjectName) => {
     const pending = get().pendingPcfImport;
@@ -414,3 +461,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     usePipingStore.setState((s) => ({ version: s.version + 1 }));
   }
 }));
+
+// La comparación es del proyecto abierto: al pasar a otro se cierra
+useProjectStore.subscribe((s, prev) => {
+  if (s.projectId !== prev.projectId && prev.projectId) useRevisionStore.getState().close();
+});
+
+provideWeldLog(() => useProjectStore.getState().weldLog);

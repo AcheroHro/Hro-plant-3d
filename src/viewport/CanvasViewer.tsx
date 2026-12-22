@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { usePipingStore, isolatedIds, lineOf } from '../store/usePipingStore';
+import { usePipingStore, lineOf } from '../store/usePipingStore';
+import { isolatedIds } from '../store/usePipingStore';
+import { activeRevision, shownIds, useRevisionStore } from '../store/useRevisionStore';
 import { ViewCube } from './ViewCube';
 import { usePhoneLayout } from '../ui/useIsPhone';
 import { buildComponentObject } from './buildComponentMesh';
@@ -12,7 +14,7 @@ import { applyIndustrialEnvironment } from './pbrTextures';
 import { computeSpools } from '../core/spools/spoolEngine';
 import { SPOOL_COLORS, ERECTION_COLOR, FIELD_COLORS, FIELD_UNCHANGED_COLOR, colorForLine } from './spoolColors';
 import { useProjectStore } from '../store/useProjectStore';
-import { diffStates } from '../core/field/changeLog';
+import { ChangeKind, diffStates } from '../core/field/changeLog';
 import { findScreenMagneticSnap } from './snapping/magneticSnap';
 import { buildModelLabels, ModelLabel } from './modelLabels';
 import { useUiConfigStore } from '../store/useUiConfigStore';
@@ -49,6 +51,11 @@ import { stepSpoolComponent } from './spoolWalker';
 // Configurar orientación industrial estándar Z-Up globalmente
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
+const revisionColor = (kinds: Map<string, ChangeKind>, id: string): number => {
+  const k = kinds.get(id);
+  return k ? FIELD_COLORS[k] : FIELD_UNCHANGED_COLOR;
+};
+
 export const CanvasViewer: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -82,6 +89,9 @@ export const CanvasViewer: React.FC = () => {
   const hiddenLines = usePipingStore((s) => s.hiddenLines);
   const measureActive = usePipingStore((s) => s.measureActive);
   const measurePoints = usePipingStore((s) => s.measurePoints);
+  const liftMark = usePipingStore((s) => s.liftMark);
+  // Comparación con una revisión nueva: qué se muestra, antes o después
+  const revisionView = useRevisionStore((s) => (s.next && s.painted ? s.view : null));
   const sectionBox = usePipingStore((s) => s.sectionBox);
   const cameraProjection = useUiConfigStore((s) => s.cameraProjection);
   const toggleCameraProjection = useUiConfigStore((s) => s.toggleCameraProjection);
@@ -107,10 +117,10 @@ export const CanvasViewer: React.FC = () => {
   const labels = useMemo<ModelLabel[]>(
     () =>
       showLabels
-        ? buildModelLabels(graph, isolatedIds(graph, isolation, hiddenLines)).filter((l) => !(l.kind === 'cota' && l.componentId === selectedComponentId))
+        ? buildModelLabels(graph, shownIds(graph, isolation, hiddenLines)).filter((l) => !(l.kind === 'cota' && l.componentId === selectedComponentId))
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [showLabels, graph, version, isolation, hiddenLines, selectedComponentId]
+    [showLabels, graph, version, isolation, hiddenLines, selectedComponentId, revisionView]
   );
   const labelsDataRef = useRef<ModelLabel[]>([]);
   const labelElsRef = useRef<(HTMLElement | null)[]>([]);
@@ -162,6 +172,8 @@ export const CanvasViewer: React.FC = () => {
   // Medida entre dos puntos: marcas de tamaño fijo en pantalla y cartel en el medio
   const measureDotsRef = useRef<THREE.Object3D[]>([]);
   const measureLabelRef = useRef<HTMLDivElement>(null);
+  const liftDotRef = useRef<THREE.Object3D | null>(null);
+  const liftLabelRef = useRef<HTMLDivElement>(null);
   const measureMidRef = useRef<THREE.Vector3 | null>(null);
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
 
@@ -479,6 +491,21 @@ export const CanvasViewer: React.FC = () => {
         } else mLabel.style.visibility = 'hidden';
       }
 
+      const liftDot = liftDotRef.current;
+      const liftLabel = liftLabelRef.current;
+      if (liftDot) liftDot.scale.setScalar(unitsPerPixel(liftDot.position));
+      if (liftDot && liftLabel) {
+        const ndc = liftDot.position.clone().project(camera);
+        const seen = ndc.z < 1 && Math.abs(ndc.x) < 1 && Math.abs(ndc.y) < 1;
+        if (seen) {
+          const w = liftLabel.offsetWidth;
+          const x = THREE.MathUtils.clamp(((ndc.x + 1) / 2) * viewW - w / 2, 4, Math.max(4, viewW - w - 4));
+          const y = ((1 - ndc.y) / 2) * viewH;
+          liftLabel.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(4, y - liftLabel.offsetHeight - 16))}px)`;
+        }
+        liftLabel.style.visibility = seen ? 'visible' : 'hidden';
+      }
+
       // Etiquetas del modelo: siguen a su caño y se ocultan cuando el caño queda muy chico en pantalla
       const labelList = labelsDataRef.current;
       for (let i = 0; i < labelList.length; i++) {
@@ -747,7 +774,9 @@ export const CanvasViewer: React.FC = () => {
     const sortedLines = colorByLine
       ? Array.from(new Set(Array.from(graph.components.values(), (c) => lineOf(graph, c)).filter(Boolean))).sort()
       : [];
+    const revision = activeRevision();
     const colorOf = (compId: string): number | null => {
+      if (revision) return revisionColor(revision.currentKinds, compId);
       if (fieldView && fieldBaseline) return fieldColor.get(compId) ?? FIELD_UNCHANGED_COLOR;
       if (spoolResult) {
         const sid = spoolResult.spoolOf.get(compId);
@@ -764,17 +793,27 @@ export const CanvasViewer: React.FC = () => {
     const specs = modelPieces(graph, {
       materials,
       // Con una línea aislada u oculta, lo demás no se dibuja (ni se puede tocar)
-      visibleIds: isolatedIds(graph, isolation, hiddenLines),
+      visibleIds: shownIds(graph, isolation, hiddenLines),
       colliding: collidingComponentIds,
       colorOf
     });
+    // Después: las líneas comparadas se dibujan como quedan en la revisión (solo para mirar)
+    if (revision && revisionView === 'after') {
+      const next = modelPieces(revision.nextGraph, {
+        materials,
+        visibleIds: isolatedIds(revision.nextGraph, isolation, hiddenLines),
+        colliding: new Set(),
+        colorOf: (id) => revisionColor(revision.nextKinds, id)
+      });
+      specs.push(...next.map((s) => ({ ...s, key: `#rev/${s.key}`, pickable: false })));
+    }
     const { batches, rest } = incrementalRef.current.update(specs);
     // Lo que sale de la escena no se libera acá: son mallas guardadas o ya liberadas por update()
     pipeGroup.clear();
     for (const obj of [...batches, ...rest]) pipeGroup.add(obj);
     batchesRef.current = batches;
     requestRenderRef.current();
-  }, [graph, version, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine]);
+  }, [graph, version, revisionView, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine]);
 
   // Al cerrar el visor se sueltan las mallas guardadas, asistencia visual y materiales del modelo
   useEffect(
@@ -798,7 +837,7 @@ export const CanvasViewer: React.FC = () => {
       disposeScaleAssist(scaleAssistRef.current);
       scaleAssistRef.current = null;
     }
-    const visibleIds = isolatedIds(graph, isolation, hiddenLines);
+    const visibleIds = shownIds(graph, isolation, hiddenLines);
     const spoolResult = spoolView ? computeSpools(graph) : null;
     const spoolColorIndex = new Map(spoolResult?.spools.map((sp) => [sp.id, sp.colorIndex]) ?? []);
     const fieldColor = new Map<string, number>();
@@ -813,7 +852,9 @@ export const CanvasViewer: React.FC = () => {
     const sortedLines = colorByLine
       ? Array.from(new Set(Array.from(graph.components.values(), (c) => lineOf(graph, c)).filter(Boolean))).sort()
       : [];
+    const revision = activeRevision();
     const colorOf = (compId: string): number | null => {
+      if (revision) return revisionColor(revision.currentKinds, compId);
       if (fieldView && fieldBaseline) return fieldColor.get(compId) ?? FIELD_UNCHANGED_COLOR;
       if (spoolResult) {
         const sid = spoolResult.spoolOf.get(compId);
@@ -835,7 +876,7 @@ export const CanvasViewer: React.FC = () => {
     scene.add(assist.group);
     scaleAssistRef.current = assist;
     requestRenderRef.current();
-  }, [graph, version, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine, visualStyle, selectedComponentId]);
+  }, [graph, version, revisionView, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine, visualStyle, selectedComponentId]);
 
   // Pieza elegida y selección múltiple: se apagan sus triángulos en las mallas fusionadas y se
   // dibujan aparte con el color de selección. Elegir otra pieza no rearma el modelo.
@@ -843,7 +884,7 @@ export const CanvasViewer: React.FC = () => {
     const pipeGroup = pipeGroupRef.current;
     if (!pipeGroup) return;
     const batches = batchesRef.current;
-    const visibleIds = isolatedIds(graph, isolation, hiddenLines);
+    const visibleIds = shownIds(graph, isolation, hiddenLines);
 
     const selectedMaterial = new THREE.MeshStandardMaterial({
       color: 0x00f0ff,
@@ -928,7 +969,7 @@ export const CanvasViewer: React.FC = () => {
       for (const [changed, id] of hidden) setPieceHidden(changed, id, false);
       requestRenderRef.current();
     };
-  }, [graph, version, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, selectedComponentId, selectedSupportId, multiSelect, multiMode]);
+  }, [graph, version, revisionView, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, selectedComponentId, selectedSupportId, multiSelect, multiMode]);
 
   // Bocas libres: anillo, esfera para tocar y flecha, con escala mínima en píxeles para verse desde lejos
   useEffect(() => {
@@ -937,7 +978,7 @@ export const CanvasViewer: React.FC = () => {
     disposeObject(portsGroup);
     while (portsGroup.children.length > 0) portsGroup.remove(portsGroup.children[0]);
     portMarkersRef.current = [];
-    const visibleIds = isolatedIds(graph, isolation, hiddenLines);
+    const visibleIds = shownIds(graph, isolation, hiddenLines);
 
     const openPorts = graph.getOpenPorts();
     for (const port of openPorts) {
@@ -998,7 +1039,7 @@ export const CanvasViewer: React.FC = () => {
       portMarkersRef.current.push({ group: marker, od: port.outerDiameter || 60.3 });
     }
     requestRenderRef.current();
-  }, [graph, version, selectedPortId, isolation, hiddenLines]);
+  }, [graph, version, revisionView, selectedPortId, isolation, hiddenLines]);
 
   // Medida: dos marcas, la línea entre ellas y el cartel con la distancia
   useEffect(() => {
@@ -1039,6 +1080,34 @@ export const CanvasViewer: React.FC = () => {
       requestRenderRef.current();
     };
   }, [measurePoints]);
+
+  // Centro de gravedad de un spool: cruz de tres ejes; el largo vertical es la línea del gancho
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || !liftMark) return;
+    const group = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: false, depthWrite: false, transparent: true });
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(7, 16, 16), mat);
+    ball.renderOrder = 22;
+    group.add(ball);
+    const pts = [[-22, 0, 0], [22, 0, 0], [0, -22, 0], [0, 22, 0], [0, 0, -22], [0, 0, 70]].map((p) => new THREE.Vector3(...(p as [number, number, number])));
+    const cross = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: 0xfacc15, depthTest: false, transparent: true })
+    );
+    cross.renderOrder = 21;
+    group.add(cross);
+    group.position.copy(liftMark.position);
+    scene.add(group);
+    liftDotRef.current = group;
+    requestRenderRef.current();
+    return () => {
+      scene.remove(group);
+      disposeObject(group);
+      liftDotRef.current = null;
+      requestRenderRef.current();
+    };
+  }, [liftMark]);
 
   // Caja de corte: seis planos de recorte y el contorno de la caja
   useEffect(() => {
@@ -1301,7 +1370,7 @@ export const CanvasViewer: React.FC = () => {
       requestRenderRef.current();
       return;
     }
-    const visibleIds = isolatedIds(graph, isolation, hiddenLines);
+    const visibleIds = shownIds(graph, isolation, hiddenLines);
     const group = buildInsulationGroup(graph, insulationThicknessMm, visibleIds);
     scene.add(group);
     requestRenderRef.current();
@@ -1310,7 +1379,7 @@ export const CanvasViewer: React.FC = () => {
       disposeObject(group);
       requestRenderRef.current();
     };
-  }, [showInsulation, insulationThicknessMm, graph, version, isolation, hiddenLines]);
+  }, [showInsulation, insulationThicknessMm, graph, version, revisionView, isolation, hiddenLines]);
 
   // Referencia de obra: las líneas del DXF, en gris, debajo del modelo
   useEffect(() => {
@@ -1388,7 +1457,7 @@ export const CanvasViewer: React.FC = () => {
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
     const store = usePipingStore.getState();
-    const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+    const visibleIds = shownIds(store.graph, store.isolation, store.hiddenLines);
 
     const screenHit = findScreenComponentHit(store.graph, cam, localX, localY, rect.width, rect.height, {
       visibleIds,
@@ -1441,7 +1510,7 @@ export const CanvasViewer: React.FC = () => {
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
     const store = usePipingStore.getState();
-    const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+    const visibleIds = shownIds(store.graph, store.isolation, store.hiddenLines);
 
     // 1. Boca libre cercana
     let bestPortDist = 42;
@@ -1487,17 +1556,22 @@ export const CanvasViewer: React.FC = () => {
   };
 
   /** Encuadra una pieza respetando los paneles del teléfono (doble toque o navegación ◀/▶) */
-  const frameComponent = (compId: string, opts?: { tightFitting?: boolean }) => {
+  const frameComponent = (compId: string, opts?: { tightFitting?: boolean; ids?: string[] }) => {
     const comp = usePipingStore.getState().graph.components.get(compId);
     if (!comp || !cameraRef.current || !containerRef.current) return;
     const box = new THREE.Box3();
     for (const p of comp.ports) box.expandByPoint(p.position);
     for (const pt of comp.centerline) box.expandByPoint(pt);
+    for (const id of opts?.ids ?? []) for (const p of usePipingStore.getState().graph.components.get(id)?.ports ?? []) box.expandByPoint(p.position);
     if (box.isEmpty()) return;
+    const isFitting = comp.type !== 'PIPE';
+    frameBox(box, isFitting && opts?.tightFitting ? Math.max(700, (comp.parameters.outerDiameter || 60.3) * 11) : 500);
+  };
+
+  const frameBox = (box: THREE.Box3, minDistance: number) => {
+    if (box.isEmpty() || !containerRef.current) return;
     const viewW = containerRef.current.clientWidth || window.innerWidth;
     const viewH = containerRef.current.clientHeight || window.innerHeight;
-    const isFitting = comp.type !== 'PIPE';
-    const minDistance = isFitting && opts?.tightFitting ? Math.max(700, (comp.parameters.outerDiameter || 60.3) * 11) : 500;
     const framed = computeFramedView(box, cameraAzimuthRef.current, cameraPolarRef.current, viewW, viewH, getSafeViewportInsets(), {
       minDistance,
       padding: 0.78
@@ -1510,7 +1584,7 @@ export const CanvasViewer: React.FC = () => {
   /** Salta a la pieza anterior/siguiente conectada en el spool y la encuadra */
   const walkSpool = (delta: -1 | 1) => {
     const store = usePipingStore.getState();
-    const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+    const visibleIds = shownIds(store.graph, store.isolation, store.hiddenLines);
     const nextId = stepSpoolComponent(store.graph, store.selectedComponentId, store.selectedPortId, delta, visibleIds);
     if (!nextId) return;
     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
@@ -1537,7 +1611,8 @@ export const CanvasViewer: React.FC = () => {
 
   // La lista de avisos pide mostrar una pieza
   useEffect(() => {
-    if (focusRequest) frameComponent(focusRequest.id, { tightFitting: true });
+    if (focusRequest?.points) frameBox(new THREE.Box3().setFromPoints(focusRequest.points), 900);
+    else if (focusRequest) frameComponent(focusRequest.id, { tightFitting: true, ids: focusRequest.ids });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRequest]);
 
@@ -1869,7 +1944,7 @@ export const CanvasViewer: React.FC = () => {
             if (hit) portId = hit.object.userData.portId;
           }
           if (!portId) {
-            const visibleIds = isolatedIds(store.graph, store.isolation, store.hiddenLines);
+            const visibleIds = shownIds(store.graph, store.isolation, store.hiddenLines);
             let best = isTouch ? 32 : 24;
             for (const port of store.graph.getOpenPorts()) {
               if (visibleIds && !visibleIds.has(port.componentId)) continue;
@@ -2118,6 +2193,27 @@ export const CanvasViewer: React.FC = () => {
               ΔX {Math.round(Math.abs(measurePoints[1].x - measurePoints[0].x))} · ΔY {Math.round(Math.abs(measurePoints[1].y - measurePoints[0].y))} · ΔZ{' '}
               {Math.round(Math.abs(measurePoints[1].z - measurePoints[0].z))}
             </div>
+          </div>
+        )}
+      </div>
+      {/* Cartel del centro de gravedad */}
+      <div ref={liftLabelRef} style={{ visibility: 'hidden' }} className="absolute left-0 top-0 z-10 pointer-events-none">
+        {liftMark && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-[#2b2407]/95 border border-yellow-400 text-yellow-100 font-mono text-[11px] shadow-lg leading-tight max-w-[280px]">
+            <div className="flex items-start justify-between gap-2">
+              <strong className="text-yellow-300">{liftMark.title}</strong>
+              <button
+                type="button"
+                onClick={() => usePipingStore.setState({ liftMark: null })}
+                className="pointer-events-auto -m-1.5 w-8 h-8 shrink-0 font-bold text-yellow-300"
+                aria-label="Quitar el centro de gravedad"
+              >
+                ✕
+              </button>
+            </div>
+            {liftMark.lines.map((l) => (
+              <div key={l}>{l}</div>
+            ))}
           </div>
         )}
       </div>
