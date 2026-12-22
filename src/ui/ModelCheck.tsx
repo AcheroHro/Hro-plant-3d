@@ -25,7 +25,8 @@ export const ModelCheck: React.FC = () => {
   const version = usePipingStore((s) => s.version);
   const colliding = usePipingStore((s) => s.collidingComponentIds);
   const selectedId = usePipingStore((s) => s.selectedComponentId);
-  const multiMode = usePipingStore((s) => s.multiMode);
+  const selectedSupportId = usePipingStore((s) => s.selectedSupportId);
+  const multiMode = usePipingStore((s) => s.multiMode || s.supportPlacing !== null);
   const issuesOpen = useUiConfigStore((s) => s.issuesOpen);
   const setIssuesOpen = useUiConfigStore((s) => s.setIssuesOpen);
   const setHelpOpen = useUiConfigStore((s) => s.setHelpOpen);
@@ -61,14 +62,15 @@ export const ModelCheck: React.FC = () => {
 
   const row = (issue: ModelIssue, i: number) => {
     const { Icon, tone } = SEVERITY[issue.severity];
-    const active = issue.componentIds.includes(selectedId ?? '');
+    const active = issue.supportId ? issue.supportId === selectedSupportId : issue.componentIds.includes(selectedId ?? '');
     return (
-      <li key={`${issue.code}-${issue.componentIds[0]}-${i}`}>
+      <li key={`${issue.code}-${issue.supportId ?? issue.componentIds[0]}-${i}`}>
         <button
           type="button"
           onClick={() => {
             vibrate(8);
-            usePipingStore.getState().focusComponent(issue.componentIds[0]);
+            if (issue.supportId) usePipingStore.getState().focusSupport(issue.supportId);
+            else usePipingStore.getState().focusComponent(issue.componentIds[0]);
           }}
           className={`w-full text-left flex items-start gap-2 px-2.5 py-2 rounded-lg border active:bg-[#2b3240] ${
             active ? 'bg-[#243042] border-[#38bdf8]/70' : 'bg-[#1d222c] border-[#2f3644]'

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { isFaceEnd, PipingGraph } from '../graph/PipingGraph';
 import { Component } from '../../types/piping';
 import { pieceName } from '../pieceNames';
+import { supportFrame } from '../graph/supportFrame';
+import { supportLabel } from '../supports/supportTypes';
 
 export type IssueSeverity = 'error' | 'warning' | 'info';
 
@@ -20,12 +22,16 @@ export interface ModelIssue {
     | 'OPEN_PORT'
     | 'SPEC_UNKNOWN'
     | 'JOINT_SPEC'
-    | 'VALVE_LENGTH';
+    | 'VALVE_LENGTH'
+    | 'SUPPORT_LOOSE'
+    | 'SUPPORT_BLOCKED';
   severity: IssueSeverity;
   title: string;
   detail: string;
   /** Piezas involucradas: la primera es la que se muestra al tocar el aviso */
   componentIds: string[];
+  /** Si el aviso es de un soporte */
+  supportId?: string;
 }
 
 export interface ValidateOptions {
@@ -258,6 +264,29 @@ export function validateModel(graph: PipingGraph, options: ValidateOptions = {})
       detail:
         'Es la medida de obra. Al importar el PCF, Plant pone la válvula de su spec con su largo y la unión puede quedar separada o encimada. Si la válvula real es otra, cargala en la spec de Plant.',
       componentIds: [comp.id]
+    });
+  }
+
+  for (const mark of graph.looseSupports()) {
+    issues.push({
+      code: 'SUPPORT_LOOSE',
+      severity: 'warning',
+      title: `Soporte ${supportLabel(mark)} suelto`,
+      detail: 'Su caño se borró, se acortó o se corrió. Tocá el aviso para llevarlo al caño más cercano o borrarlo.',
+      componentIds: [],
+      supportId: mark.id
+    });
+  }
+  for (const mark of graph.liveSupports()) {
+    const host = graph.supportHost(mark);
+    if (!host || !supportFrame(mark, host).blocked) continue;
+    issues.push({
+      code: 'SUPPORT_BLOCKED',
+      severity: 'warning',
+      title: `Soporte ${supportLabel(mark)}: el caño no deja lugar`,
+      detail: `Su punto de apoyo está fijo en EL ${Math.round(mark.pointZ!)} mm y el caño quedó a EL ${Math.round(mark.position.z)} mm de eje. Cambiá la elevación del apoyo o la del caño.`,
+      componentIds: [host.id],
+      supportId: mark.id
     });
   }
 

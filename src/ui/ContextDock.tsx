@@ -59,9 +59,10 @@ export const ContextDock: React.FC = () => {
   const selectedPortId = usePipingStore((s) => s.selectedPortId);
   const multiMode = usePipingStore((s) => s.multiMode);
   const selectedSupportId = usePipingStore((s) => s.selectedSupportId);
+  const placing = usePipingStore((s) => s.supportPlacing !== null);
   const dragStartY = useRef<number | null>(null);
 
-  if (!layout || multiMode) return null;
+  if (!layout || multiMode || placing) return null;
   if (mobilePanel && mobilePanel !== 'trazar') return null;
 
   const isPortrait = layout === 'portrait';
@@ -94,7 +95,7 @@ export const ContextDock: React.FC = () => {
       data-tour="dock"
       className={`fixed z-40 flex flex-col bg-[#161a22]/97 backdrop-blur-xl border-[#323946] shadow-2xl pointer-events-auto transition-[max-height] duration-200 ${
         isPortrait
-          ? `left-0 right-0 bottom-0 ${collapsed ? 'max-h-[96px]' : 'max-h-[60vh]'} rounded-t-2xl border-t dock-safe`
+          ? `left-0 right-0 bottom-0 ${collapsed ? 'max-h-[96px]' : selectedSupportId ? 'max-h-[50vh]' : 'max-h-[60vh]'} rounded-t-2xl border-t dock-safe`
           : 'right-0 bottom-0 mobile-sheet-top w-[min(380px,50vw)] border-l'
       }`}
     >
@@ -235,7 +236,19 @@ const PortDock: React.FC<{
       collapsed={collapsed}
       canCollapse={canCollapse}
       onToggleCollapse={onToggleCollapse}
-    />
+    >
+      <button
+        type="button"
+        onClick={() => {
+          vibrate();
+          usePipingStore.setState({ isSupportPickerOpen: true });
+        }}
+        className="h-11 px-3 rounded-xl bg-yellow-500/15 border border-yellow-400/60 text-yellow-200 text-sm font-bold flex items-center gap-1.5 shrink-0 active:scale-95"
+      >
+        <IconSoporte size={20} />
+        Soportes
+      </button>
+    </DockHeader>
   );
 
   return (
@@ -330,6 +343,9 @@ const PieceDock: React.FC<{
           : []),
         ...(flipKind
           ? [{ label: flipKind === 'flange' ? 'Dar vuelta' : flipKind === 'valve' ? 'Invertir' : 'Plano', Icon: IconDarVuelta, onClick: () => store().flipSelectedComponent() }]
+          : []),
+        ...(comp.type === 'ELBOW'
+          ? [{ label: 'Dummy leg', Icon: IconSoporte, onClick: () => store().placeSupportOn(comp.id, 0, { shape: 'DUMMY_LEG', kind: 'APOYO' }) }]
           : []),
         diametro,
         datos,

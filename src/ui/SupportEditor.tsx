@@ -1,18 +1,51 @@
 import React, { useEffect, useState } from 'react';
-import { RotateCcw, RotateCw, X } from 'lucide-react';
-import type { SupportKind } from '../types/piping';
+import { Copy, Lock, LockOpen, Repeat, RotateCcw, RotateCw, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
-import { PLANT_SUPPORT_TYPES, SUPPORT_KIND_NAMES, supportFrame } from '../core/graph/supportFrame';
+import { useEquipmentStore } from '../store/useEquipmentStore';
+import { elbowLegCount, supportFrame } from '../core/graph/supportFrame';
+import { rackElevation, templateOf } from '../core/supports/supportEdit';
+import { SHAPE_LIST, shapeOf, SUPPORT_SHAPES, supportDims } from '../core/supports/supportTypes';
+import { SupportIcon } from './icons/SupportIcons';
 import { supportDimensions } from '../core/graph/supportDimensions';
 import { usePhoneLayout, vibrate } from './useIsPhone';
-import { IconBorrar, IconSoporte } from './icons/ActionIcons';
+import { IconBorrar } from './icons/ActionIcons';
 
-const KINDS: SupportKind[] = ['APOYO', 'GUIA', 'ANCLAJE', 'COLGANTE'];
-const OTHER = '__otro__';
+const small = 'h-11 rounded-xl bg-[#212631] border border-[#343c4c] text-sm font-bold text-slate-100 active:bg-[#2b3240] flex items-center justify-center gap-1.5 disabled:opacity-40';
+const field = 'h-11 rounded-xl bg-[#111419] border border-[#343b48] px-2.5 text-sm font-bold text-slate-100 outline-none min-w-0';
+const blurOnEnter = (e: React.KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur();
+
+/** Casillero en mm que se aplica al salir; si no se puede, vuelve al valor que tenía */
+const MmField: React.FC<{ label: string; value: number; onApply: (mm: number) => void; changed?: boolean; signed?: boolean; className?: string }> = ({
+  label,
+  value,
+  onApply,
+  changed,
+  signed,
+  className = ''
+}) => {
+  const [text, setText] = useState('');
+  const shown = String(Math.round(value * 10) / 10);
+  useEffect(() => setText(shown), [shown]);
+  return (
+    <input
+      inputMode={signed ? 'text' : 'decimal'}
+      aria-label={label}
+      value={text}
+      onChange={(e) => setText(e.target.value.replace(',', '.').replace(signed ? /[^0-9.-]/g : /[^0-9.]/g, ''))}
+      onBlur={() => {
+        const mm = parseFloat(text);
+        setText(shown);
+        if (Number.isFinite(mm) && text !== shown && (signed || mm > 0)) onApply(mm);
+      }}
+      onKeyDown={blurOnEnter}
+      className={`${field} text-center tabular-nums ${changed ? 'border-yellow-400/70 text-yellow-200' : ''} ${className}`}
+    />
+  );
+};
 
 /**
- * Editor del soporte elegido: clase, tipo y tag de Plant 3D, altura hasta el punto de apoyo y
- * giro alrededor del caño. En el teléfono va dentro de la barra de abajo (`docked`); en
+ * Editor del soporte elegido: forma y medidas, tag, ubicación, altura o elevación del punto de
+ * apoyo, giro, copiar y repetir. En el teléfono va dentro de la barra de abajo (`docked`); en
  * escritorio es un panel flotante arriba al centro.
  */
 export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }) => {
@@ -26,7 +59,9 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
   const [tag, setTag] = useState('');
   const [height, setHeight] = useState('');
   const [other, setOther] = useState('');
-  const [otherOpen, setOtherOpen] = useState(false);
+  const equipment = useEquipmentStore((s) => s.items);
+  const [more, setMore] = useState(false);
+  const [step, setStep] = useState('3000');
   const dims = mark ? supportDimensions(graph, mark) : null;
   const backMm = dims ? Math.round(dims.back.distanceMm) : 0;
   const aheadMm = dims ? Math.round(dims.ahead.distanceMm) : 0;
@@ -42,97 +77,135 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
     setTag(mark?.tag ?? '');
     setOther(mark?.plantType ?? '');
   }, [mark?.id, mark?.tag, mark?.plantType]);
-  useEffect(() => setOtherOpen(false), [mark?.id]);
   useEffect(() => setHeight(String(reach)), [mark?.id, reach]);
 
   // En el teléfono lo muestra la barra de abajo; en escritorio, el panel flotante
-  if (!mark || !host || !frame || (docked ? !phone : phone)) return null;
+  if (!mark || (docked ? !phone : phone)) return null;
 
   const store = usePipingStore.getState;
   const update = (patch: Parameters<ReturnType<typeof store>['updateSupport']>[1]) => {
     vibrate();
     store().updateSupport(mark.id, patch);
   };
-  const options = PLANT_SUPPORT_TYPES[mark.kind];
-  const typeValue = !mark.plantType ? '' : options.includes(mark.plantType) ? mark.plantType : OTHER;
   const applyHeight = (value: number) => {
     if (!Number.isFinite(value) || value <= 0 || Math.round(value) === reach) return setHeight(String(reach));
     update({ heightMm: value });
   };
-  const nd = host.ports[0]?.nominalDiameter ?? mark.nominalDiameter;
-  const vertical = frame.direction === 'UP' || frame.direction === 'DOWN';
-  const field = 'h-11 rounded-xl bg-[#111419] border border-[#343b48] px-2.5 text-sm font-bold text-slate-100 outline-none min-w-0';
-  const small = 'h-11 rounded-xl bg-[#212631] border border-[#343c4c] text-sm font-bold text-slate-100 active:bg-[#2b3240] flex items-center justify-center gap-1.5';
+  const shape = shapeOf(mark);
+  const onElbow = host?.type === 'ELBOW';
+
+  const header = (
+    <div className={`flex items-center gap-2.5 pl-3 pr-2 py-2 border-b border-[#2b313d] rounded-t-2xl shrink-0 ${host ? 'bg-yellow-500/10' : 'bg-rose-500/15'}`}>
+      <SupportIcon shape={shape} className={`w-8 h-8 shrink-0 ${host ? 'text-yellow-300' : 'text-rose-300'}`} />
+      <div className="flex flex-col min-w-0 flex-1">
+        <span className="text-[15px] font-bold text-slate-100 leading-tight truncate">
+          {SUPPORT_SHAPES[shape].name}
+          {mark.tag ? ` ${mark.tag}` : ''}
+        </span>
+        <span className="text-xs text-slate-400 leading-tight truncate">
+          {host ? `En ${onElbow ? 'codo' : 'caño'} ${host.ports[0]?.nominalDiameter ?? mark.nominalDiameter}", eje a EL ${Math.round(mark.position.z)} mm` : 'Suelto: no toca ningún caño'}
+        </span>
+      </div>
+      <button
+        type="button"
+        aria-label="Soltar el soporte"
+        onClick={() => {
+          vibrate();
+          store().setSelectedSupportId(null);
+        }}
+        className="w-11 h-11 rounded-xl text-slate-300 active:bg-slate-700 flex items-center justify-center shrink-0"
+      >
+        <X size={22} />
+      </button>
+    </div>
+  );
+  const remove = (
+    <button
+      type="button"
+      onClick={() => {
+        vibrate();
+        store().removeSupport(mark.id);
+      }}
+      className={`${small} px-3 text-rose-300`}
+    >
+      <IconBorrar size={18} />
+      Borrar
+    </button>
+  );
+  const frameBox = (content: React.ReactNode) =>
+    docked ? (
+      <>{content}</>
+    ) : (
+      <section
+        aria-label="Soporte elegido"
+        className="fixed z-40 top-[96px] right-[120px] w-[380px] max-h-[75vh] flex flex-col bg-[#161a22]/97 backdrop-blur-xl border border-[#323946] rounded-2xl shadow-2xl pointer-events-auto"
+      >
+        {content}
+      </section>
+    );
+
+  if (!host || !frame) {
+    return frameBox(
+      <>
+        {header}
+        <div className="p-3 flex flex-col gap-3">
+          <p className="text-sm text-slate-300">Su caño se borró, se acortó o se corrió. Podés llevarlo al caño más cercano o borrarlo.</p>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                vibrate();
+                store().reattachSupport(mark.id);
+              }}
+              className={`${small} flex-1 px-3`}
+            >
+              Llevar al caño más cercano
+            </button>
+            {remove}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const sizes = supportDims(mark, frame.outerDiameter);
+  const locked = mark.pointZ !== undefined;
+  const beam = frame.plumb ? rackElevation(graph, mark, equipment) : null;
+  const legs = onElbow ? elbowLegCount(host) : 0;
+  const setDim = (key: string, mm: number) => {
+    if (mm > 5000) return usePipingStore.setState({ statusMessage: 'Esa medida es demasiado grande para un soporte.' });
+    update({ dims: { ...mark.dims, [key]: mm } });
+  };
+  const toPoint = (z: number | null) => {
+    vibrate();
+    store().setSupportPoint(mark.id, z);
+  };
 
   const body = (
     <>
-      <div className="flex items-center gap-2.5 pl-3 pr-2 py-2 border-b border-[#2b313d] bg-yellow-500/10 rounded-t-2xl shrink-0">
-        <IconSoporte size={26} className="text-yellow-300 shrink-0" />
-        <div className="flex flex-col min-w-0 flex-1">
-          <span className="text-[15px] font-bold text-slate-100 leading-tight truncate">
-            {SUPPORT_KIND_NAMES[mark.kind]}
-            {mark.tag ? ` ${mark.tag}` : ''}
-          </span>
-          <span className="text-xs text-slate-400 leading-tight truncate">
-            En caño {nd}", eje a EL {Math.round(mark.position.z)} mm
-          </span>
-        </div>
-        <button
-          type="button"
-          aria-label="Soltar el soporte"
-          onClick={() => {
-            vibrate();
-            store().setSelectedSupportId(null);
-          }}
-          className="w-11 h-11 rounded-xl text-slate-300 active:bg-slate-700 flex items-center justify-center shrink-0"
-        >
-          <X size={22} />
-        </button>
-      </div>
+      {header}
 
       <div className="overflow-y-auto overscroll-contain p-3 flex flex-col gap-3" style={{ touchAction: 'pan-y' }}>
-        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Clase de soporte">
-          {KINDS.map((k) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={mark.kind === k}
-              onClick={() => mark.kind !== k && update({ kind: k, plantType: '' })}
-              className={`h-10 rounded-lg border text-xs font-bold ${
-                mark.kind === k ? 'bg-yellow-400 text-black border-yellow-200' : 'bg-[#212631] border-[#343c4c] text-slate-200'
-              }`}
-            >
-              {SUPPORT_KIND_NAMES[k]}
-            </button>
-          ))}
-        </div>
+        {!onElbow && (
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3 shrink-0" role="group" aria-label="Tipo de soporte" style={{ touchAction: 'pan-x' }}>
+            {SHAPE_LIST.map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={shape === k}
+                onClick={() => (shape !== k || !mark.shape) && update({ shape: k })}
+                className={`w-[72px] h-[66px] shrink-0 rounded-lg border text-[10px] leading-tight font-bold flex flex-col items-center justify-center gap-0.5 ${
+                  shape === k ? 'bg-yellow-400 text-black border-yellow-200' : 'bg-[#212631] border-[#343c4c] text-slate-200'
+                }`}
+              >
+                <SupportIcon shape={k} className="w-7 h-7 shrink-0" />
+                {SUPPORT_SHAPES[k].name}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1 min-w-0">
-            <span className="text-xs text-slate-400">Tipo en Plant 3D</span>
-            <select
-              value={otherOpen ? OTHER : typeValue}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === OTHER) {
-                  setOtherOpen(true);
-                  setOther(mark.plantType && !options.includes(mark.plantType) ? mark.plantType : '');
-                } else {
-                  setOtherOpen(false);
-                  update({ plantType: v });
-                }
-              }}
-              className={field}
-            >
-              <option value="">Sin elegir</option>
-              {options.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-              <option value={OTHER}>Otro (escribir)</option>
-            </select>
-          </label>
           <label className="flex flex-col gap-1 min-w-0">
             <span className="text-xs text-slate-400">Tag</span>
             <input
@@ -140,25 +213,25 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
               placeholder="PS-101"
               onChange={(e) => setTag(e.target.value)}
               onBlur={() => tag !== (mark.tag ?? '') && update({ tag })}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              onKeyDown={blurOnEnter}
               className={`${field} text-amber-300`}
             />
           </label>
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="text-xs text-slate-400">Otro igual en otro lado</span>
+            <button
+              type="button"
+              onClick={() => {
+                vibrate();
+                store().startSupportPlacing(templateOf(graph, mark));
+              }}
+              className={small}
+            >
+              <Copy size={18} />
+              Copiar
+            </button>
+          </div>
         </div>
-
-        {typeValue === OTHER || otherOpen ? (
-          <label className="flex flex-col gap-1">
-            <span className="text-xs text-slate-400">Nombre exacto en la spec de soportes del proyecto</span>
-            <input
-              value={other}
-              placeholder="Por ejemplo: Trunnion"
-              onChange={(e) => setOther(e.target.value)}
-              onBlur={() => other !== (mark.plantType ?? '') && update({ plantType: other })}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-              className={field}
-            />
-          </label>
-        ) : null}
 
         {dims && (
           <div className="flex flex-col gap-1.5" role="group" aria-label="Ubicación sobre el caño">
@@ -187,7 +260,7 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
                     value={text}
                     onChange={(e) => setText(e.target.value.replace(/[^0-9.]/g, ''))}
                     onBlur={() => apply(Number(text))}
-                    onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                    onKeyDown={blurOnEnter}
                     className={`${field} flex-1 text-center tabular-nums text-cyan-200 border-cyan-500/60`}
                   />
                   <button type="button" aria-label={`Alejar 50 milímetros de ${d.label}`} onClick={() => apply(current + 50)} className={`${small} w-11`}>
@@ -214,7 +287,7 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
               value={height}
               onChange={(e) => setHeight(e.target.value.replace(/[^0-9.]/g, ''))}
               onBlur={() => applyHeight(Number(height))}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              onKeyDown={blurOnEnter}
               className={`${field} flex-1 text-center text-lg tabular-nums border-2 border-yellow-500/70`}
             />
             <button type="button" aria-label="Subir 50 milímetros" onClick={() => applyHeight(reach + 50)} className={`${small} w-12`}>
@@ -222,46 +295,112 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
             </button>
             <span className="text-sm text-slate-400">mm</span>
           </div>
-          <span className="text-xs text-slate-400">
-            {vertical ? `Punto de apoyo a EL ${Math.round(frame.point.z)} mm` : `Apoya de costado, hacia ${frame.direction === 'NORTH' ? '+Y' : frame.direction === 'SOUTH' ? '−Y' : frame.direction === 'EAST' ? '+X' : '−X'}`}
-          </span>
+          {!frame.plumb && <span className="text-xs text-slate-400">Apoya de costado.</span>}
         </div>
 
+        {frame.plumb && (
+          <div className="flex flex-col gap-1.5" role="group" aria-label="Punto de apoyo">
+            <span className="text-xs text-slate-400">Elevación del punto de apoyo</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm text-slate-400">EL</span>
+              <MmField label="Elevación del punto de apoyo en milímetros" signed value={frame.point.z} onApply={toPoint} changed={locked} className="flex-1" />
+              {mark.kind !== 'COLGANTE' && (
+                <button type="button" onClick={() => toPoint(0)} className={`${small} px-3`} title="Llevar el apoyo al piso, EL 0">
+                  Al piso
+                </button>
+              )}
+              <button type="button" disabled={!beam} onClick={() => beam && toPoint(beam.z)} className={`${small} px-3`} title={beam ? `${beam.tag}, EL ${Math.round(beam.z)} mm` : 'No hay un pipe rack en esa dirección'}>
+                A la viga
+              </button>
+            </div>
+            <button
+              type="button"
+              aria-pressed={locked}
+              onClick={() => toPoint(locked ? null : Math.round(frame.point.z))}
+              className={`${small} px-3 !justify-start ${locked ? '!border-yellow-400/70 text-yellow-200' : ''}`}
+            >
+              {locked ? <Lock size={18} /> : <LockOpen size={18} />}
+              {locked ? 'Apoyo fijo en esta elevación' : 'Fijar el apoyo a esta elevación'}
+            </button>
+            {beam && beam.offMm > 0 && Math.abs(beam.z - frame.point.z) < 1 && (
+              <span className="text-xs text-amber-300">Está a la altura de la viga de {beam.tag}, pero la más cercana queda a {beam.offMm} mm en planta: corré el soporte.</span>
+            )}
+            {frame.blocked && <span className="text-xs text-rose-300">El caño quedó del otro lado del apoyo: cambiá la elevación.</span>}
+          </div>
+        )}
+
         <div className="flex items-center gap-1.5">
-          <button type="button" onClick={() => update({ rotationDeg: (mark.rotationDeg ?? 0) - 90 })} className={`${small} flex-1`}>
-            <RotateCcw size={18} />
-            Girar −90°
-          </button>
-          <button type="button" onClick={() => update({ rotationDeg: (mark.rotationDeg ?? 0) + 90 })} className={`${small} flex-1`}>
-            <RotateCw size={18} />
-            Girar +90°
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              vibrate();
-              store().removeSupport(mark.id);
-            }}
-            className={`${small} px-3 text-rose-300`}
-          >
-            <IconBorrar size={18} />
-            Borrar
-          </button>
+          {onElbow ? (
+            legs > 1 && (
+              <button type="button" onClick={() => update({ rotationDeg: (((Math.round((mark.rotationDeg ?? 0) / 90) + 1) % legs) * 90) })} className={`${small} flex-1`}>
+                <RotateCw size={18} />
+                Cambiar de lado
+              </button>
+            )
+          ) : (
+            <>
+              <button type="button" onClick={() => update({ rotationDeg: (mark.rotationDeg ?? 0) - 90 })} className={`${small} flex-1`}>
+                <RotateCcw size={18} />
+                Girar −90°
+              </button>
+              <button type="button" onClick={() => update({ rotationDeg: (mark.rotationDeg ?? 0) + 90 })} className={`${small} flex-1`}>
+                <RotateCw size={18} />
+                Girar +90°
+              </button>
+            </>
+          )}
+          {remove}
         </div>
-        <p className="text-xs text-slate-400 -mt-1">
-          Girado {mark.rotationDeg ?? 0}° alrededor del caño. El tipo y el tag salen en el PCF de isométricos y en el informe.
-        </p>
+
+        {!onElbow && (
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              vibrate();
+              store().repeatSupport(mark.id, parseFloat(step));
+            }}
+          >
+            <label htmlFor="support-step" className="text-xs text-slate-400 w-16 shrink-0 leading-tight">
+              Repetir cada
+            </label>
+            <input id="support-step" inputMode="numeric" value={step} onChange={(e) => setStep(e.target.value.replace(/[^0-9.]/g, ''))} className={`${field} flex-1 text-center tabular-nums`} />
+            <span className="text-xs text-slate-400">mm</span>
+            <button type="submit" className={`${small} px-3`}>
+              <Repeat size={18} />
+              Repetir
+            </button>
+          </form>
+        )}
+
+        <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className={`${small} px-3 !justify-between`}>
+          Medidas y nombre en Plant 3D
+          <span className="text-slate-500">{more ? '▴' : '▾'}</span>
+        </button>
+        {more && (
+          <div className="flex flex-col gap-2">
+            {SUPPORT_SHAPES[shape].dims.map((d) => (
+              <div key={d.key} className="flex items-center gap-2">
+                <span className="flex-1 text-xs text-slate-300">{d.label}</span>
+                <MmField label={`${d.label} en milímetros`} value={sizes[d.key]} changed={mark.dims?.[d.key] !== undefined} onApply={(mm) => setDim(d.key, mm)} className="w-24" />
+                <span className="text-xs text-slate-400">mm</span>
+              </div>
+            ))}
+            {mark.dims && (
+              <button type="button" onClick={() => update({ dims: {} })} className={`${small} px-3`}>
+                Volver a las medidas típicas
+              </button>
+            )}
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-400">Nombre en la spec de soportes de Plant 3D</span>
+              <input value={other} onChange={(e) => setOther(e.target.value)} onBlur={() => other !== (mark.plantType ?? '') && update({ plantType: other })} onKeyDown={blurOnEnter} className={field} />
+            </label>
+            <p className="text-xs text-slate-400">Son medidas típicas para dibujarlo, no las de un estándar ni un cálculo de carga.</p>
+          </div>
+        )}
       </div>
     </>
   );
 
-  if (docked) return body;
-  return (
-    <section
-      aria-label="Soporte elegido"
-      className="fixed z-40 top-[96px] right-[120px] w-[380px] max-h-[75vh] flex flex-col bg-[#161a22]/97 backdrop-blur-xl border border-[#323946] rounded-2xl shadow-2xl pointer-events-auto"
-    >
-      {body}
-    </section>
-  );
+  return frameBox(body);
 };

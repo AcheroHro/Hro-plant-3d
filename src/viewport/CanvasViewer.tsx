@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import type { Component } from '../types/piping';
 import { usePipingStore, lineOf } from '../store/usePipingStore';
 import { isolatedIds } from '../store/usePipingStore';
 import { activeRevision, shownIds, useRevisionStore } from '../store/useRevisionStore';
@@ -55,6 +56,20 @@ const revisionColor = (kinds: Map<string, ChangeKind>, id: string): number => {
   const k = kinds.get(id);
   return k ? FIELD_COLORS[k] : FIELD_UNCHANGED_COLOR;
 };
+
+/** Distancia de un punto al inicio del caño, medida sobre su eje */
+function axisOffset(pipe: Component, point: THREE.Vector3): number {
+  const a = pipe.ports[0].position;
+  const axis = pipe.ports[1].position.clone().sub(a);
+  const len = axis.length();
+  return THREE.MathUtils.clamp(point.clone().sub(a).dot(axis.normalize()), 0, len);
+}
+
+/** Lo mismo, redondeado a 10 mm: con el dedo no se acierta mejor que eso */
+function pipeOffset(pipe: Component, point: THREE.Vector3): number {
+  const len = pipe.ports[0].position.distanceTo(pipe.ports[1].position);
+  return Math.min(len, Math.round(axisOffset(pipe, point) / 10) * 10);
+}
 
 export const CanvasViewer: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1463,7 +1478,7 @@ export const CanvasViewer: React.FC = () => {
       visibleIds,
       inSection,
       thresholdPx: isTouch ? 24 : 16,
-      allowSupports: !store.alignPicking && !store.multiMode
+      allowSupports: !store.alignPicking && !store.multiMode && !store.supportPlacing
     });
 
     const raycaster = new THREE.Raycaster();
@@ -1475,7 +1490,7 @@ export const CanvasViewer: React.FC = () => {
     if (pipeGroupRef.current) {
       for (const hit of raycaster.intersectObjects(pipeGroupRef.current.children, true)) {
         const supportId = hit.object.userData?.supportId as string | undefined;
-        if (supportId && inSection(hit.point) && !store.alignPicking && !store.multiMode) {
+        if (supportId && inSection(hit.point) && !store.alignPicking && !store.multiMode && !store.supportPlacing) {
           exactHit = { kind: 'support', supportId, point: hit.point.clone(), distPx: 0, isFitting: true };
           break;
         }
@@ -1687,7 +1702,7 @@ export const CanvasViewer: React.FC = () => {
 
   const openMenuAt = (clientX: number, clientY: number, isTouch = true) => {
     const press = longPressRef.current;
-    if (!press || !cameraRef.current || !containerRef.current) return;
+    if (!press || !cameraRef.current || !containerRef.current || usePipingStore.getState().supportPlacing) return;
     const hit = pickModelAt(clientX, clientY, isTouch);
     if (!hit || hit.kind !== 'component') {
       longPressRef.current = null;
@@ -1700,12 +1715,7 @@ export const CanvasViewer: React.FC = () => {
     if (!comp) return;
     if (!store.multiMode) store.setSelectedComponentId(compId);
     let offsetMm: number | undefined;
-    if (comp.type === 'PIPE' && comp.ports.length >= 2) {
-      const a = comp.ports[0].position;
-      const axis = comp.ports[1].position.clone().sub(a);
-      const len = axis.length();
-      offsetMm = THREE.MathUtils.clamp(hit.point.clone().sub(a).dot(axis.normalize()), 0, len);
-    }
+    if (comp.type === 'PIPE' && comp.ports.length >= 2) offsetMm = axisOffset(comp, hit.point);
     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(30);
     store.openPieceMenu({ x: clientX, y: clientY, componentId: compId, offsetMm });
   };
@@ -1921,6 +1931,19 @@ export const CanvasViewer: React.FC = () => {
           if (hit) {
             store.addMeasurePoint(measurePointFor(hit.compId, hit.point));
             if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
+          }
+          handled = true;
+        }
+
+        // Colocando soportes: el toque en un caño (o en un codo, para el dummy leg) pone uno
+        if (!handled && store.supportPlacing) {
+          const hit = pickModelAt(e.clientX, e.clientY, isTouch);
+          const comp = hit?.kind === 'component' ? store.graph.components.get(hit.compId) : undefined;
+          if (hit && comp) {
+            const before = store.supportPlacing.count;
+            store.placeSupportOn(comp.id, comp.type === 'PIPE' ? pipeOffset(comp, hit.point) : 0, store.supportPlacing.template);
+            const placed = (usePipingStore.getState().supportPlacing?.count ?? 0) > before;
+            if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(placed ? 20 : [30, 40, 30]);
           }
           handled = true;
         }

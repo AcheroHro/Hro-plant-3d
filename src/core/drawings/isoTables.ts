@@ -1,4 +1,5 @@
 import type { PipingGraph } from '../graph/PipingGraph';
+import { SUPPORT_SHAPES } from '../supports/supportTypes';
 import { Spool } from '../spools/spoolEngine';
 import { Component, ComponentType, SupportKind, SupportMark } from '../../types/piping';
 import type { IsoSheetOptions } from './isoSheet';
@@ -154,7 +155,8 @@ export function buildBom(graph: PipingGraph, comps: Component[], supports: Suppo
   for (const sup of supports) {
     const host = graph.supportHost(sup);
     const nd = host ? fmtNd(host.parameters.nominalDiameter) : '—';
-    const desc = sup.plantType ? `${sup.plantType} (${SUPPORT_DESC[sup.kind]})` : SUPPORT_DESC[sup.kind];
+    const shape = sup.shape && SUPPORT_SHAPES[sup.shape].name;
+    const desc = shape ? `Soporte ${shape.toLowerCase()}${sup.plantType ? ` (${sup.plantType})` : ''}` : sup.plantType ? `${sup.plantType} (${SUPPORT_DESC[sup.kind]})` : SUPPORT_DESC[sup.kind];
     const key = `SUPPORT|${desc}|${nd}`;
     const g = groups.get(key) ?? {
       item: 0,

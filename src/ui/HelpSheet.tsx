@@ -46,6 +46,8 @@ const TOUCH: HelpGroup[] = [
       ['Tocar una pieza', 'La elige y la barra de abajo muestra lo que se le puede hacer: largo, partir, derivar, purga, soporte, diámetro, datos y borrar.'],
       ['Seguir (en la barra de la pieza)', 'Si la pieza tiene una boca libre, vuelve a trazar desde ahí.'],
       ['Mantener apretada una pieza', 'Abre su menú: partir, derivar, girar o dar vuelta, elevación de eje, soporte, sustituir (codo, válvula o brida WN, SO, SW), nota de campo, aislar, borrar.'],
+      ['Soportes', 'Tocá Soportes (con nada elegido, o dentro de Piezas), elegí el tipo y tocá el caño: cada toque pone uno y los numera solos. Listo termina. El dummy leg también va en los codos.'],
+      ['Punto de apoyo de un soporte', 'Con el soporte elegido, escribí la elevación o tocá Al piso o A la viga. Queda fija: si el caño sube o baja, el soporte se alarga o se acorta.'],
       ['Tocar un soporte', 'Muestra las cotas hasta lo que tiene a cada lado (accesorio, otro soporte o boca libre). Tocá una cota o escribila en el editor y el soporte se corre; la otra se ajusta sola.'],
       ['Válvula: cara a cara', 'En su menú o en Propiedades se escribe la medida de obra; el caño que sigue a la brida compensa. Plant la trae con el largo de su spec, por eso queda el aviso en la revisión.'],
       ['Dar vuelta o girar (en el menú)', 'Da vuelta una brida o el sentido de una válvula, pasa una reducción excéntrica de plano abajo a plano arriba y gira el volante.'],
@@ -111,6 +113,8 @@ const MOUSE: HelpGroup[] = [
     rows: [
       ['Clic en una pieza', 'La elige y muestra sus propiedades.'],
       ['Clic derecho en una pieza', 'Abre su menú: partir, derivar, girar o dar vuelta, elevación de eje, soporte, sustituir (codo, válvula o brida WN, SO, SW), nota de campo, aislar, borrar.'],
+      ['Soportes', 'Tocá Soportes (con nada elegido, o dentro de Piezas), elegí el tipo y tocá el caño: cada toque pone uno y los numera solos. Listo termina. El dummy leg también va en los codos.'],
+      ['Punto de apoyo de un soporte', 'Con el soporte elegido, escribí la elevación o tocá Al piso o A la viga. Queda fija: si el caño sube o baja, el soporte se alarga o se acorta.'],
       ['Tocar un soporte', 'Muestra las cotas hasta lo que tiene a cada lado (accesorio, otro soporte o boca libre). Tocá una cota o escribila en el editor y el soporte se corre; la otra se ajusta sola.'],
       ['Válvula: cara a cara', 'En su menú o en Propiedades se escribe la medida de obra; el caño que sigue a la brida compensa. Plant la trae con el largo de su spec, por eso queda el aviso en la revisión.'],
       ['Dar vuelta o girar (en el menú)', 'Da vuelta una brida o el sentido de una válvula, pasa una reducción excéntrica de plano abajo a plano arriba y gira el volante.'],

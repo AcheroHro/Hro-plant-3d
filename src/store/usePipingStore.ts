@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import * as THREE from 'three';
-import { PipingGraph, isFaceEnd } from '../core/graph/PipingGraph';
+import { PipingGraph, isFaceEnd, SupportPatch } from '../core/graph/PipingGraph';
 import { resizeRun } from '../core/graph/resizeRun';
 import { SpecDatabaseReader } from '../core/specs/SpecDatabaseReader';
 import { PartCategory } from '../core/specs/catalogTypes';
@@ -17,9 +17,11 @@ import {
 import { saveGraphToIndexedDb, loadActiveProject, ProjectRecord } from '../persistence/indexedDbStorage';
 import { detectPipingCollisions } from '../viewport/collision/collisionDetector';
 import { calculateElbowPlacement } from '../core/math/elbowSolver';
-import { SerializedGraphState, FieldWeldKind, Component, ComponentType, NippleEndFinish, Port, SpecFitting, SupportKind, SupportMark } from '../types/piping';
+import { SerializedGraphState, FieldWeldKind, Component, ComponentType, NippleEndFinish, Port, SpecFitting, SupportMark } from '../types/piping';
 import { PcfBatchImportResult, PcfImporter } from '../core/importers/PcfImporter';
 import { moveSupportTo } from '../core/graph/supportDimensions';
+import { SUPPORT_SHAPES, supportLabel } from '../core/supports/supportTypes';
+import { numberSupports, placeSupport, reattachSupport, releaseSupportPoint, repeatSupport, setSupportPoint, shapeName, SupportTemplate } from '../core/supports/supportEdit';
 import { applyElevation, planElevation } from '../core/graph/elevation';
 import { RoutePlan, planConnectionRoutes } from '../core/routing/connectRoutes';
 import { applySlope, centerlineForElevation, deflect, elbowForBend, planOffset, trimmedTakeOff } from '../core/routing/routeMath';
@@ -186,14 +188,26 @@ export interface PipingState {
   goToElevation: (target: number, ref: 'CL' | 'BOP' | 'TOP') => void;
   /** Derivación sobre un caño sin cortarlo: olet de la spec o injerto directo */
   addBranchOnPipe: (componentId: string, offsetMm: number, dir: THREE.Vector3, branchNd: number) => void;
-  addSupportOnPipe: (componentId: string, offsetMm: number, kind: SupportKind) => void;
+  /** Colocando soportes: cada toque en un caño pone uno igual a la plantilla */
+  supportPlacing: { template: SupportTemplate; count: number; lastId: string | null } | null;
+  isSupportPickerOpen: boolean;
+  startSupportPlacing: (template: SupportTemplate) => void;
+  stopSupportPlacing: () => void;
+  placeSupportOn: (componentId: string, offsetMm: number, template: SupportTemplate) => void;
+  /** Repite el soporte a lo largo de su tramo recto */
+  repeatSupport: (supportId: string, stepMm: number) => void;
+  /** Fija el punto de apoyo a una elevación; null lo suelta */
+  setSupportPoint: (supportId: string, z: number | null) => void;
+  reattachSupport: (supportId: string) => void;
+  numberSupports: () => void;
+  focusSupport: (supportId: string) => void;
   removeSupport: (supportId: string) => void;
   /** Soporte elegido para editar (tipo y tag de Plant, altura, giro) */
   selectedSupportId: string | null;
   setSelectedSupportId: (supportId: string | null) => void;
   updateSupport: (
     supportId: string,
-    patch: Partial<Pick<SupportMark, 'kind' | 'tag' | 'plantType' | 'heightMm' | 'rotationDeg'>>
+    patch: SupportPatch
   ) => void;
   /** Corre el soporte sobre su tramo para dejarlo a `mm` de lo que tiene del lado `side` */
   moveSupport: (supportId: string, side: 'back' | 'ahead', mm: number) => void;
@@ -307,6 +321,22 @@ export const usePipingStore = create<PipingState>((set, get) => {
     if (undoSnapshots.length > 50) undoSnapshots.shift();
     redoSnapshots = [];
     set({ canUndo: true, canRedo: false });
+  };
+
+  /** Cambio de soportes con deshacer y guardado; si `change` falla, muestra por qué y no queda nada hecho */
+  const editSupports = (change: (graph: PipingGraph) => string): boolean => {
+    const { graph } = get();
+    pushUndoSnapshot();
+    try {
+      const statusMessage = change(graph);
+      saveGraphToIndexedDb(graph.serialize());
+      set({ version: get().version + 1, statusMessage });
+      return true;
+    } catch (e) {
+      undoSnapshots.pop();
+      set({ canUndo: undoSnapshots.length > 0, statusMessage: (e as Error).message });
+      return false;
+    }
   };
 
   /** Codo para un giro de `bendDeg`: de catálogo si da, o recortado si la spec es para soldar a tope */
@@ -503,6 +533,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
     pieceMenu: null,
     multiMode: false,
     multiSelect: [],
+    supportPlacing: null,
+    isSupportPickerOpen: false,
     isExportOpen: false,
     isToolPaletteOpen: false,
     canUndo: false,
@@ -1117,24 +1149,87 @@ export const usePipingStore = create<PipingState>((set, get) => {
       });
     },
 
-    addSupportOnPipe: (componentId, offsetMm, kind) => {
+    startSupportPlacing: (template) => {
+      set({
+        supportPlacing: { template, count: 0, lastId: null },
+        isSupportPickerOpen: false,
+        selectedComponentId: null,
+        selectedSupportId: null,
+        statusMessage: `${SUPPORT_SHAPES[template.shape].name}: tocá el caño${template.shape === 'DUMMY_LEG' ? ' o el codo' : ''} donde va.`
+      });
+    },
+
+    stopSupportPlacing: () => {
+      const placing = get().supportPlacing;
+      if (!placing) return;
+      set({ supportPlacing: null });
+      // El último queda elegido para ajustarle las medidas
+      if (placing.lastId && get().graph.supports.has(placing.lastId)) get().setSelectedSupportId(placing.lastId);
+    },
+
+    placeSupportOn: (componentId, offsetMm, template) => {
+      let mark: SupportMark | null = null;
+      const ok = editSupports((graph) => {
+        const host = graph.components.get(componentId);
+        if (!host) throw new Error('Esa pieza ya no está en el modelo.');
+        mark = placeSupport(graph, host, offsetMm, template);
+        return `${shapeName(mark)} ${mark.tag} en EL ${Math.round(mark.position.z)} mm de eje.`;
+      });
+      if (!ok || !mark) return;
+      const placed = mark as SupportMark;
+      const placing = get().supportPlacing;
+      if (placing) set({ supportPlacing: { ...placing, count: placing.count + 1, lastId: placed.id } });
+      else set({ selectedSupportId: placed.id, selectedComponentId: null });
+    },
+
+    repeatSupport: (supportId, stepMm) => {
+      editSupports((graph) => {
+        const mark = graph.supports.get(supportId);
+        if (!mark) throw new Error('Ese soporte ya no está en el modelo.');
+        const added = repeatSupport(graph, mark, stepMm);
+        const tags = added.length === 1 ? added[0].tag : `${added[0].tag} a ${added[added.length - 1].tag}`;
+        return `${added.length} soporte${added.length === 1 ? '' : 's'} más cada ${Math.round(stepMm)} mm: ${tags}.`;
+      });
+    },
+
+    setSupportPoint: (supportId, z) => {
+      editSupports((graph) => {
+        const mark = graph.supports.get(supportId);
+        if (!mark) throw new Error('Ese soporte ya no está en el modelo.');
+        if (z === null) {
+          releaseSupportPoint(graph, mark);
+          return 'Punto de apoyo suelto: el soporte conserva su altura si se mueve el caño.';
+        }
+        setSupportPoint(graph, mark, z);
+        return `Punto de apoyo fijo en EL ${Math.round(z)} mm.`;
+      });
+    },
+
+    reattachSupport: (supportId) => {
+      editSupports((graph) => {
+        const mark = graph.supports.get(supportId);
+        const moved = mark ? reattachSupport(graph, mark) : null;
+        if (moved === null) throw new Error('No hay ningún caño a menos de 2 m de ese soporte.');
+        return `Soporte llevado al caño más cercano, a ${Math.round(moved)} mm de donde estaba.`;
+      });
+    },
+
+    numberSupports: () => {
+      editSupports((graph) => {
+        const n = numberSupports(graph);
+        if (!n) throw new Error('Todos los soportes ya tienen tag.');
+        return `${n} soporte${n === 1 ? ' numerado' : 's numerados'}.`;
+      });
+    },
+
+    focusSupport: (supportId) => {
       const { graph } = get();
-      pushUndoSnapshot();
-      try {
-        const mark = graph.addSupport(componentId, offsetMm, kind);
-        saveGraphToIndexedDb(graph.serialize());
-        const names: Record<SupportKind, string> = { APOYO: 'Apoyo', GUIA: 'Guía', ANCLAJE: 'Anclaje', COLGANTE: 'Colgante' };
-        // Queda elegido para completarle el tipo de Plant, el tag y la altura
-        set({
-          version: get().version + 1,
-          selectedSupportId: mark.id,
-          selectedComponentId: null,
-          statusMessage: `${names[kind]} marcado en el caño, a elevación ${Math.round(mark.position.z)} mm de eje. Completá su tipo de Plant y su tag.`
-        });
-      } catch (e) {
-        undoSnapshots.pop();
-        set({ canUndo: undoSnapshots.length > 0, statusMessage: (e as Error).message });
-      }
+      const mark = graph.supports.get(supportId);
+      if (!mark) return;
+      set({ isolation: null, hiddenLines: new Set(), sectionBox: null });
+      get().setSelectedSupportId(supportId);
+      const p = mark.position;
+      get().focusPoints([p.clone().subScalar(600), p.clone().addScalar(600)]);
     },
 
     removeSupport: (supportId) => {
@@ -1156,7 +1251,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       set({
         selectedSupportId: mark.id,
         selectedComponentId: null,
-        statusMessage: `Elegido: soporte ${mark.tag || mark.plantType || mark.kind.toLowerCase()}.`
+        statusMessage: `Elegido: soporte ${supportLabel(mark)}.`
       });
     },
 
@@ -1167,7 +1262,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       try {
         const mark = graph.updateSupport(supportId, patch);
         saveGraphToIndexedDb(graph.serialize());
-        set({ version: get().version + 1, statusMessage: `Soporte ${mark.tag || mark.plantType || mark.kind.toLowerCase()} actualizado.` });
+        set({ version: get().version + 1, statusMessage: `Soporte ${supportLabel(mark)} actualizado.` });
       } catch (e) {
         undoSnapshots.pop();
         set({ canUndo: undoSnapshots.length > 0, statusMessage: (e as Error).message });
@@ -2218,6 +2313,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const { selectedComponentId, multiSelect } = get();
       set({
         multiMode: next,
+        supportPlacing: null,
         // Al entrar, la pieza que ya estaba elegida es la primera de la selección
         multiSelect: next ? (multiSelect.length ? multiSelect : selectedComponentId ? [selectedComponentId] : []) : [],
         version: get().version + 1,

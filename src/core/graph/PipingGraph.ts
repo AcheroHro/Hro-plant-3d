@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { elbowVertex, supportFrame } from './supportFrame';
+import { SUPPORT_SHAPES } from '../supports/supportTypes';
 import {
   Component,
   ComponentType,
@@ -15,11 +17,15 @@ import {
   FieldWeldKind,
   NippleEndFinish,
   SupportKind,
-  SupportMark
+  SupportMark,
+  SupportShape
 } from '../../types/piping';
 import { calculateElbowPlacement, validateOpposedPorts, EPSILON } from '../math/elbowSolver';
 import { ConnectionRule, DEFAULT_CONNECTION_RULES, resolveConnection } from '../specs/connectionRules';
 import { plantEndToAppEnd } from '../specs/units';
+
+/** Lo que se puede cambiar de un soporte */
+export type SupportPatch = Partial<Pick<SupportMark, 'kind' | 'tag' | 'plantType' | 'heightMm' | 'rotationDeg' | 'shape' | 'dims'>>;
 
 /** Extremos de Plant que son cara de brida (se unen con junta y bulones) */
 const FACE_ENDS = new Set(['FL', 'LFL', 'WF', 'LUG']);
@@ -1274,15 +1280,33 @@ export class PipingGraph {
     return component;
   }
 
-  /** Marca un soporte sobre un caño, a `offsetMm` de su inicio */
-  public addSupport(pipeId: string, offsetMm: number, kind: SupportKind): SupportMark {
-    const pipe = this.components.get(pipeId);
-    if (!pipe || pipe.type !== 'PIPE' || pipe.ports.length < 2) throw new Error('El soporte se marca sobre un caño.');
-    const a = pipe.ports[0].position;
-    const axis = pipe.ports[1].position.clone().sub(a);
-    const length = axis.length();
-    const position = a.clone().addScaledVector(axis.normalize(), THREE.MathUtils.clamp(offsetMm, 0, length));
-    const mark: SupportMark = { id: this.generateId('sup'), kind, position, nominalDiameter: pipe.parameters.nominalDiameter };
+  /** Pone un soporte sobre un caño, a `offsetMm` de su inicio, o un dummy leg en un codo */
+  public addSupport(hostId: string, offsetMm: number, kind: SupportKind, shape?: SupportShape): SupportMark {
+    const host = this.components.get(hostId);
+    if (!host || (host.type !== 'PIPE' && host.type !== 'ELBOW') || host.ports.length < 2) {
+      throw new Error('Los soportes van sobre un caño. En un codo va el dummy leg.');
+    }
+    let position: THREE.Vector3;
+    if (host.type === 'ELBOW') {
+      const vertex = elbowVertex(host);
+      if (shape !== 'DUMMY_LEG' || !vertex) throw new Error('En un codo solo va el dummy leg. Los otros soportes van sobre un caño.');
+      position = vertex;
+    } else {
+      const a = host.ports[0].position;
+      const axis = host.ports[1].position.clone().sub(a);
+      const length = axis.length();
+      position = a.clone().addScaledVector(axis.normalize(), THREE.MathUtils.clamp(offsetMm, 0, length));
+    }
+    const mark: SupportMark = {
+      id: this.generateId('sup'),
+      kind: shape ? SUPPORT_SHAPES[shape].kind : kind,
+      position,
+      nominalDiameter: host.ports[0].nominalDiameter || host.parameters.nominalDiameter
+    };
+    if (shape) {
+      mark.shape = shape;
+      mark.plantType = SUPPORT_SHAPES[shape].plantType;
+    }
     this.supports.set(mark.id, mark);
     return mark;
   }
@@ -1291,17 +1315,30 @@ export class PipingGraph {
     return this.supports.delete(id);
   }
 
-  /** Cambia los datos de un soporte: clase, tipo y tag de Plant, altura y giro */
-  public updateSupport(
-    id: string,
-    patch: Partial<Pick<SupportMark, 'kind' | 'tag' | 'plantType' | 'heightMm' | 'rotationDeg'>>
-  ): SupportMark {
+  /** Cambia los datos de un soporte: forma, medidas, tipo y tag de Plant, altura y giro */
+  public updateSupport(id: string, patch: SupportPatch): SupportMark {
     const mark = this.supports.get(id);
     if (!mark) throw new Error('Ese soporte ya no está en el modelo.');
+    const host = this.supportHost(mark);
+    if (patch.shape !== undefined && patch.shape !== mark.shape) {
+      if (host?.type === 'ELBOW' && patch.shape !== 'DUMMY_LEG') throw new Error('En un codo solo va el dummy leg.');
+      mark.shape = patch.shape;
+      mark.kind = SUPPORT_SHAPES[patch.shape].kind;
+      mark.plantType = SUPPORT_SHAPES[patch.shape].plantType;
+      // Cada forma tiene sus medidas: las cambiadas a mano eran de la anterior
+      mark.dims = undefined;
+    }
     if (patch.kind !== undefined) mark.kind = patch.kind;
     if (patch.tag !== undefined) mark.tag = patch.tag.trim() || undefined;
     if (patch.plantType !== undefined) mark.plantType = patch.plantType.trim() || undefined;
-    if (patch.heightMm !== undefined) mark.heightMm = Number.isFinite(patch.heightMm) && patch.heightMm > 0 ? Math.round(patch.heightMm) : undefined;
+    if (patch.dims !== undefined) mark.dims = Object.keys(patch.dims).length ? { ...patch.dims } : undefined;
+    if (patch.heightMm !== undefined) {
+      const locked = mark.pointZ !== undefined;
+      mark.pointZ = undefined;
+      mark.heightMm = Number.isFinite(patch.heightMm) && patch.heightMm > 0 ? Math.round(patch.heightMm) : undefined;
+      // Con el punto de apoyo fijo, escribir otra altura lo lleva a la elevación nueva
+      if (locked && host) mark.pointZ = Math.round(supportFrame(mark, host).point.z);
+    }
     if (patch.rotationDeg !== undefined) {
       const r = ((Math.round(patch.rotationDeg) % 360) + 360) % 360;
       mark.rotationDeg = r || undefined;
@@ -1309,16 +1346,29 @@ export class PipingGraph {
     return mark;
   }
 
-  /** Caño que sostiene un soporte (por posición) */
+  /** Caño que sostiene un soporte (por posición), o el codo si está en su vértice */
   public supportHost(mark: SupportMark): Component | null {
-    for (const comp of this.components.values()) if (this.isOnPipe(mark.position, comp)) return comp;
-    return null;
+    let pipe: Component | null = null;
+    for (const comp of this.components.values()) {
+      if (comp.type === 'ELBOW' && this.isOnElbow(mark.position, comp)) return comp;
+      if (!pipe && this.isOnPipe(mark.position, comp)) pipe = comp;
+    }
+    return pipe;
   }
 
-  /** Soportes que siguen apoyados en un caño; los que quedaron en el aire se descartan */
+  private isOnElbow(point: THREE.Vector3, elbow: Component): boolean {
+    const vertex = elbowVertex(elbow);
+    return !!vertex && vertex.distanceTo(point) < 1;
+  }
+
+  /** Soportes apoyados en un caño o en un codo */
   public liveSupports(): SupportMark[] {
-    for (const [id, mark] of this.supports) if (!this.supportHost(mark)) this.supports.delete(id);
-    return [...this.supports.values()];
+    return [...this.supports.values()].filter((mark) => this.supportHost(mark));
+  }
+
+  /** Soportes que quedaron en el aire (se borró, se acortó o se corrió su caño) */
+  public looseSupports(): SupportMark[] {
+    return [...this.supports.values()].filter((mark) => !this.supportHost(mark));
   }
 
   /** Soporte más cercano a un punto de un caño, dentro de `maxMm` */
@@ -1335,9 +1385,11 @@ export class PipingGraph {
   }
 
   private supportsOnComponents(ids: Iterable<string>): SupportMark[] {
-    const pipes = [...ids].map((id) => this.components.get(id)).filter((c): c is Component => !!c && c.type === 'PIPE');
-    if (!pipes.length || !this.supports.size) return [];
-    return [...this.supports.values()].filter((s) => pipes.some((p) => this.isOnPipe(s.position, p)));
+    if (!this.supports.size) return [];
+    const hosts = [...ids].map((id) => this.components.get(id)).filter((c): c is Component => c?.type === 'PIPE' || c?.type === 'ELBOW');
+    return [...this.supports.values()].filter((s) =>
+      hosts.some((h) => (h.type === 'ELBOW' ? this.isOnElbow(s.position, h) : this.isOnPipe(s.position, h)))
+    );
   }
 
   private shiftComponent(comp: Component, delta: THREE.Vector3): void {
@@ -2055,7 +2107,10 @@ export class PipingGraph {
         tag: s.tag,
         plantType: s.plantType,
         heightMm: s.heightMm,
-        rotationDeg: s.rotationDeg
+        rotationDeg: s.rotationDeg,
+        shape: s.shape,
+        dims: s.dims ? { ...s.dims } : undefined,
+        pointZ: s.pointZ
       }))
     };
   }
@@ -2083,7 +2138,10 @@ export class PipingGraph {
         tag: s.tag,
         plantType: s.plantType,
         heightMm: s.heightMm,
-        rotationDeg: s.rotationDeg
+        rotationDeg: s.rotationDeg,
+        shape: s.shape,
+        dims: s.dims ? { ...s.dims } : undefined,
+        pointZ: s.pointZ
       });
     }
 
