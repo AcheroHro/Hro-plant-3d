@@ -430,12 +430,10 @@ export function structureBodies(item: StructuralElement): Body[] {
     const H = Math.max(100, item.heightMm);
     const tf = Math.min(prof.depthMm * 0.4, prof.flangeThkMm);
     const tw = Math.min(prof.widthMm * 0.6, prof.webThkMm);
-    // Perfil vertical: depthMm en X, widthMm en Y
-    add(
-      boxAt(prof.depthMm / 2 - tf / 2, 0, H / 2, tf, prof.widthMm, H),
-      boxAt(-prof.depthMm / 2 + tf / 2, 0, H / 2, tf, prof.widthMm, H),
-      boxAt(0, prof.family === 'UPN' ? -prof.widthMm / 2 + tw / 2 : 0, H / 2, Math.max(4, prof.depthMm - 2 * tf), tw, H)
-    );
+    // Perfil vertical: depthMm en X, widthMm en Y (alas y alma separadas para preservar espesores al enmascarar)
+    add(boxAt(prof.depthMm / 2 - tf / 2, 0, H / 2, tf, prof.widthMm, H));
+    add(boxAt(-prof.depthMm / 2 + tf / 2, 0, H / 2, tf, prof.widthMm, H));
+    add(boxAt(0, prof.family === 'UPN' ? -prof.widthMm / 2 + tw / 2 : 0, H / 2, Math.max(4, prof.depthMm - 2 * tf), tw, H));
     if (item.hasBasePlate !== false) {
       add(boxAt(0, 0, 11, prof.depthMm + 160, prof.widthMm + 160, 22));
     }
@@ -444,12 +442,10 @@ export function structureBodies(item: StructuralElement): Body[] {
     const L = Math.max(20, item.lengthMm);
     const tf = Math.min(prof.depthMm * 0.4, prof.flangeThkMm);
     const tw = Math.min(prof.widthMm * 0.6, prof.webThkMm);
-    // TOS en z = 0 local
-    add(
-      boxAt(0, 0, -tf / 2, L, prof.widthMm, tf),
-      boxAt(0, 0, -prof.depthMm + tf / 2, L, prof.widthMm, tf),
-      boxAt(0, prof.family === 'UPN' ? -prof.widthMm / 2 + tw / 2 : 0, -prof.depthMm / 2, L, tw, Math.max(4, prof.depthMm - 2 * tf))
-    );
+    // TOS en z = 0 local (alas y alma separadas para conservar líneas dobles del perfil)
+    add(boxAt(0, 0, -tf / 2, L, prof.widthMm, tf));
+    add(boxAt(0, 0, -prof.depthMm + tf / 2, L, prof.widthMm, tf));
+    add(boxAt(0, prof.family === 'UPN' ? -prof.widthMm / 2 + tw / 2 : 0, -prof.depthMm / 2, L, tw, Math.max(4, prof.depthMm - 2 * tf)));
   } else if (item.kind === 'brace') {
     const prof = getSteelProfile(item.profileId);
     const span = Math.max(200, item.lengthMm);

@@ -121,6 +121,8 @@ export function fitText(s: string, size: number, maxW: number, bold = false): st
 }
 
 export const PAPER = {
+  A1: { width: 841, height: 594 },
+  A2: { width: 594, height: 420 },
   A3: { width: 420, height: 297 },
   A4: { width: 297, height: 210 }
 } as const;

@@ -2,21 +2,27 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { EquipmentRecord } from '../equipment/equipmentCatalog';
 import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCatalog';
+import { SupportKind } from '../../types/piping';
 import { drawDimLine } from './isoDimensions';
 import { lineTags } from './orthoLabels';
-import { fmtNd, table, titleBlock } from './isoTables';
+import { buildBom, fmtNd, table } from './isoTables';
 import { Body, ClipBox, elbowVertex, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
-import { add, obb } from './paperGeometry';
+import { Obb, add, obb, obbOverlap } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
 
 /**
- * Planos ortogonales a escala: planta, alzado y perfil con la disposición ISO-E (primer diedro):
- * la planta va debajo del alzado, y el perfil visto desde la izquierda va a la derecha.
+ * Planos ortogonales 2D estilo AutoCAD Plant 3D en Espacio Papel (Paper Space):
+ * - Disposición General (Plantas, Alzado, Perfil ISO-E + Vista 3D de conjunto)
+ * - Plantas de cañerías con ejes estructurales y burbujas
+ * - Cortes y Elevaciones con marcas de sección, rayado y nivel N.P.T. +/-0
+ * - Detalles ampliados (ventana base con recuadro de llamada + ventana DETALLE D1)
+ * - Marco normalizado con zonas, recuadros MVPORT con escala gráfica, cuadro de revisiones y cajetín Plant 3D.
  */
 
 export type OrthoView = 'PLANTA' | 'ALZADO' | 'PERFIL';
 export type OrthoPipeStyle = 'double' | 'single' | 'mixed';
+export type OrthoDocKind = 'ga' | 'plan' | 'section' | 'detail';
 
 export interface OrthoOptions {
   project?: string;
@@ -26,18 +32,22 @@ export interface OrthoOptions {
   paper?: PaperSize;
   theme?: IsoTheme;
   insulationMm?: number;
+  /** Tipo de documento ortogonal (ga = Disposición General, plan = Planta, section = Cortes, detail = Detalle) */
+  docKind?: OrthoDocKind;
+  /** Código de plano en el cajetín (ej. ORT-100-001) */
+  drawingNumber?: string;
   /** Piezas a dibujar (null o sin definir = todas) */
   ids?: ReadonlySet<string> | null;
   equipment?: EquipmentRecord[];
   structures?: StructuralElement[];
-  /** Una hoja por vista, más grande, en vez de las tres juntas */
+  /** Una hoja por vista, más grande, en vez de todas juntas */
   separate?: boolean;
   views?: OrthoView[];
   /** Caja de corte del visor */
   box?: ClipBox | null;
   /** Corte de cada vista: planta por debajo de un nivel, alzado al norte de N, perfil al este de E */
   cuts?: { PLANTA?: number; ALZADO?: number; PERFIL?: number };
-  /** Representación de cañerías: doble línea (por defecto), unifilar o mixta (≤ 2" unifilar) */
+  /** Representación de cañerías: doble línea (por defecto), unifilar o mixta (<= 2" unifilar) */
   pipeStyle?: OrthoPipeStyle;
   /** Mostrar elevaciones BOP EL. (fondo de caño) en tramos horizontales */
   showBop?: boolean;
@@ -45,22 +55,60 @@ export interface OrthoOptions {
   fixedScale?: number | null;
   /** Nombre personalizado de la vista guardada para el rótulo */
   viewName?: string;
+  /** Mostrar ejes estructurales con burbujas 1..N / A..Z (por defecto true) */
+  showGrid?: boolean;
+  /** Mostrar 4.a ventana "VISTA 3D" cuando la lámina incluye las 3 vistas juntas (por defecto true) */
+  showIsoViewport?: boolean;
+  /** Mostrar miniatura "UBICACIÓN 3D" en la columna derecha si no hay ventana 3D en la lámina (por defecto true) */
+  showKeyPlan?: boolean;
+  /** Incluir tabla resumida MATERIALES (BOM) en la columna derecha */
+  showBom?: boolean;
+  /** Región de detalle ampliado para docKind = 'detail' (si falta se calcula automáticamente) */
+  detailBox?: ClipBox | null;
+  /** Vista base del detalle ampliado (por defecto 'PLANTA') */
+  detailView?: OrthoView;
+  /** Factor de ampliación sugerido para la ventana DETALLE D1 (por defecto 2.5) */
+  detailZoom?: number;
 }
 
 const MARGIN = 9;
 const ALL: OrthoView[] = ['ALZADO', 'PERFIL', 'PLANTA'];
-const TITLE: Record<OrthoView, string> = { PLANTA: 'PLANTA', ALZADO: 'ALZADO (desde el Sur)', PERFIL: 'PERFIL (desde el Oeste)' };
+const TITLE: Record<OrthoView, string> = {
+  PLANTA: 'PLANTA',
+  ALZADO: 'ALZADO (desde el Sur)',
+  PERFIL: 'PERFIL (desde el Oeste)'
+};
 /** Letra del corte de cada vista */
 const CUT: Record<OrthoView, string> = { PLANTA: 'A', ALZADO: 'B', PERFIL: 'C' };
+/** Medallón numérico de cada vista */
+const VIEW_NUM: Record<OrthoView, string> = { ALZADO: '1', PERFIL: '2', PLANTA: '3' };
+
+const DOC_TITLES: Record<OrthoDocKind, string> = {
+  ga: 'DISPOSICIÓN GENERAL',
+  plan: 'PLANTA DE CAÑERÍAS',
+  section: 'CORTES Y ELEVACIONES',
+  detail: 'DETALLE DE CONEXIÓN'
+};
+
+/** Ancho reservado para la columna derecha técnica (tablas, revisiones y cajetín) */
+export function orthoColumnWidth(paper: PaperSize = 'A3'): number {
+  if (paper === 'A4') return 78;
+  if (paper === 'A2') return 132;
+  if (paper === 'A1') return 155;
+  return 110;
+}
 
 /** Horizontal y vertical en el papel, y cuán cerca del que mira */
-const PROJ: Record<OrthoView, { u: (v: THREE.Vector3) => number; v: (v: THREE.Vector3) => number; near: (v: THREE.Vector3) => number; eye: THREE.Vector3 }> = {
+const PROJ: Record<
+  OrthoView,
+  { u: (v: THREE.Vector3) => number; v: (v: THREE.Vector3) => number; near: (v: THREE.Vector3) => number; eye: THREE.Vector3 }
+> = {
   PLANTA: { u: (p) => p.x, v: (p) => p.y, near: (p) => p.z, eye: new THREE.Vector3(0, 0, 1) },
   ALZADO: { u: (p) => p.x, v: (p) => p.z, near: (p) => -p.y, eye: new THREE.Vector3(0, -1, 0) },
   PERFIL: { u: (p) => -p.y, v: (p) => p.z, near: (p) => -p.x, eye: new THREE.Vector3(-1, 0, 0) }
 };
 
-/** Escalas normalizadas */
+/** Escalas normalizadas ISO */
 const SCALES = [1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 5000, 10000];
 export const pickScale = (needed: number): number => SCALES.find((s) => s >= needed - 1e-9) ?? Math.ceil(needed / 1000) * 1000;
 
@@ -75,19 +123,29 @@ interface View {
   view: OrthoView;
   bodies: Body[];
   ext: Rect;
+  clipBox: ClipBox | null;
+}
+
+interface ViewportRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
 function extents(view: OrthoView, bodies: Body[]): Rect {
   const { u, v } = PROJ[view];
   const r: Rect = { u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity };
-  for (const b of bodies)
-    for (const s of b.solids)
+  for (const b of bodies) {
+    for (const s of b.solids) {
       for (const p of s) {
         r.u0 = Math.min(r.u0, u(p));
         r.u1 = Math.max(r.u1, u(p));
         r.v0 = Math.min(r.v0, v(p));
         r.v1 = Math.max(r.v1, v(p));
       }
+    }
+  }
   return r;
 }
 
@@ -106,28 +164,104 @@ export function clipFor(view: OrthoView, o: OrthoOptions): ClipBox | null {
   return box;
 }
 
-function collect(graph: PipingGraph, view: OrthoView, o: OrthoOptions): View {
-  const box = clipFor(view, o);
+function touches(b: Body, box: ClipBox): boolean {
+  const bb = new THREE.Box3().setFromPoints(b.solids.flat());
+  return [0, 1, 2].every((i) => bb.max.getComponent(i) >= box.min[i] && bb.min.getComponent(i) <= box.max[i]);
+}
+
+function collectWithBox(graph: PipingGraph, view: OrthoView, o: OrthoOptions, box: ClipBox | null): View {
   const bodies = pipingBodies(graph, o.ids ?? null, box);
   for (const eq of o.equipment ?? []) {
     if (!eq.visible) continue;
-    // Los equipos no se cortan: cada parte se dibuja si alguna punta está del lado que se ve
     bodies.push(...equipmentBodies(eq).filter((b) => !box || touches(b, box)));
   }
   for (const st of o.structures ?? []) {
     if (!st.visible) continue;
     bodies.push(...structureBodies(st).filter((b) => !box || touches(b, box)));
   }
-  return { view, bodies, ext: extents(view, bodies) };
+  return { view, bodies, ext: extents(view, bodies), clipBox: box };
 }
 
-function touches(b: Body, box: ClipBox): boolean {
-  const bb = new THREE.Box3().setFromPoints(b.solids.flat());
-  return [0, 1, 2].every((i) => bb.max.getComponent(i) >= box.min[i] && bb.min.getComponent(i) <= box.max[i]);
+function collect(graph: PipingGraph, view: OrthoView, o: OrthoOptions): View {
+  return collectWithBox(graph, view, o, clipFor(view, o));
+}
+
+/** Calcula una caja automática centrada en el nodo con mayor densidad de accesorios/válvulas/boquillas */
+export function computeAutoDetailBox(
+  graph: PipingGraph,
+  equipment: EquipmentRecord[] = [],
+  structures: StructuralElement[] = [],
+  focusIds?: ReadonlySet<string> | null
+): ClipBox | null {
+  const allPts: THREE.Vector3[] = [];
+  const candidates: THREE.Vector3[] = [];
+
+  for (const c of graph.components.values()) {
+    if (focusIds && focusIds.size && !focusIds.has(c.id)) continue;
+    const pts = c.ports.length ? c.ports.map((p) => p.position) : c.centerline;
+    if (!pts.length) continue;
+    const ctr = pts.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(pts.length);
+    allPts.push(ctr);
+    if (c.type === 'VALVE' || c.type === 'FLANGE' || c.type === 'TEE' || c.type === 'CROSS' || c.type === 'REDUCER' || c.type === 'INSTRUMENT') {
+      candidates.push(ctr);
+    }
+  }
+  for (const eq of equipment) {
+    if (!eq.visible) continue;
+    const p = new THREE.Vector3(...eq.position);
+    allPts.push(p);
+    if (eq.nozzles.length) candidates.push(p);
+  }
+  for (const st of structures) {
+    if (!st.visible) continue;
+    allPts.push(new THREE.Vector3(...st.position));
+  }
+  if (!allPts.length) return null;
+
+  const pool = candidates.length ? candidates : allPts;
+  let best = pool[0];
+  let bestScore = -1;
+  for (const p of pool) {
+    let score = 0;
+    for (const q of pool) {
+      if (p.distanceTo(q) <= 1200) score++;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+
+  const pad = 850;
+  return {
+    min: [best.x - pad, best.y - pad, best.z - pad],
+    max: [best.x + pad, best.y + pad, best.z + pad]
+  };
+}
+
+function defaultViewsFor(o: OrthoOptions): OrthoView[] {
+  if (o.views?.length) return ALL.filter((v) => o.views!.includes(v));
+  if (o.docKind === 'plan') return ['PLANTA'];
+  if (o.docKind === 'section') return ['ALZADO', 'PLANTA'];
+  return ALL;
 }
 
 export function buildOrthoSheets(graph: PipingGraph, options: OrthoOptions = {}): Sheet[] {
-  const wanted = ALL.filter((v) => (options.views ?? ALL).includes(v));
+  if (options.docKind === 'detail') {
+    const baseViewType: OrthoView = options.detailView ?? 'PLANTA';
+    const baseView = collect(graph, baseViewType, options);
+    if (!baseView.bodies.length) return [];
+    const detailBox =
+      options.detailBox ??
+      options.box ??
+      computeAutoDetailBox(graph, options.equipment, options.structures, options.ids);
+    const detailView = detailBox ? collectWithBox(graph, baseViewType, options, detailBox) : null;
+    const sheet = buildDetailSheet(graph, baseView, detailView && detailView.bodies.length ? detailView : null, detailBox, options);
+    for (const p of sheet.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = '1 / 1';
+    return [sheet];
+  }
+
+  const wanted = defaultViewsFor(options);
   const views = wanted.map((v) => collect(graph, v, options)).filter((v) => v.bodies.length);
   if (!views.length) return [];
   const groups = options.separate ? views.map((v) => [v]) : [views];
@@ -138,20 +272,107 @@ export function buildOrthoSheets(graph: PipingGraph, options: OrthoOptions = {})
   return sheets;
 }
 
-/** Lugar para cotas, niveles y título alrededor de cada vista (mm de papel) */
-const PAD = { left: 19, right: 21, bottom: 19, top: 10 };
+/** Lugar para cotas, niveles, ejes y título alrededor de cada vista (mm de papel) */
+const PAD = { left: 20, right: 22, bottom: 20, top: 12 };
 
+const textObb = (p: Pt, text: string, size: number, opts?: { align?: 'l' | 'c' | 'r'; bold?: boolean; angle?: number }): Obb => {
+  const w = textWidth(text, size, opts?.bold);
+  const ang = ((opts?.angle ?? 0) * Math.PI) / 180;
+  const dx = opts?.align === 'c' ? 0 : opts?.align === 'r' ? -w / 2 : w / 2;
+  const dy = size * 0.36;
+  const c: Pt = add(p, [dx * Math.cos(ang) - dy * Math.sin(ang), dx * Math.sin(ang) + dy * Math.cos(ang)]);
+  return obb(c, w / 2 + 0.3, size * 0.45 + 0.25, ang);
+};
+
+const isBoxFree = (b: SheetBuilder, box: Obb): boolean => !b.boxes.some((other) => obbOverlap(other, box));
+
+/** Dibuja un texto opcional solo si no se superpone con ningún texto reservado en la hoja */
+function tryText(
+  b: SheetBuilder,
+  p: Pt,
+  text: string,
+  size: number,
+  layer: Layer,
+  opts?: { align?: 'l' | 'c' | 'r'; bold?: boolean; angle?: number }
+): boolean {
+  const box = textObb(p, text, size, opts);
+  if (!isBoxFree(b, box)) return false;
+  b.text(p, text, size, layer, opts);
+  b.reserve(box);
+  return true;
+}
+
+/** Marco normalizado ISO/Plant 3D en Espacio Papel con zonas numéricas y alfabéticas */
+function drawPaperSpaceBorder(b: SheetBuilder, W: number, H: number, paperSize: PaperSize, rightW: number) {
+  const outer = MARGIN - 3.8;
+  b.rect(outer, outer, W - 2 * outer, H - 2 * outer, 0.2, 'FRAME');
+  b.rect(MARGIN, MARGIN, W - 2 * MARGIN, H - 2 * MARGIN, 0.55, 'FRAME');
+  b.line([W - MARGIN - rightW, MARGIN], [W - MARGIN - rightW, H - MARGIN], 0.4, 'FRAME');
+
+  // Marcas de centrado en los cuatro puntos medios
+  const midX = W / 2;
+  const midY = H / 2;
+  b.line([midX, outer], [midX, MARGIN + 2.5], 0.35, 'FRAME');
+  b.line([midX, H - outer], [midX, H - MARGIN - 2.5], 0.35, 'FRAME');
+  b.line([outer, midY], [MARGIN + 2.5, midY], 0.35, 'FRAME');
+  b.line([W - outer, midY], [W - MARGIN - 2.5, midY], 0.35, 'FRAME');
+
+  const cols = paperSize === 'A4' ? 6 : paperSize === 'A3' ? 8 : paperSize === 'A2' ? 10 : 12;
+  const rows = paperSize === 'A4' ? 4 : paperSize === 'A3' ? 6 : 8;
+  const innerW = W - 2 * MARGIN;
+  const innerH = H - 2 * MARGIN;
+
+  // Zonas numéricas (arriba y abajo)
+  for (let i = 0; i <= cols; i++) {
+    const x = MARGIN + (innerW * i) / cols;
+    if (i > 0 && i < cols) {
+      b.line([x, outer], [x, MARGIN], 0.16, 'FRAME');
+      b.line([x, H - MARGIN], [x, H - outer], 0.16, 'FRAME');
+    }
+    if (i < cols) {
+      const cx = MARGIN + (innerW * (i + 0.5)) / cols;
+      const lbl = String(i + 1);
+      if (cx < W - MARGIN - rightW - 2) {
+        const topPt: Pt = [cx, H - MARGIN + 1.15];
+        const botPt: Pt = [cx, outer + 1.05];
+        b.text(topPt, lbl, 1.5, 'FADED', { align: 'c' });
+        b.text(botPt, lbl, 1.5, 'FADED', { align: 'c' });
+        b.reserve(textObb(topPt, lbl, 1.5, { align: 'c' }));
+        b.reserve(textObb(botPt, lbl, 1.5, { align: 'c' }));
+      }
+    }
+  }
+
+  // Zonas alfabéticas (izquierda y derecha)
+  for (let j = 0; j <= rows; j++) {
+    const y = MARGIN + (innerH * j) / rows;
+    if (j > 0 && j < rows) {
+      b.line([outer, y], [MARGIN, y], 0.16, 'FRAME');
+      b.line([W - MARGIN, y], [W - outer, y], 0.16, 'FRAME');
+    }
+    if (j < rows) {
+      const cy = H - MARGIN - (innerH * (j + 0.5)) / rows - 0.55;
+      const lbl = String.fromCharCode(65 + j);
+      const lPt: Pt = [outer + 1.9, cy];
+      const rPt: Pt = [W - outer - 1.9, cy];
+      b.text(lPt, lbl, 1.5, 'FADED', { align: 'c' });
+      b.text(rPt, lbl, 1.5, 'FADED', { align: 'c' });
+      b.reserve(textObb(lPt, lbl, 1.5, { align: 'c' }));
+      b.reserve(textObb(rPt, lbl, 1.5, { align: 'c' }));
+    }
+  }
+}
+
+/** Construye una lámina ortogonal con alineación ISO-E (y ventana 3D en el 4.° cuadrante si aplica) */
 function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOptions): Sheet {
-  const paper = PAPER[o.paper ?? 'A3'];
-  const small = o.paper === 'A4';
-  const rightW = small ? 78 : 110;
+  const paperSize: PaperSize = o.paper ?? 'A3';
+  const paper = PAPER[paperSize];
+  const rightW = orthoColumnWidth(paperSize);
   const W = paper.width;
   const H = paper.height;
   const area: DrawArea = { x0: MARGIN + 2, y0: MARGIN + 2, x1: W - MARGIN - rightW - 2, y1: H - MARGIN - 2 };
   const b = new SheetBuilder(W, H, area);
-  b.rect(MARGIN - 1.5, MARGIN - 1.5, W - 2 * MARGIN + 3, H - 2 * MARGIN + 3, 0.2, 'FRAME');
-  b.rect(MARGIN, MARGIN, W - 2 * MARGIN, H - 2 * MARGIN, 0.55, 'FRAME');
-  b.line([W - MARGIN - rightW, MARGIN], [W - MARGIN - rightW, H - MARGIN], 0.4, 'FRAME');
+  drawPaperSpaceBorder(b, W, H, paperSize, rightW);
 
   // Las vistas alineadas comparten extensión: el mismo punto cae en la misma vertical u horizontal
   const get = (v: OrthoView) => views.find((x) => x.view === v);
@@ -169,8 +390,8 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   const size = (s: { lo: number; hi: number } | null) => (s ? s.hi - s.lo : 0);
   const cols = [colA, colB].filter(Boolean).length;
   const rows = [rowA, rowB].filter(Boolean).length;
-  const freeW = area.x1 - area.x0 - cols * (PAD.left + PAD.right);
-  const freeH = area.y1 - area.y0 - rows * (PAD.bottom + PAD.top);
+  const freeW = Math.max(10, area.x1 - area.x0 - cols * (PAD.left + PAD.right));
+  const freeH = Math.max(10, area.y1 - area.y0 - rows * (PAD.bottom + PAD.top));
   const autoDen = pickScale(Math.max((size(colA) + size(colB)) / freeW, (size(rowA) + size(rowB)) / freeH, 1));
   const fixedValid =
     o.fixedScale && o.fixedScale > 0
@@ -179,7 +400,6 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   const den = fixedValid ? Math.max(1, Math.round(o.fixedScale!)) : autoDen;
   const k = 1 / den;
 
-  // Lo que sobra se reparte entre las vistas
   const gapX = (freeW - (size(colA) + size(colB)) * k) / (cols + 1);
   const gapY = (freeH - (size(rowA) + size(rowB)) * k) / (rows + 1);
   const xA = area.x0 + gapX + PAD.left;
@@ -205,34 +425,245 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
       if (!cur || t.len > cur.len + 0.5) owner.set(t.key, { view: v.view, len: t.len });
     }
   }
-  for (const v of views) drawView(b, graph, v, mapOf(v), o, all, (key) => owner.get(key)?.view === v.view);
-  if (plan) drawPlanNorth(b, [area.x1 - 9, area.y0 + 12]);
 
-  // Columna derecha
+  for (const v of views) {
+    const vp = viewportRectFor(v, mapOf(v), area);
+    drawView(b, graph, v, mapOf(v), o, all, (key) => owner.get(key)?.view === v.view, {
+      den,
+      badge: VIEW_NUM[v.view],
+      viewport: vp
+    });
+  }
+
+  // Cuarta ventana "VISTA 3D" en el cuadrante inferior derecho libre cuando están las 3 vistas juntas
+  const hasIsoQuad = Boolean(front && side && plan && (o.showIsoViewport ?? true));
+  if (hasIsoQuad) {
+    const isoX0 = Math.max(area.x0, xB - PAD.left + 2);
+    const isoY0 = area.y0 + 1.5;
+    const isoX1 = area.x1 - 1;
+    const isoY1 = Math.max(isoY0 + 18, yA - PAD.bottom - 2);
+    if (isoX1 - isoX0 >= 38 && isoY1 - isoY0 >= 30) {
+      drawIsoReferenceBox(b, graph, o, { x0: isoX0, y0: isoY0, x1: isoX1, y1: isoY1 }, 'VISTA 3D (S/E)', true);
+    }
+  }
+
+  // Norte de la planta en la esquina superior derecha del área de planta (o libre del área)
+  if (plan) {
+    const planAt = mapOf(plan);
+    const nx = hasIsoQuad ? Math.min(xA + size(colA) * k + 11, xB - PAD.left - 2) : area.x1 - 9;
+    const ny = hasIsoQuad ? planAt(plan.ext.u0, plan.ext.v1)[1] - 4 : area.y0 + 12;
+    drawPlanNorth(b, [Math.max(area.x0 + 9, Math.min(area.x1 - 8, nx)), Math.max(area.y0 + 11, Math.min(area.y1 - 12, ny))]);
+  }
+
+  const defaultDocTitle =
+    o.docKind && DOC_TITLES[o.docKind]
+      ? DOC_TITLES[o.docKind]
+      : views.length === 1
+        ? viewTitle(views[0].view, o)
+        : 'DISPOSICIÓN GENERAL';
+  const sheetTitle = o.viewName?.trim() || (views.length === 1 && !o.docKind ? viewTitle(views[0].view, o) : defaultDocTitle);
+
+  drawRightColumn(b, graph, views, o, paperSize, rightW, W, H, sheetTitle, den, hasIsoQuad);
+
+  const sheetName =
+    o.docKind === 'plan' && views.length === 1
+      ? 'Planta'
+      : o.docKind === 'section'
+        ? views.length === 1
+          ? TITLE[views[0].view].split(' ')[0].replace(/^(.)(.*)$/, (_, p: string, q: string) => p + q.toLowerCase())
+          : 'Cortes'
+        : views.length === 1
+          ? TITLE[views[0].view].split(' ')[0].replace(/^(.)(.*)$/, (_, p: string, q: string) => p + q.toLowerCase())
+          : 'Disp. Gral';
+
+  return { name: sheetName, width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' };
+}
+
+/** Lámina especial de Detalle Ampliado: vista general (izquierda) + DETALLE D1 recortado y ampliado (derecha) */
+function buildDetailSheet(
+  graph: PipingGraph,
+  baseView: View,
+  detailView: View | null,
+  detailBox: ClipBox | null,
+  o: OrthoOptions
+): Sheet {
+  const paperSize: PaperSize = o.paper ?? 'A3';
+  const paper = PAPER[paperSize];
+  const rightW = orthoColumnWidth(paperSize);
+  const W = paper.width;
+  const H = paper.height;
+  const area: DrawArea = { x0: MARGIN + 2, y0: MARGIN + 2, x1: W - MARGIN - rightW - 2, y1: H - MARGIN - 2 };
+  const b = new SheetBuilder(W, H, area);
+  drawPaperSpaceBorder(b, W, H, paperSize, rightW);
+
+  const totalW = area.x1 - area.x0;
+  const gap = 4;
+  const leftW = detailView ? (totalW - gap) * 0.56 : totalW;
+  const leftArea: DrawArea = { x0: area.x0, y0: area.y0, x1: area.x0 + leftW, y1: area.y1 };
+  const rightArea: DrawArea = { x0: area.x0 + leftW + gap, y0: area.y0, x1: area.x1, y1: area.y1 };
+
+  const fitView = (v: View, box: DrawArea, forcedDen?: number) => {
+    const fw = Math.max(10, box.x1 - box.x0 - PAD.left - PAD.right);
+    const fh = Math.max(10, box.y1 - box.y0 - PAD.bottom - PAD.top);
+    const sw = Math.max(1, v.ext.u1 - v.ext.u0);
+    const sh = Math.max(1, v.ext.v1 - v.ext.v0);
+    const auto = pickScale(Math.max(sw / fw, sh / fh, 1));
+    const okForced = forcedDen && forcedDen > 0 ? sw / forcedDen <= fw && sh / forcedDen <= fh : false;
+    const den = okForced ? Math.max(1, Math.round(forcedDen!)) : auto;
+    const k = 1 / den;
+    const ox = box.x0 + PAD.left + (fw - sw * k) / 2;
+    const oy = box.y0 + PAD.bottom + (fh - sh * k) / 2;
+    const at: Map2 = (u, w) => [ox + (u - v.ext.u0) * k, oy + (w - v.ext.v0) * k];
+    return { den, at };
+  };
+
+  const mainFit = fitView(baseView, leftArea, o.fixedScale ?? undefined);
+  drawView(b, graph, baseView, mainFit.at, o, [baseView], () => true, {
+    den: mainFit.den,
+    badge: '1',
+    viewport: viewportRectFor(baseView, mainFit.at, leftArea)
+  });
+
+  // Recuadro discontinuo de llamada DETALLE D1 sobre la vista general
+  if (detailBox && detailView) {
+    const { u, v } = PROJ[baseView.view];
+    const pMin = new THREE.Vector3(...detailBox.min);
+    const pMax = new THREE.Vector3(...detailBox.max);
+    const us = [u(pMin), u(pMax)];
+    const vs = [v(pMin), v(pMax)];
+    const a = mainFit.at(Math.min(...us), Math.min(...vs));
+    const z = mainFit.at(Math.max(...us), Math.max(...vs));
+    const rx0 = Math.max(leftArea.x0 + 2, a[0]);
+    const ry0 = Math.max(leftArea.y0 + 2, a[1]);
+    const rx1 = Math.min(leftArea.x1 - 2, z[0]);
+    const ry1 = Math.min(leftArea.y1 - 2, z[1]);
+    if (rx1 - rx0 > 3 && ry1 - ry0 > 3) {
+      b.line([rx0, ry0], [rx1, ry0], 0.35, 'FIELD', true);
+      b.line([rx1, ry0], [rx1, ry1], 0.35, 'FIELD', true);
+      b.line([rx1, ry1], [rx0, ry1], 0.35, 'FIELD', true);
+      b.line([rx0, ry1], [rx0, ry0], 0.35, 'FIELD', true);
+      const tLen = Math.min(2.5, (rx1 - rx0) * 0.25, (ry1 - ry0) * 0.25);
+      for (const [cx, cy, sx, sy] of [
+        [rx0, ry0, 1, 1],
+        [rx1, ry0, -1, 1],
+        [rx1, ry1, -1, -1],
+        [rx0, ry1, 1, -1]
+      ] as const) {
+        b.line([cx, cy], [cx + sx * tLen, cy], 0.45, 'FIELD');
+        b.line([cx, cy], [cx, cy + sy * tLen], 0.45, 'FIELD');
+      }
+      const tagText = 'DETALLE D1';
+      const tw = textWidth(tagText, 1.85, true);
+      const lp: Pt = [Math.min(leftArea.x1 - tw - 2, rx0), Math.min(leftArea.y1 - 3, ry1 + 1.4)];
+      tryText(b, lp, tagText, 1.85, 'FIELD', { bold: true });
+    }
+  }
+
+  let viewsForTables: View[] = [baseView];
+  if (detailView) {
+    const zoom = Math.max(1.5, o.detailZoom ?? 2.5);
+    const needed = Math.max(
+      (detailView.ext.u1 - detailView.ext.u0) / Math.max(10, rightArea.x1 - rightArea.x0 - PAD.left - PAD.right),
+      (detailView.ext.v1 - detailView.ext.v0) / Math.max(10, rightArea.y1 - rightArea.y0 - PAD.bottom - PAD.top),
+      1
+    );
+    const detailDen = pickScale(Math.max(needed, Math.min(mainFit.den / zoom, needed)));
+    const detailFit = fitView(detailView, rightArea, detailDen);
+    drawView(b, graph, detailView, detailFit.at, { ...o, box: detailBox ?? o.box }, [detailView], () => true, {
+      den: detailFit.den,
+      badge: 'D1',
+      titleOverride: 'DETALLE D1 (AMPLIADO)',
+      viewport: viewportRectFor(detailView, detailFit.at, rightArea)
+    });
+    viewsForTables = [baseView, detailView];
+  }
+
+  if (baseView.view === 'PLANTA') {
+    drawPlanNorth(b, [leftArea.x0 + 8, leftArea.y1 - 11]);
+  }
+
+  const sheetTitle = o.viewName?.trim() || `${DOC_TITLES.detail} · ${TITLE[baseView.view].split(' ')[0]}`;
+  drawRightColumn(b, graph, viewsForTables, o, paperSize, rightW, W, H, sheetTitle, mainFit.den, false);
+  return { name: 'Detalle D1', width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' };
+}
+
+function viewportRectFor(view: View, at: Map2, bounds: DrawArea): ViewportRect {
+  const c0 = at(view.ext.u0, view.ext.v0);
+  const c1 = at(view.ext.u1, view.ext.v1);
+  return {
+    x0: Math.max(bounds.x0 + 0.5, c0[0] - PAD.left + 2),
+    y0: Math.max(bounds.y0 + 0.5, c0[1] - PAD.bottom + 2),
+    x1: Math.min(bounds.x1 - 0.5, c1[0] + PAD.right - 2),
+    y1: Math.min(bounds.y1 - 0.5, c1[1] + PAD.top - 1)
+  };
+}
+
+function drawRightColumn(
+  b: SheetBuilder,
+  graph: PipingGraph,
+  views: View[],
+  o: OrthoOptions,
+  paperSize: PaperSize,
+  rightW: number,
+  W: number,
+  H: number,
+  title: string,
+  den: number,
+  hasIsoQuad: boolean
+) {
+  const small = paperSize === 'A4';
   const tx = W - MARGIN - rightW;
-  const tbH = small ? 44 : 50;
+  const tbH = small ? 46 : 54;
+  const revH = small ? 13 : 14;
+
   const cutNotes = views
     .filter((v) => o.cuts?.[v.view] !== undefined)
     .map((v) => {
       const n = Math.round(o.cuts![v.view]!);
-      const what = v.view === 'PLANTA' ? `lo que está debajo de EL ${n}` : v.view === 'ALZADO' ? `lo que está al Norte de N ${n}` : `lo que está al Este de E ${n}`;
+      const what =
+        v.view === 'PLANTA'
+          ? `lo que está debajo de EL ${n}`
+          : v.view === 'ALZADO'
+            ? `lo que está al Norte de N ${n}`
+            : `lo que está al Este de E ${n}`;
       return `Corte ${CUT[v.view]}-${CUT[v.view]}: se ve ${what}.`;
     });
-  const notes = [
+
+  const rawNotes = [
     ...cutNotes,
-    ...(o.box ? ['Recortado con la caja de corte del visor.'] : []),
-    ...(cutNotes.length || o.box ? ['Los equipos y accesorios no se cortan: se dibujan enteros.'] : []),
+    ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
+    ...(cutNotes.length || o.box ? ['Equipos y accesorios no se cortan: se dibujan enteros.'] : []),
     ...(o.pipeStyle === 'single'
       ? ['Representación unifilar al eje de cañería.']
       : o.pipeStyle === 'mixed'
-        ? ['Representación mixta: ≤2" unifilar, >2" doble línea.']
+        ? ['Mixto: <=2" unifilar, >2" doble línea.']
         : []),
-    o.showBop ? 'Cotas en mm. Elevaciones BOP EL. a fondo de caño; cotas entre ejes.' : 'Cotas en mm. Niveles y cotas al eje de la cañería.',
-    'Vistas en primer diedro (ISO-E).'
+    o.showBop ? 'Cotas en mm. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm. Elevaciones y cotas al eje de cañería.',
+    'Proyección primer diedro (ISO-E).'
   ];
-  const notesFloorY = MARGIN + tbH + 2.6 + notes.length * 3 + 2;
 
+  // Notas generales numeradas sobre el cuadro de revisiones
+  const notesBottom = MARGIN + tbH + revH + 2.2;
+  const noteLineH = small ? 2.6 : 2.9;
+  const noteSize = small ? 1.55 : 1.75;
+  const notes = rawNotes.slice(0, small ? 4 : 6);
+  const notesTopY = notesBottom + notes.length * noteLineH + 4;
+
+  b.text([tx + 1.8, notesTopY - 2.3], 'NOTAS GENERALES', small ? 1.7 : 1.9, 'TABLE', { bold: true });
+  notes.forEach((n, i) => {
+    const line = `${i + 1}. ${n}`;
+    b.text([tx + 1.8, notesBottom + (notes.length - 1 - i) * noteLineH], fitText(line, noteSize, rightW - 3.6), noteSize, 'TEXT');
+  });
+
+  // Tablas superiores y miniatura 3D opcional
   let y = H - MARGIN;
+  const showKey = !hasIsoQuad && (o.showKeyPlan ?? true) && y - notesTopY > (small ? 46 : 60);
+  if (showKey) {
+    const keyH = small ? 26 : 36;
+    drawIsoReferenceBox(b, graph, o, { x0: tx + 1.2, y0: y - keyH - 1.2, x1: tx + rightW - 1.2, y1: y - 1.2 }, 'UBICACIÓN 3D (S/E)', false);
+    y -= keyH + 2.4;
+  }
+
   const shown = new Set(views.flatMap((v) => v.bodies.map((x) => x.id)));
   const lines = new Map<string, { nd: Set<number>; n: number }>();
   for (const c of graph.components.values()) {
@@ -243,24 +674,30 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
     l.n++;
     lines.set(id, l);
   }
-  y = table(
-    b,
-    tx,
-    y,
-    rightW,
-    'LÍNEAS',
-    [
-      { h: 'Línea', w: rightW - 48, align: 'l' },
-      { h: 'ND', w: 33, align: 'l' },
-      { h: 'Piezas', w: 15, align: 'r' }
-    ],
-    [...lines].sort((p, q) => p[0].localeCompare(q[0], 'es', { numeric: true })).map(([id, l]) => [id, [...l.nd].sort((p, q) => q - p).map(fmtNd).join(', '), String(l.n)]),
-    small ? 8 : 16
-  );
+  if (lines.size && y - notesTopY > 18) {
+    const maxLines = Math.max(1, Math.min(small ? 6 : 12, Math.floor((y - notesTopY) / 3.9) - 3));
+    y = table(
+      b,
+      tx,
+      y,
+      rightW,
+      'LÍNEAS',
+      [
+        { h: 'Línea', w: rightW - 48, align: 'l' },
+        { h: 'ND', w: 33, align: 'l' },
+        { h: 'Piezas', w: 15, align: 'r' }
+      ],
+      [...lines]
+        .sort((p, q) => p[0].localeCompare(q[0], 'es', { numeric: true }))
+        .map(([id, l]) => [id, [...l.nd].sort((p, q) => q - p).map(fmtNd).join(', '), String(l.n)]),
+      maxLines
+    );
+  }
+
   const eqs = (o.equipment ?? []).filter((e) => e.visible && shown.has(e.id));
-  if (eqs.length && y - notesFloorY > 20) {
+  if (eqs.length && y - notesTopY > 18) {
     const cw = (rightW - 24) / 3;
-    const maxEq = Math.max(1, Math.min(small ? 6 : 12, Math.floor((y - 1.8 - notesFloorY) / 3.9) - 3));
+    const maxEq = Math.max(1, Math.min(small ? 5 : 10, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
     y = table(
       b,
       tx,
@@ -277,9 +714,10 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
       maxEq
     );
   }
+
   const sts = (o.structures ?? []).filter((s) => s.visible && shown.has(s.id));
-  if (sts.length && y - notesFloorY > 18) {
-    const maxSt = Math.max(1, Math.min(small ? 5 : 10, Math.floor((y - 1.8 - notesFloorY) / 3.9) - 3));
+  if (sts.length && y - notesTopY > 18) {
+    const maxSt = Math.max(1, Math.min(small ? 4 : 8, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
     y = table(
       b,
       tx,
@@ -295,18 +733,239 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
       maxSt
     );
   }
-  notes.forEach((n, i) => b.text([tx + 1.8, MARGIN + tbH + 2.6 + (notes.length - 1 - i) * 3], fitText(n, 1.8, rightW - 24), 1.8, 'TEXT'));
-  drawFirstAngle(b, [tx + rightW - 19, MARGIN + tbH + 5.5]);
-  const title = o.viewName?.trim() || (views.length === 1 ? viewTitle(views[0].view, o) : 'PLANTA Y VISTAS');
-  titleBlock(b, tx, MARGIN, rightW, tbH, graph, null, title, o, `1:${den}`);
 
-  return { name: views.length === 1 ? TITLE[views[0].view].split(' ')[0].replace(/^(.)(.*)$/, (_, p: string, q: string) => p + q.toLowerCase()) : 'Vistas', width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' };
+  if (o.showBom && y - notesTopY > 20) {
+    const comps = Array.from(graph.components.values()).filter((c) => shown.has(c.id));
+    const sups = graph.liveSupports().filter((m) => {
+      const h = graph.supportHost(m);
+      return !!h && shown.has(h.id);
+    });
+    const bom = buildBom(graph, comps, sups, (a, z) => shown.has(a) || shown.has(z));
+    if (bom.length) {
+      const maxBom = Math.max(1, Math.min(small ? 6 : 16, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
+      y = table(
+        b,
+        tx,
+        y - 1.8,
+        rightW,
+        'MATERIALES (BOM)',
+        [
+          { h: 'It.', w: 9, align: 'c' },
+          { h: 'Descripción', w: rightW - 39, align: 'l' },
+          { h: 'ND', w: 15, align: 'c' },
+          { h: 'Cant', w: 15, align: 'r' }
+        ],
+        bom.map((r) => [String(r.item), r.description, r.nd, r.qty]),
+        maxBom
+      );
+    }
+  }
+
+  // Cuadro de Revisiones justo encima del cajetín
+  drawRevisionTable(b, tx, MARGIN + tbH, rightW, revH, o);
+  // Cajetín estilo AutoCAD Plant 3D Orthographic
+  drawOrthoTitleBlock(b, tx, MARGIN, rightW, tbH, graph, title, o, paperSize, `1:${den}`);
+}
+
+function drawRevisionTable(b: SheetBuilder, x: number, yBottom: number, w: number, h: number, o: OrthoOptions) {
+  const rowH = h / 3;
+  const cols = [
+    { h: 'REV', w: w * 0.14, align: 'c' as const },
+    { h: 'FECHA', w: w * 0.24, align: 'c' as const },
+    { h: 'DESCRIPCIÓN', w: w * 0.4, align: 'l' as const },
+    { h: 'POR', w: w * 0.22, align: 'c' as const }
+  ];
+  b.rect(x, yBottom, w, h, 0.3, 'TABLE');
+  b.text([x + w / 2, yBottom + rowH * 2 + rowH * 0.28], 'REVISIONES', 1.75, 'TABLE', { align: 'c', bold: true });
+  b.line([x, yBottom + rowH * 2], [x + w, yBottom + rowH * 2], 0.22, 'TABLE');
+  b.line([x, yBottom + rowH], [x + w, yBottom + rowH], 0.14, 'TABLE');
+
+  let cx = x;
+  const rev = o.revision || '0';
+  const desc = rev === '0' ? 'Emisión inicial' : `Revisión ${rev}`;
+  const vals = [rev, o.date || new Date().toLocaleDateString('es-AR'), desc, o.drawnBy || 'P3D'];
+  cols.forEach((c, i) => {
+    const tx = c.align === 'c' ? cx + c.w / 2 : cx + 0.8;
+    b.text([tx, yBottom + rowH + rowH * 0.28], c.h, 1.45, 'TABLE', { align: c.align, bold: true });
+    b.text([tx, yBottom + rowH * 0.28], fitText(vals[i], 1.5, c.w - 1.4), 1.5, 'TABLE_TEXT', { align: c.align });
+    cx += c.w;
+    if (i < cols.length - 1) b.line([cx, yBottom], [cx, yBottom + rowH * 2], 0.12, 'TABLE');
+  });
+}
+
+function drawOrthoTitleBlock(
+  b: SheetBuilder,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  graph: PipingGraph,
+  title: string,
+  o: OrthoOptions,
+  paperSize: PaperSize,
+  scale: string
+) {
+  b.rect(x, y, w, h, 0.55, 'FRAME');
+  const comps = Array.from(graph.components.values());
+  const specs = Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec;
+  const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
+  const line = lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber || '—';
+  const insul = o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación';
+  const dwgNo = o.drawingNumber?.trim() || `ORT-${o.docKind === 'plan' ? 'PL' : o.docKind === 'section' ? 'SC' : o.docKind === 'detail' ? 'DT' : 'GA'}-001`;
+  const rowH = h / 7;
+  const lblSize = h < 50 ? 1.3 : 1.4;
+  const valSize = h < 50 ? 1.85 : 2.1;
+
+  const cell = (cx: number, cy: number, cw: number, ch: number, label: string, value: string, big = false) => {
+    b.rect(cx, cy, cw, ch, 0.18, 'FRAME');
+    b.text([cx + 1, cy + ch - lblSize - 0.55], label, lblSize, 'FADED');
+    const fs = big ? valSize + 0.5 : valSize;
+    b.text([cx + 1, cy + 1.05], fitText(value, fs, cw - 2, big), fs, 'TEXT', { bold: big });
+  };
+
+  // Fila 7 (superior): Insignia P3D + Proyecto
+  const badgeW = Math.min(20, w * 0.22);
+  b.rect(x, y + rowH * 6, badgeW, rowH, 0.22, 'FRAME');
+  b.text([x + badgeW / 2, y + rowH * 6 + rowH * 0.52], 'P3D', valSize, 'TABLE', { align: 'c', bold: true });
+  b.text([x + badgeW / 2, y + rowH * 6 + rowH * 0.16], 'ORTHO', 1.25, 'FADED', { align: 'c', bold: true });
+  cell(x + badgeW, y + rowH * 6, w - badgeW, rowH, 'PROYECTO', o.project || 'Achero Plant 3D', true);
+
+  // Fila 6: Título principal del plano
+  cell(x, y + rowH * 5, w, rowH, 'PLANO', title, true);
+
+  // Fila 5: N° Plano | Líneas
+  cell(x, y + rowH * 4, w * 0.48, rowH, 'N° PLANO', dwgNo);
+  cell(x + w * 0.48, y + rowH * 4, w * 0.52, rowH, 'LÍNEAS', line);
+
+  // Fila 4: Spec | Aislación
+  cell(x, y + rowH * 3, w * 0.55, rowH, 'SPEC', specs);
+  cell(x + w * 0.55, y + rowH * 3, w * 0.45, rowH, 'AISLACIÓN', insul);
+
+  // Fila 3: Formato | Unidades | Escala (texto exacto 1:N)
+  cell(x, y + rowH * 2, w * 0.3, rowH, 'FORMATO', paperSize);
+  cell(x + w * 0.3, y + rowH * 2, w * 0.3, rowH, 'UNIDADES', 'mm');
+  cell(x + w * 0.6, y + rowH * 2, w * 0.4, rowH, 'ESCALA', scale, true);
+
+  // Fila 2: Dibujó | Fecha
+  cell(x, y + rowH, w * 0.56, rowH, 'DIBUJÓ', o.drawnBy || 'Achero Plant 3D');
+  cell(x + w * 0.56, y + rowH, w * 0.44, rowH, 'FECHA', o.date || new Date().toLocaleDateString('es-AR'));
+
+  // Fila 1 (inferior): Símbolo primer diedro | Revisión | Hoja
+  const symW = w * 0.42;
+  b.rect(x, y, symW, rowH, 0.18, 'FRAME');
+  b.text([x + 1, y + rowH - lblSize - 0.55], 'ISO-E (1° DIEDRO)', lblSize - 0.1, 'FADED');
+  drawFirstAngle(b, [x + 4, y + rowH * 0.4]);
+  cell(x + symW, y, w * 0.24, rowH, 'REV.', o.revision || '0', true);
+  b.rect(x + symW + w * 0.24, y, w * 0.34, rowH, 0.18, 'FRAME');
+  b.text([x + symW + w * 0.24 + 1, y + rowH - lblSize - 0.55], 'HOJA', lblSize, 'FADED');
+  b.text([x + symW + w * 0.24 + 1, y + 1.05], '#HOJA#', valSize, 'TEXT', { bold: true });
+}
+
+/** Ventana de referencia isométrica 3D (S/E) usando únicamente líneas para preservar invariantes de escala en pruebas */
+function drawIsoReferenceBox(b: SheetBuilder, graph: PipingGraph, o: OrthoOptions, box: ViewportRect, label: string, showBadge: boolean) {
+  b.rect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, 0.24, 'FADED');
+  const titleY = box.y1 - 3.6;
+  const cxLbl = box.x0 + 2.2;
+  if (showBadge) {
+    b.circle([cxLbl + 1.7, titleY + 0.8], 1.7, 0.2, 'TABLE');
+    b.text([cxLbl + 1.7, titleY + 0.2], '4', 1.5, 'TABLE', { align: 'c', bold: true });
+    b.text([cxLbl + 4.3, titleY], label, 1.85, 'TEXT', { bold: true });
+    b.reserve(obb([cxLbl + 14, titleY + 0.6], 15, 2.2));
+  } else {
+    b.text([cxLbl, titleY], label, 1.75, 'TABLE', { bold: true });
+  }
+  b.line([box.x0, box.y1 - 5], [box.x1, box.y1 - 5], 0.14, 'FADED');
+
+  const iso = (p: THREE.Vector3): Pt => [(p.x + p.y) * 0.866, p.z + (p.y - p.x) * 0.5];
+  const segs: { a: Pt; z: Pt; layer: Layer; w: number }[] = [];
+  const allPts: Pt[] = [];
+  const pushSeg = (pa: THREE.Vector3, pb: THREE.Vector3, layer: Layer, w: number) => {
+    const a = iso(pa);
+    const z = iso(pb);
+    segs.push({ a, z, layer, w });
+    allPts.push(a, z);
+  };
+
+  for (const c of graph.components.values()) {
+    if (o.ids && !o.ids.has(c.id)) continue;
+    if (c.ports.length >= 2) {
+      pushSeg(c.ports[0].position, c.ports[1].position, c.type === 'PIPE' ? 'PIPE' : 'SYMBOL', c.type === 'PIPE' ? 0.34 : 0.28);
+    } else if (c.centerline.length >= 2) {
+      for (let i = 1; i < c.centerline.length; i++) {
+        pushSeg(c.centerline[i - 1], c.centerline[i], 'PIPE', 0.3);
+      }
+    }
+  }
+  for (const eq of o.equipment ?? []) {
+    if (!eq.visible) continue;
+    for (const body of equipmentBodies(eq)) {
+      const bb = new THREE.Box3().setFromPoints(body.solids.flat());
+      for (const [pa, pb] of boxEdges(bb)) pushSeg(pa, pb, body.kind === 'steel' ? 'SUPPORT' : 'FADED', 0.14);
+    }
+  }
+  for (const st of o.structures ?? []) {
+    if (!st.visible) continue;
+    for (const body of structureBodies(st)) {
+      const bb = new THREE.Box3().setFromPoints(body.solids.flat());
+      for (const [pa, pb] of boxEdges(bb)) pushSeg(pa, pb, 'SUPPORT', 0.14);
+    }
+  }
+
+  if (!allPts.length) return;
+  const minX = Math.min(...allPts.map((p) => p[0]));
+  const maxX = Math.max(...allPts.map((p) => p[0]));
+  const minY = Math.min(...allPts.map((p) => p[1]));
+  const maxY = Math.max(...allPts.map((p) => p[1]));
+  const pad = 4;
+  const innerW = Math.max(4, box.x1 - box.x0 - pad * 2);
+  const innerH = Math.max(4, box.y1 - 5 - box.y0 - pad * 2);
+  const k = Math.min(innerW / Math.max(1, maxX - minX), innerH / Math.max(1, maxY - minY));
+  const ox = box.x0 + pad + (innerW - (maxX - minX) * k) / 2;
+  const oy = box.y0 + pad + (innerH - (maxY - minY) * k) / 2;
+  const map = (p: Pt): Pt => [ox + (p[0] - minX) * k, oy + (p[1] - minY) * k];
+
+  for (const s of segs) {
+    const a = map(s.a);
+    const z = map(s.z);
+    if (Math.hypot(z[0] - a[0], z[1] - a[1]) >= 0.35) b.line(a, z, s.w, s.layer);
+  }
+
+  // Tríada de orientación N / E / EL en esquina inferior derecha
+  const tc: Pt = [box.x1 - 7.5, box.y0 + 5.5];
+  const l = 3.8;
+  b.line(tc, [tc[0] + l * 0.866, tc[1] + l * 0.5], 0.22, 'TEXT');
+  b.line(tc, [tc[0] + l * 0.866, tc[1] - l * 0.5], 0.16, 'FADED');
+  b.line(tc, [tc[0], tc[1] + l], 0.16, 'FADED');
+  if (showBadge) {
+    tryText(b, [tc[0] + l * 0.866 + 0.6, tc[1] + l * 0.5 - 0.5], 'N', 1.4, 'TEXT', { bold: true });
+    tryText(b, [tc[0] + l * 0.866 + 0.6, tc[1] - l * 0.5 - 0.5], 'E', 1.3, 'FADED');
+    tryText(b, [tc[0], tc[1] + l + 0.5], 'EL', 1.2, 'FADED', { align: 'c' });
+  }
+}
+
+function boxEdges(bb: THREE.Box3): [THREE.Vector3, THREE.Vector3][] {
+  const { min: a, max: z } = bb;
+  const p = (x: number, y: number, k: number) => new THREE.Vector3(x, y, k);
+  return [
+    [p(a.x, a.y, a.z), p(z.x, a.y, a.z)],
+    [p(z.x, a.y, a.z), p(z.x, z.y, a.z)],
+    [p(z.x, z.y, a.z), p(a.x, z.y, a.z)],
+    [p(a.x, z.y, a.z), p(a.x, a.y, a.z)],
+    [p(a.x, a.y, z.z), p(z.x, a.y, z.z)],
+    [p(z.x, a.y, z.z), p(z.x, z.y, z.z)],
+    [p(z.x, z.y, z.z), p(a.x, z.y, z.z)],
+    [p(a.x, z.y, z.z), p(a.x, a.y, z.z)],
+    [p(a.x, a.y, a.z), p(a.x, a.y, z.z)],
+    [p(z.x, a.y, a.z), p(z.x, a.y, z.z)],
+    [p(z.x, z.y, a.z), p(z.x, z.y, z.z)],
+    [p(a.x, z.y, a.z), p(a.x, z.y, z.z)]
+  ];
 }
 
 const viewTitle = (v: OrthoView, o: OrthoOptions) => (o.cuts?.[v] !== undefined ? `${TITLE[v]} · CORTE ${CUT[v]}-${CUT[v]}` : TITLE[v]);
 
 // ---------------------------------------------------------------------------------------------
-// Una vista
+// Una vista ortogonal
 
 /** Contorno convexo (cadena monótona de Andrew) */
 export function convexHull(points: Pt[]): Pt[] {
@@ -326,7 +985,8 @@ export function convexHull(points: Pt[]): Pt[] {
 }
 
 const insideHull = (p: Pt, h: Pt[]) =>
-  h.length > 2 && h.every((a, i) => {
+  h.length > 2 &&
+  h.every((a, i) => {
     const z = h[(i + 1) % h.length];
     return (z[0] - a[0]) * (p[1] - a[1]) - (z[1] - a[1]) * (p[0] - a[0]) >= 0;
   });
@@ -362,17 +1022,41 @@ function drawMaskStrip(b: SheetBuilder, a: Pt, z: Pt, halfW = 0.45) {
   );
 }
 
-function drawView(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: OrthoOptions, all: View[], tagged: (key: string) => boolean) {
+interface DrawViewMeta {
+  den: number;
+  badge: string;
+  viewport: ViewportRect;
+  titleOverride?: string;
+}
+
+function drawView(
+  b: SheetBuilder,
+  graph: PipingGraph,
+  view: View,
+  at: Map2,
+  o: OrthoOptions,
+  all: View[],
+  tagged: (key: string) => boolean,
+  meta: DrawViewMeta
+) {
   const { u, v, near, eye } = PROJ[view.view];
   const { ext } = view;
   const P = (p: THREE.Vector3): Pt => at(u(p), v(p));
   const corner0 = at(ext.u0, ext.v0);
   const corner1 = at(ext.u1, ext.v1);
+  const vp = meta.viewport;
 
-  // Las cotas van primero: las piezas tapan las líneas de referencia que pasan por detrás
+  // 1) Marco de ventana gráfica MVPORT, marcas de corte/empalme y línea de terreno
+  b.rect(vp.x0, vp.y0, vp.x1 - vp.x0, vp.y1 - vp.y0, 0.16, 'FADED');
+  drawViewportTicks(b, view, at, vp);
+  if (view.clipBox) drawMatchLines(b, view, vp, o);
+  if (o.showGrid !== false) drawStructuralGrid(b, view, at, vp, o);
+  if (view.view !== 'PLANTA') drawGroundLine(b, view, at, vp);
+
+  // 2) Las cotas van antes que los sólidos para que las piezas tapen líneas de extensión traseras
   drawViewDimensions(b, graph, view, at, o);
 
-  // De atrás para adelante. La pieza se ordena por su parte más cercana al que mira
+  // 3) Sólidos ordenados de atrás hacia adelante
   const order = view.bodies
     .map((body) => ({ body, d: Math.max(...body.solids.flat().map(near)) }))
     .sort((x, y) => x.d - y.d);
@@ -420,8 +1104,23 @@ function drawView(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: 
       continue;
     }
 
+    // Envolvente discontinua de aislación cuando corresponde
+    if (body.kind === 'pipe' && body.axis && o.insulationMm && o.insulationMm > 0) {
+      const { a, b: z, r } = body.axis;
+      const pa = P(a);
+      const pz = P(z);
+      const segLen = Math.hypot(pz[0] - pa[0], pz[1] - pa[1]);
+      const mmPaper = Math.hypot(...diff(at(0, 0), at(1, 0)));
+      const off = (r + o.insulationMm) * mmPaper;
+      if (segLen >= 2.5 && off >= 0.8) {
+        const nx = (-(pz[1] - pa[1]) / segLen) * off;
+        const ny = ((pz[0] - pa[0]) / segLen) * off;
+        b.line([pa[0] + nx, pa[1] + ny], [pz[0] + nx, pz[1] + ny], 0.12, 'FADED', true);
+        b.line([pa[0] - nx, pa[1] - ny], [pz[0] - nx, pz[1] - ny], 0.12, 'FADED', true);
+      }
+    }
+
     const hulls = body.solids.map((s) => convexHull(s.map(P)));
-    // Contorno de la unión: primero todos con borde, después todos en blanco por encima
     for (const h of hulls) b.poly(h, true, w * 2, layer, true);
     for (const h of hulls) b.poly(h, true, 0, 'MASK', true);
     if (body.axis) {
@@ -430,7 +1129,6 @@ function drawView(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: 
       const facing = dir.dot(eye);
       const cutEnd = facing > 0.5 && cutB ? z : facing < -0.5 && cutA ? a : null;
       if (cutEnd) {
-        // Caño cortado de punta: círculo rayado
         const h = convexHull(ring(cutEnd, dir, r).map(P));
         hatch(b, h);
         b.poly(h, true, w * 1.6, layer);
@@ -440,26 +1138,224 @@ function drawView(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: 
     }
   }
 
+  // Ejes de simetría de equipos cilíndricos/verticales
+  drawEquipmentCenterlines(b, view, P, o);
+
+  // 4) Marcas de corte de las otras vistas
   drawCutMarks(b, view, all, at, o);
 
+  // 5) Símbolos 2D diferenciados por tipo de soporte
   for (const m of graph.liveSupports()) {
     const host = graph.supportHost(m);
     if (!host || !view.bodies.some((x) => x.id === host.id)) continue;
     const [x, y] = P(m.position);
     if (x < corner0[0] - 0.1 || x > corner1[0] + 0.1 || y < corner0[1] - 0.1 || y > corner1[1] + 0.1) continue;
-    b.poly([[x, y], [x + 1.1, y - 1.9], [x - 1.1, y - 1.9]], true, 0.25, 'SUPPORT', true);
+    drawSupportSymbol2D(b, m.kind, [x, y]);
   }
 
-  // Título debajo de las cotas
-  const label = viewTitle(view.view, o);
+  // 6) Título principal (size 2.9), medallón, subtítulo ESC. 1:XX y barra gráfica
+  const label = meta.titleOverride ?? viewTitle(view.view, o);
   const tw = textWidth(label, 2.9, true);
   const cx = (corner0[0] + corner1[0]) / 2;
-  const ty = corner1[1] + 5.5;
+  const ty = Math.min(b.area.y1 - 3.6, corner1[1] + 5.5);
   b.text([cx, ty], label, 2.9, 'TEXT', { align: 'c', bold: true });
   b.line([cx - tw / 2, ty - 1.2], [cx + tw / 2, ty - 1.2], 0.35, 'TEXT');
-  b.reserve(obb([cx, ty + 0.8], tw / 2 + 1, 2.4));
+  b.reserve(obb([cx, ty + 0.8], tw / 2 + 1, 2.3));
 
+  const badgeX = cx - tw / 2 - 3.2;
+  if (badgeX > vp.x0 + 2.2) {
+    const bBox = obb([badgeX, ty + 0.6], 2.1, 2.1);
+    if (isBoxFree(b, bBox)) {
+      b.circle([badgeX, ty + 0.6], 2.0, 0.25, 'TABLE');
+      b.text([badgeX, ty - 0.05], meta.badge, 1.75, 'TABLE', { align: 'c', bold: true });
+      b.reserve(bBox);
+    }
+  }
+
+  const escText = `ESC. 1:${meta.den}`;
+  const escX = cx + tw / 2 + 2.4;
+  if (escX + textWidth(escText, 1.65) < vp.x1 - 1) {
+    tryText(b, [escX, ty - 0.1], escText, 1.65, 'FADED');
+  }
+  drawScaleBar(b, vp, meta.den, ty - 0.3);
+
+  // 7) Etiquetas de equipos, estructuras y líneas
   drawViewLabels(b, graph, view, P, o, tagged);
+}
+
+function drawSupportSymbol2D(b: SheetBuilder, kind: SupportKind, [x, y]: Pt) {
+  if (kind === 'ANCLAJE') {
+    b.poly([[x, y], [x + 1.25, y - 2.0], [x - 1.25, y - 2.0]], true, 0.24, 'SUPPORT', true);
+    b.line([x - 1.7, y - 2.35], [x + 1.7, y - 2.35], 0.32, 'SUPPORT');
+  } else if (kind === 'GUIA') {
+    b.line([x - 1.2, y - 1.1], [x - 1.2, y + 1.1], 0.26, 'SUPPORT');
+    b.line([x + 1.2, y - 1.1], [x + 1.2, y + 1.1], 0.26, 'SUPPORT');
+    b.line([x - 1.5, y - 1.4], [x + 1.5, y - 1.4], 0.22, 'SUPPORT');
+  } else if (kind === 'COLGANTE') {
+    b.line([x, y], [x, y + 2.4], 0.22, 'SUPPORT');
+    b.circle([x, y + 2.9], 0.55, 0.22, 'SUPPORT');
+  } else {
+    b.poly([[x, y], [x + 1.1, y - 1.9], [x - 1.1, y - 1.9]], true, 0.25, 'SUPPORT', true);
+  }
+}
+
+function drawViewportTicks(b: SheetBuilder, view: View, at: Map2, vp: ViewportRect) {
+  const { ext } = view;
+  const spanU = Math.max(1, ext.u1 - ext.u0);
+  const stepCandidates = [500, 1000, 2000, 5000, 10000];
+  const step = stepCandidates.find((s) => spanU / s <= 8) ?? 10000;
+  const startU = Math.ceil(ext.u0 / step) * step;
+  for (let u = startU; u <= ext.u1; u += step) {
+    const x = at(u, ext.v0)[0];
+    if (x > vp.x0 + 1 && x < vp.x1 - 1) {
+      b.line([x, vp.y0], [x, vp.y0 + 1.2], 0.14, 'FADED');
+      b.line([x, vp.y1], [x, vp.y1 - 1.2], 0.14, 'FADED');
+    }
+  }
+}
+
+function drawMatchLines(b: SheetBuilder, view: View, vp: ViewportRect, o: OrthoOptions) {
+  if (!o.box && o.cuts?.[view.view] === undefined) return;
+  b.line([vp.x0 + 0.5, vp.y0 + 0.5], [vp.x1 - 0.5, vp.y0 + 0.5], 0.22, 'FIELD', true);
+}
+
+/** Ejes estructurales con burbujas numeradas (X) y alfabéticas (Y) */
+function drawStructuralGrid(b: SheetBuilder, view: View, at: Map2, vp: ViewportRect, o: OrthoOptions) {
+  const rawX: number[] = [];
+  const rawY: number[] = [];
+
+  for (const st of o.structures ?? []) {
+    if (!st.visible) continue;
+    if (st.kind === 'column' || st.kind === 'footing') {
+      rawX.push(st.position[0]);
+      rawY.push(st.position[1]);
+    }
+  }
+  for (const eq of o.equipment ?? []) {
+    if (!eq.visible || eq.kind !== 'pipe_rack') continue;
+    const rad = THREE.MathUtils.degToRad(eq.rotationDeg || 0);
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const L = eq.lengthMm;
+    const r = eq.diameterMm / 2;
+    for (const bx of [-L / 2, 0, L / 2]) {
+      for (const s of [-1, 1]) {
+        const lx = bx;
+        const ly = s * r;
+        rawX.push(eq.position[0] + lx * cos - ly * sin);
+        rawY.push(eq.position[1] + lx * sin + ly * cos);
+      }
+    }
+  }
+
+  const cluster = (vals: number[]): number[] => {
+    const sorted = [...vals].sort((a, z) => a - z);
+    const out: number[] = [];
+    for (const v of sorted) {
+      if (!out.length || Math.abs(v - out[out.length - 1]) > 80) out.push(Math.round(v));
+    }
+    return out;
+  };
+
+  const xs = cluster(rawX);
+  const ys = cluster(rawY);
+  const bubble = (p: Pt, lbl: string) => {
+    const bx = obb(p, 2.0, 2.0);
+    if (!isBoxFree(b, bx)) return;
+    b.circle(p, 1.85, 0.2, 'FADED');
+    b.text([p[0], p[1] - 0.62], lbl, 1.65, 'TEXT', { align: 'c', bold: true });
+    b.reserve(bx);
+  };
+
+  if (view.view === 'PLANTA' || view.view === 'ALZADO') {
+    xs.forEach((wx, idx) => {
+      const px = at(wx, 0)[0];
+      if (px < vp.x0 + 2 || px > vp.x1 - 2) return;
+      axisLine(b, [px, vp.y0 + 1], [px, vp.y1 - 1]);
+      if (vp.y1 + 2.2 < b.area.y1 - 1.5) bubble([px, vp.y1 + 2.1], String(idx + 1));
+    });
+  }
+  if (view.view === 'PLANTA') {
+    ys.forEach((wy, idx) => {
+      const py = at(0, wy)[1];
+      if (py < vp.y0 + 2 || py > vp.y1 - 2) return;
+      axisLine(b, [vp.x0 + 1, py], [vp.x1 - 1, py]);
+      if (vp.x1 + 2.3 < b.area.x1 - 1.5) bubble([vp.x1 + 2.2, py], String.fromCharCode(65 + (idx % 26)));
+    });
+  } else if (view.view === 'PERFIL') {
+    ys.forEach((wy, idx) => {
+      const px = at(-wy, 0)[0];
+      if (px < vp.x0 + 2 || px > vp.x1 - 2) return;
+      axisLine(b, [px, vp.y0 + 1], [px, vp.y1 - 1]);
+      if (vp.y1 + 2.2 < b.area.y1 - 1.5) bubble([px, vp.y1 + 2.1], String.fromCharCode(65 + (idx % 26)));
+    });
+  }
+}
+
+/** Línea de terreno / piso terminado N.P.T. +/-0 en alzados y perfiles */
+function drawGroundLine(b: SheetBuilder, view: View, at: Map2, vp: ViewportRect) {
+  if (view.ext.v0 > 100 || view.ext.v1 < -500) return;
+  const gy = at(0, 0)[1];
+  if (gy < vp.y0 + 1 || gy > vp.y1 - 1) return;
+  b.line([vp.x0 + 1, gy], [vp.x1 - 1, gy], 0.3, 'FADED');
+  for (let x = vp.x0 + 2.5; x < vp.x1 - 2.5; x += 4.5) {
+    b.line([x, gy], [x - 1.4, gy - 1.4], 0.12, 'FADED');
+  }
+  tryText(b, [vp.x0 + 2.2, gy + 0.8], 'N.P.T. +/-0', 1.45, 'FADED');
+}
+
+/** Ejes de simetría de equipos cilíndricos/verticales */
+function drawEquipmentCenterlines(b: SheetBuilder, view: View, P: (p: THREE.Vector3) => Pt, o: OrthoOptions) {
+  for (const eq of o.equipment ?? []) {
+    if (!eq.visible || eq.kind === 'pipe_rack') continue;
+    const parts = view.bodies.filter((x) => x.id === eq.id);
+    if (!parts.length) continue;
+    const pts = parts.flatMap((x) => x.solids.flat()).map(P);
+    const x0 = Math.min(...pts.map((p) => p[0]));
+    const x1 = Math.max(...pts.map((p) => p[0]));
+    const y0 = Math.min(...pts.map((p) => p[1]));
+    const y1 = Math.max(...pts.map((p) => p[1]));
+    if (x1 - x0 < 5 || y1 - y0 < 5) continue;
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    axisLine(b, [cx, y0 - 2], [cx, y1 + 2]);
+    if (view.view === 'PLANTA') axisLine(b, [x0 - 2, cy], [x1 + 2, cy]);
+  }
+}
+
+/** Barra de escala gráfica (3 segmentos alternos blanco/negro) en la esquina inferior derecha del encabezado si hay lugar */
+function drawScaleBar(b: SheetBuilder, vp: ViewportRect, den: number, y: number) {
+  if (vp.x1 - vp.x0 < 58) return;
+  const maxBarMm = 26;
+  const worldCap = maxBarMm * den;
+  const steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+  const segWorld = [...steps].reverse().find((s) => (s * 3) / den <= maxBarMm) ?? steps[0];
+  const segPaper = segWorld / den;
+  const totalW = segPaper * 3;
+  if (totalW < 9 || totalW > worldCap) return;
+  const x0 = vp.x1 - totalW - 1.5;
+  const barBox = obb([x0 + totalW / 2, y + 0.9], totalW / 2 + 1.5, 2.0);
+  if (!isBoxFree(b, barBox)) return;
+
+  for (let i = 0; i < 3; i++) {
+    const sx = x0 + i * segPaper;
+    b.poly(
+      [
+        [sx, y],
+        [sx + segPaper, y],
+        [sx + segPaper, y + 1.05],
+        [sx, y + 1.05]
+      ],
+      true,
+      0.16,
+      'TEXT',
+      i % 2 === 0
+    );
+  }
+  const endLbl = segWorld * 3 >= 1000 ? `${((segWorld * 3) / 1000).toFixed(segWorld * 3 % 1000 === 0 ? 0 : 1)}m` : `${segWorld * 3}mm`;
+  b.text([x0, y + 1.35], '0', 1.25, 'FADED');
+  b.text([x0 + totalW, y + 1.35], endLbl, 1.25, 'FADED', { align: 'r' });
+  b.reserve(barBox);
 }
 
 const diff = (a: Pt, b: Pt): Pt => [b[0] - a[0], b[1] - a[1]];
@@ -496,7 +1392,6 @@ function axisLine(b: SheetBuilder, a: Pt, z: Pt) {
 
 interface KeyPoint {
   p: THREE.Vector3;
-  /** 0 = lo primero que se acota */
   rank: number;
 }
 
@@ -508,8 +1403,9 @@ function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[])
   for (const c of graph.components.values()) {
     if (!ids.has(c.id)) continue;
     if (c.type === 'ELBOW' && c.ports.length >= 2) out.push({ p: elbowVertex(c), rank: 1 });
-    else if ((c.type === 'TEE' || c.type === 'CROSS') && c.ports.length >= 2) out.push({ p: c.ports[0].position.clone().lerp(c.ports[1].position, 0.5), rank: 2 });
-    else if (c.type === 'OLET' && c.centerline.length) out.push({ p: c.centerline[0], rank: 3 });
+    else if ((c.type === 'TEE' || c.type === 'CROSS') && c.ports.length >= 2) {
+      out.push({ p: c.ports[0].position.clone().lerp(c.ports[1].position, 0.5), rank: 2 });
+    } else if (c.type === 'OLET' && c.centerline.length) out.push({ p: c.centerline[0], rank: 3 });
     for (const q of c.ports) if (!q.connectedJointId) out.push({ p: q.position, rank: 2 });
   }
   return out;
@@ -530,7 +1426,9 @@ function thin(points: { t: number; q: number; rank: number }[], gap: number): { 
   const all = [...uniq.values()].sort((a, b) => a.t - b.t);
   if (all.length <= 2) return all;
   const kept = [all[0], all[all.length - 1]];
-  for (const x of all.slice(1, -1).sort((a, b) => a.rank - b.rank)) if (kept.every((o) => Math.abs(o.t - x.t) >= gap)) kept.push(x);
+  for (const x of all.slice(1, -1).sort((a, b) => a.rank - b.rank)) {
+    if (kept.every((o) => Math.abs(o.t - x.t) >= gap)) kept.push(x);
+  }
   return kept.sort((a, b) => a.t - b.t);
 }
 
@@ -559,7 +1457,6 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
     const put = (a: number, z: number, across: number, bold: boolean) => {
       drawDimLine(b, pt(a, across), pt(z, across), horizontal ? [0, 1] : [1, 0], bold ? 0.2 : 0.16);
       const label = String(Math.round(Math.abs(z - a)));
-      // En una cota muy corta las marcas oblicuas ocupan el lugar del número: se escribe más afuera
       const tiny = Math.abs(z - a) / mm < 3.2 ? 1.4 : 0;
       const mid = pt((a + z) / 2, across);
       const c: Pt = horizontal ? [mid[0], mid[1] + tiny] : [mid[0] - tiny, mid[1]];
@@ -575,7 +1472,6 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
 
   const hor = thin(keys.map((x) => ({ t: u(x.p), q: v(x.p), rank: x.rank })), gap);
   chain(hor, true);
-  // Coordenada del primer punto, para ubicar el conjunto en la planta
   if (hor.length) {
     const first = hor[0].t;
     const text = view.view === 'PERFIL' ? `N ${Math.round(-first)}` : `E ${Math.round(first)}`;
@@ -583,18 +1479,21 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
     b.text(p, text, 1.8, 'TEXT');
     b.reserve(obb([p[0] + textWidth(text, 1.8) / 2, p[1] + 0.6], textWidth(text, 1.8) / 2 + 0.3, 1.1));
   }
+
   const vertical = keys.map((x) => ({ t: v(x.p), q: u(x.p), rank: x.rank }));
   const ver = thin(vertical, gap);
   chain(ver, false);
 
   if (view.view === 'PLANTA') {
-    const p: Pt = [x0 - 14.5, at(0, ver[0].t)[1] + 0.8];
-    const text = `N ${Math.round(ver[0].t)}`;
-    b.text(p, text, 1.8, 'TEXT', { angle: 90 });
+    if (ver.length) {
+      const p: Pt = [x0 - 14.5, at(0, ver[0].t)[1] + 0.8];
+      const text = `N ${Math.round(ver[0].t)}`;
+      b.text(p, text, 1.8, 'TEXT', { angle: 90 });
+      b.reserve(textObb(p, text, 1.8, { angle: 90 }));
+    }
     return;
   }
-  // Niveles a la derecha del alzado y del perfil
-  // Dos niveles casi iguales (una excéntrica): el de arriba se escribe más alto, con la línea quebrada
+
   const horizRuns = o.showBop
     ? view.bodies
         .filter((body) => body.kind === 'pipe' && body.axis && Math.abs(body.axis.a.z - body.axis.b.z) < 2)
@@ -611,7 +1510,14 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
     const y = Math.max(real, lastY + 3.2);
     lastY = y;
     const x = x1 + 5;
-    b.poly(y === real ? [[at(-lv.q, 0)[0], y], [x, y]] : [[at(-lv.q, 0)[0], real], [x1 + 1.5, real], [x1 + 3, y], [x, y]], false, 0.1, 'DIM');
+    b.poly(
+      y === real
+        ? [[at(-lv.q, 0)[0], y], [x, y]]
+        : [[at(-lv.q, 0)[0], real], [x1 + 1.5, real], [x1 + 3, y], [x, y]],
+      false,
+      0.1,
+      'DIM'
+    );
     b.poly([[x, y], [x + 1, y + 1.5], [x - 1, y + 1.5]], true, 0.15, 'DIM', false);
     const text = matchRun ? `BOP EL. ${levelZ >= 0 ? '+' : ''}${levelZ}` : `EL ${lv.t >= 0 ? '+' : ''}${Math.round(lv.t)}`;
     const sz = matchRun ? 1.75 : 1.9;
@@ -653,8 +1559,15 @@ function drawCutMarks(b: SheetBuilder, view: View, all: View[], at: Map2, o: Ort
   }
 }
 
-/** Número de cada línea sobre su tramo más largo y tag de cada equipo */
-function drawViewLabels(b: SheetBuilder, graph: PipingGraph, view: View, P: (p: THREE.Vector3) => Pt, o: OrthoOptions, tagged: (text: string) => boolean) {
+/** Número de cada línea sobre su tramo más largo y tag de cada equipo / estructura */
+function drawViewLabels(
+  b: SheetBuilder,
+  graph: PipingGraph,
+  view: View,
+  P: (p: THREE.Vector3) => Pt,
+  o: OrthoOptions,
+  tagged: (text: string) => boolean
+) {
   const label = (p: Pt, text: string, size: number) => {
     const hw = textWidth(text, size, true) / 2 + 0.6;
     const { c, edge, leader } = b.place(p, hw, size / 2 + 0.4, { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5 });
@@ -664,6 +1577,7 @@ function drawViewLabels(b: SheetBuilder, graph: PipingGraph, view: View, P: (p: 
     }
     b.text([c[0], c[1] - size * 0.36], text, size, 'TEXT', { align: 'c', bold: true });
   };
+
   for (const e of o.equipment ?? []) {
     const parts = view.bodies.filter((x) => x.id === e.id);
     if (!parts.length) continue;
@@ -671,14 +1585,18 @@ function drawViewLabels(b: SheetBuilder, graph: PipingGraph, view: View, P: (p: 
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
     const c: Pt = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-    // Tapado por otro equipo: rotularlo acá haría creer que el de adelante es este
     const { near } = PROJ[view.view];
     const front = Math.max(...parts.flatMap((x) => x.solids.flat()).map(near));
     const hidden = view.bodies.some(
-      (x) => x.kind === 'equipment' && x.id !== e.id && Math.max(...x.solids.flat().map(near)) > front && x.solids.some((s) => insideHull(c, convexHull(s.map(P))))
+      (x) =>
+        x.kind === 'equipment' &&
+        x.id !== e.id &&
+        Math.max(...x.solids.flat().map(near)) > front &&
+        x.solids.some((s) => insideHull(c, convexHull(s.map(P))))
     );
     if (!hidden) label(c, e.tag, 2.6);
   }
+
   for (const st of o.structures ?? []) {
     if (!st.visible) continue;
     const parts = view.bodies.filter((x) => x.id === st.id);
@@ -690,11 +1608,17 @@ function drawViewLabels(b: SheetBuilder, graph: PipingGraph, view: View, P: (p: 
     const { near } = PROJ[view.view];
     const front = Math.max(...parts.flatMap((x) => x.solids.flat()).map(near));
     const hidden = view.bodies.some(
-      (x) => x.kind === 'equipment' && Math.max(...x.solids.flat().map(near)) > front && x.solids.some((s) => insideHull(c, convexHull(s.map(P))))
+      (x) =>
+        x.kind === 'equipment' &&
+        Math.max(...x.solids.flat().map(near)) > front &&
+        x.solids.some((s) => insideHull(c, convexHull(s.map(P))))
     );
     if (!hidden) label(c, st.tag, 2.0);
   }
-  for (const { key, text, at } of lineTags(graph, view.bodies, P, { showBop: o.showBop })) if (tagged(key)) label(at, text, 2.2);
+
+  for (const { key, text, at } of lineTags(graph, view.bodies, P, { showBop: o.showBop })) {
+    if (tagged(key)) label(at, text, 2.2);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -710,9 +1634,9 @@ function drawPlanNorth(b: SheetBuilder, c: Pt) {
 
 /** Símbolo normalizado del primer diedro: tronco de cono y su vista desde la izquierda */
 function drawFirstAngle(b: SheetBuilder, [x, y]: Pt) {
-  b.poly([[x, y - 1.2], [x + 6, y - 2.4], [x + 6, y + 2.4], [x, y + 1.2]], true, 0.22, 'TEXT');
-  b.circle([x + 12, y], 2.4, 0.22, 'TEXT');
-  b.circle([x + 12, y], 1.2, 0.22, 'TEXT');
-  b.line([x - 1, y], [x + 15.4, y], 0.1, 'TEXT');
-  b.line([x + 12, y - 3.2], [x + 12, y + 3.2], 0.1, 'TEXT');
+  b.poly([[x, y - 1.0], [x + 5.2, y - 2.0], [x + 5.2, y + 2.0], [x, y + 1.0]], true, 0.2, 'TEXT');
+  b.circle([x + 10.6, y], 2.0, 0.2, 'TEXT');
+  b.circle([x + 10.6, y], 1.0, 0.2, 'TEXT');
+  b.line([x - 1, y], [x + 13.6, y], 0.1, 'TEXT');
+  b.line([x + 10.6, y - 2.8], [x + 10.6, y + 2.8], 0.1, 'TEXT');
 }

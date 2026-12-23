@@ -4,8 +4,13 @@ import { Sheet } from '../core/drawings/sheet';
 import { sheetToSvg } from '../core/drawings/svgWriter';
 import { Modal } from './Modal';
 
-/** Vista previa de un juego de planos, con pantalla completa y ampliación */
-export const SheetPreview: React.FC<{ sheets: Sheet[]; onPdf: () => void; extra?: React.ReactNode }> = ({ sheets, onPdf, extra }) => {
+/** Vista previa de un juego de planos sobre mesa de Espacio Papel (Paper Space), con ampliación y descarga */
+export const SheetPreview: React.FC<{
+  sheets: Sheet[];
+  onPdf: () => void;
+  onDxf?: () => void;
+  extra?: React.ReactNode;
+}> = ({ sheets, onPdf, onDxf, extra }) => {
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -19,14 +24,16 @@ export const SheetPreview: React.FC<{ sheets: Sheet[]; onPdf: () => void; extra?
     setExpanded(true);
   };
   const tabs = (big: boolean) => (
-    <div className="flex items-center gap-1 overflow-x-auto">
+    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
       {sheets.map((s, i) => (
         <button
           key={i}
           type="button"
           onClick={() => setPage(i)}
-          className={`${big ? 'h-7 px-2.5 text-[11px]' : 'h-6 px-2 text-[10px]'} rounded font-mono font-bold border shrink-0 ${
-            i === index ? 'bg-emerald-600 text-white border-emerald-400' : 'bg-[#181a20] text-slate-300 border-[#343b48]'
+          className={`${big ? 'h-8 px-2.5 text-[11px]' : 'h-7 px-2 text-[10px]'} rounded font-mono font-bold border shrink-0 transition-colors ${
+            i === index
+              ? 'bg-[#0696d7] text-white border-[#7dd3fc]'
+              : 'bg-[#1c212c] text-slate-300 border-[#343b48] hover:text-white'
           }`}
         >
           {s.name}
@@ -34,32 +41,64 @@ export const SheetPreview: React.FC<{ sheets: Sheet[]; onPdf: () => void; extra?
       ))}
     </div>
   );
-  const icon = 'h-7 w-7 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center';
+  const icon = 'h-8 w-8 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center';
 
   return (
-    <div className="mb-3">
-      <div className="flex items-center justify-between gap-1 mb-1">
-        {tabs(false)}
-        <button
-          type="button"
-          onClick={open}
-          className="h-6 px-2 rounded bg-[#181a20] hover:bg-[#232832] border border-[#38bdf8]/50 text-[10px] font-bold text-sky-300 flex items-center gap-1 shrink-0"
-          title="Ampliar plano en pantalla completa"
-        >
-          <Maximize2 size={11} />
-          Ampliar
-        </button>
+    <div className="mb-3 rounded-lg overflow-hidden border border-[#343b48] bg-[#12161f] shadow-inner">
+      <div className="px-2.5 py-1.5 bg-[#12161f] border-b border-[#29303d] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[#1d2432] border border-sky-500/40 text-[9px] font-mono font-bold text-sky-300 uppercase shrink-0">
+            Espacio Papel · {current.width}×{current.height} mm
+          </span>
+          {tabs(false)}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {onDxf && (
+            <button
+              type="button"
+              onClick={onDxf}
+              className="h-7 px-2 rounded bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/50 text-[10px] font-mono font-bold text-amber-200"
+              title="Descargar esta lámina en formato AutoCAD .DXF"
+            >
+              DXF
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={open}
+            className="h-7 px-2 rounded bg-[#1c212c] hover:bg-[#283040] border border-[#38bdf8]/50 text-[10px] font-bold text-sky-300 flex items-center gap-1"
+            title="Ampliar plano en pantalla completa"
+          >
+            <Maximize2 size={11} />
+            Ampliar
+          </button>
+        </div>
       </div>
+
+      {/* Tapete gris pizarra de Paper Space con lámina blanca y sombra */}
       <div
-        className="rounded border border-[#343b48] overflow-hidden bg-white cursor-zoom-in"
+        className="p-2 sm:p-3 bg-[#181d27] cursor-zoom-in flex flex-col items-center"
         onClick={open}
-        title="Tocá para ampliar"
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
+        title="Tocá para ampliar la lámina"
+      >
+        <div
+          className="w-full bg-white rounded-[2px] overflow-hidden shadow-[0_6px_24px_rgba(0,0,0,0.55)] ring-1 ring-black/20"
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+        <span className="sm:hidden mt-1.5 text-[9px] font-mono text-slate-400">
+          Espacio Papel · {current.width}×{current.height} mm · Tocá para ampliar
+        </span>
+      </div>
+
       {expanded && (
-        <Modal label={`Plano ${current.name}`} onClose={() => setExpanded(false)} className="z-[90] bg-black/85 flex flex-col p-2 sm:p-4">
+        <Modal label={`Plano ${current.name}`} onClose={() => setExpanded(false)} className="z-[90] bg-black/90 flex flex-col p-2 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-[#161a22] border border-[#323946] rounded-t-xl px-3 py-2">
-            {tabs(true)}
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="hidden md:inline-block px-2 py-0.5 rounded bg-[#1d2432] border border-sky-500/40 text-[10px] font-mono font-bold text-sky-300 shrink-0">
+                ESPACIO PAPEL · {current.width}×{current.height} mm
+              </span>
+              {tabs(true)}
+            </div>
             <div className="flex items-center gap-1.5">
               {extra}
               <button type="button" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} className={icon} aria-label="Alejar">
@@ -68,7 +107,7 @@ export const SheetPreview: React.FC<{ sheets: Sheet[]; onPdf: () => void; extra?
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                className="h-7 px-2 rounded bg-[#212631] border border-[#343b48] text-[11px] font-mono font-bold text-slate-200"
+                className="h-8 px-2 rounded bg-[#212631] border border-[#343b48] text-[11px] font-mono font-bold text-slate-200"
                 title="Tamaño normal"
               >
                 {Math.round(zoom * 100)}%
@@ -76,7 +115,16 @@ export const SheetPreview: React.FC<{ sheets: Sheet[]; onPdf: () => void; extra?
               <button type="button" onClick={() => setZoom((z) => Math.min(4, z + 0.25))} className={icon} aria-label="Acercar">
                 <ZoomIn size={14} />
               </button>
-              <button type="button" onClick={onPdf} className="h-7 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">
+              {onDxf && (
+                <button
+                  type="button"
+                  onClick={onDxf}
+                  className="h-8 px-2.5 rounded bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/60 text-amber-200 text-[11px] font-mono font-bold"
+                >
+                  DXF
+                </button>
+              )}
+              <button type="button" onClick={onPdf} className="h-8 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">
                 PDF
               </button>
               <button type="button" onClick={() => setExpanded(false)} className={icon} aria-label="Cerrar vista previa">
@@ -84,10 +132,10 @@ export const SheetPreview: React.FC<{ sheets: Sheet[]; onPdf: () => void; extra?
               </button>
             </div>
           </div>
-          <div className={`flex-1 bg-[#0f131a] border-x border-b border-[#323946] rounded-b-xl overflow-auto p-3 flex items-start ${zoom > 1 ? 'justify-start' : 'justify-center'}`}>
+          <div className={`flex-1 bg-[#12161f] border-x border-b border-[#323946] rounded-b-xl overflow-auto p-3 sm:p-5 flex items-start ${zoom > 1 ? 'justify-start' : 'justify-center'}`}>
             <div
-              style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: zoom === 1 ? '1150px' : 'none' }}
-              className="bg-white shadow-2xl rounded overflow-hidden shrink-0"
+              style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: zoom === 1 ? '1200px' : 'none' }}
+              className="bg-white shadow-[0_10px_36px_rgba(0,0,0,0.65)] ring-1 ring-black/25 rounded-[2px] overflow-hidden shrink-0"
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           </div>

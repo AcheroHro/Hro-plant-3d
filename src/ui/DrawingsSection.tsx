@@ -21,7 +21,7 @@ export interface Saved {
   north: IsoNorth;
 }
 
-function loadSaved(): Saved {
+export function loadSaved(): Saved {
   const defaults: Saved = { project: '', revision: '0', drawnBy: '', paper: 'A3', theme: 'plant3d', north: 'NE' };
   try {
     const raw = localStorage.getItem(STORE_KEY);
@@ -30,6 +30,14 @@ function loadSaved(): Saved {
     // sin almacenamiento
   }
   return defaults;
+}
+
+export function saveDrawingPrefs(saved: Saved): void {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(saved));
+  } catch {
+    // sin almacenamiento
+  }
 }
 
 /** Exporta y comparte isométricos en PDF: la línea completa y un plano por spool */
@@ -60,26 +68,43 @@ const NORTH_OPTS: { id: IsoNorth; label: string }[] = [
   { id: 'SW', label: 'SO' }
 ];
 
-export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
+const PAPER_OPTS: PaperSize[] = ['A4', 'A3', 'A2', 'A1'];
+
+export interface DrawingsSectionProps {
+  lineRef: string;
+  saved?: Saved;
+  onChangeSaved?: (next: Saved) => void;
+  hideOrtho?: boolean;
+}
+
+export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
+  lineRef,
+  saved: controlledSaved,
+  onChangeSaved,
+  hideOrtho = false
+}) => {
   const graph = usePipingStore((s) => s.graph);
   const version = usePipingStore((s) => s.version);
   const baseline = useProjectStore((s) => s.baseline);
   const showInsulation = useUiConfigStore((s) => s.showInsulation);
   const insulationThicknessMm = useUiConfigStore((s) => s.insulationThicknessMm);
-  const [saved, setSaved] = useState<Saved>(loadSaved);
+  const [internalSaved, setInternalSaved] = useState<Saved>(loadSaved);
   const [includeLine, setIncludeLine] = useState(true);
   const [splitLine, setSplitLine] = useState(true);
   const [includeSpools, setIncludeSpools] = useState(true);
   const [showRevisionClouds, setShowRevisionClouds] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
 
+  const saved = controlledSaved ?? internalSaved;
+  const setSaved = (next: Saved) => {
+    if (onChangeSaved) onChangeSaved(next);
+    else setInternalSaved(next);
+    saveDrawingPrefs(next);
+  };
+
   useEffect(() => {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(saved));
-    } catch {
-      // sin almacenamiento
-    }
-  }, [saved]);
+    if (!controlledSaved) saveDrawingPrefs(internalSaved);
+  }, [controlledSaved, internalSaved]);
 
   const options: IsoSheetOptions = {
     ...saved,
@@ -126,7 +151,7 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
         value={saved[key]}
         placeholder={placeholder}
         onChange={(e) => setSaved({ ...saved, [key]: e.target.value })}
-        className="h-8 px-2 bg-[#232832] border border-[#434959] rounded text-[11px] text-slate-100 outline-none focus:border-[#0696d7]"
+        className="h-9 px-2 bg-[#232832] border border-[#434959] rounded text-[11px] text-slate-100 outline-none focus:border-[#0696d7]"
       />
     </label>
   );
@@ -139,7 +164,7 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
             key={n.id}
             type="button"
             onClick={() => setSaved({ ...saved, north: n.id })}
-            className={`h-7 px-2 text-[10px] font-mono font-bold ${
+            className={`h-8 px-2 text-[10px] font-mono font-bold ${
               saved.north === n.id ? 'bg-[#0696d7] text-white' : 'bg-[#212631] text-slate-400 hover:text-slate-200'
             }`}
             title="Orientación del Norte isométrico"
@@ -151,7 +176,7 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
       <button
         type="button"
         onClick={() => setSaved({ ...saved, theme: saved.theme === 'plant3d' ? 'mono' : 'plant3d' })}
-        className="h-7 px-2 rounded bg-[#212631] border border-[#343b48] text-[10px] font-bold text-sky-300 hover:border-[#38bdf8]"
+        className="h-8 px-2 rounded bg-[#212631] border border-[#343b48] text-[10px] font-bold text-sky-300 hover:border-[#38bdf8]"
         title="Cambiar estilo visual del plano"
       >
         {saved.theme === 'plant3d' ? 'Plant 3D' : 'B/N'}
@@ -161,144 +186,144 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
 
   return (
     <>
-    <div className="bg-[#252830] border border-emerald-600/60 rounded-lg p-4 shadow-sm">
-      <div className="flex items-center justify-between mb-2">
-        <span className="font-bold text-slate-100">Planos isométricos (PDF)</span>
-        <span className="text-[10px] bg-emerald-600/20 text-emerald-300 font-mono font-bold px-2 py-0.5 rounded border border-emerald-600/40">
-          {sheets.length} HOJAS
-        </span>
-      </div>
-      <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
-        Estilo AutoCAD Plant 3D: cotas con flechas cerradas y total de tramo, símbolos por tipo de válvula, soportes, triángulos de desvío,
-        recuadros de BOM con Sch/Cl, diamantes de corte y Norte rotativo. El plano de cada spool lleva un código QR que lo abre en la app.
-      </p>
+      <div className="bg-[#252830] border border-emerald-600/60 rounded-lg p-4 shadow-sm">
+        <div className="flex items-center justify-between mb-2">
+          <span className="font-bold text-slate-100">Planos isométricos y de spools (PDF / DXF)</span>
+          <span className="text-[10px] bg-emerald-600/20 text-emerald-300 font-mono font-bold px-2 py-0.5 rounded border border-emerald-600/40">
+            {sheets.length} HOJAS
+          </span>
+        </div>
+        <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
+          Estilo AutoCAD Plant 3D: cotas con flechas cerradas y total de tramo, símbolos por tipo de válvula, soportes, triángulos de desvío,
+          recuadros de BOM con Sch/Cl, diamantes de corte y Norte rotativo. El plano de cada spool lleva un código QR que lo abre en la app.
+        </p>
 
-      <div className="grid grid-cols-2 gap-2 mb-2">
-        {field('Proyecto', 'project', 'Obra / cliente')}
-        {field('Dibujó', 'drawnBy', 'Nombre')}
-        {field('Revisión', 'revision')}
-        <label className="flex flex-col gap-0.5">
-          <span className="text-[9px] uppercase font-bold text-slate-400">Hoja</span>
-          <div className="grid grid-cols-2 gap-1">
-            {(['A3', 'A4'] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setSaved({ ...saved, paper: p })}
-                className={`h-8 rounded text-[11px] font-bold border ${
-                  saved.paper === p ? 'bg-[#0696d7] text-white border-[#38bdf8]' : 'bg-[#232832] text-slate-400 border-[#343b48]'
-                }`}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-        </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-[9px] uppercase font-bold text-slate-400">Estilo</span>
-          <div className="grid grid-cols-2 gap-1">
-            {(
-              [
-                ['plant3d', 'Plant 3D'],
-                ['mono', 'B/N']
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setSaved({ ...saved, theme: id })}
-                className={`h-8 rounded text-[11px] font-bold border ${
-                  saved.theme === id ? 'bg-[#0696d7] text-white border-[#38bdf8]' : 'bg-[#232832] text-slate-400 border-[#343b48]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-[9px] uppercase font-bold text-slate-400">Norte isométrico</span>
-          <div className="grid grid-cols-4 gap-1">
-            {NORTH_OPTS.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => setSaved({ ...saved, north: n.id })}
-                className={`h-8 rounded text-[10px] font-mono font-bold border ${
-                  saved.north === n.id ? 'bg-[#0696d7] text-white border-[#38bdf8]' : 'bg-[#232832] text-slate-400 border-[#343b48]'
-                }`}
-              >
-                {n.label}
-              </button>
-            ))}
-          </div>
-        </label>
-      </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 mb-3 text-[11px] text-slate-300">
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={includeLine} onChange={(e) => setIncludeLine(e.target.checked)} className="accent-[#0696d7]" />
-          Línea completa
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={includeSpools} onChange={(e) => setIncludeSpools(e.target.checked)} className="accent-[#0696d7]" />
-          Un plano por spool
-        </label>
-        <label className="flex items-center gap-1.5" title="Si la línea tiene muchas piezas se reparte en varias hojas para que se lea">
-          <input type="checkbox" checked={splitLine} disabled={!includeLine} onChange={(e) => setSplitLine(e.target.checked)} className="accent-[#0696d7]" />
-          Repartir líneas largas
-        </label>
-        <label className="flex items-center gap-1.5" title="Dibuja nubes y triángulos de revisión donde haya cambios respecto de la línea base">
-          <input
-            type="checkbox"
-            checked={showRevisionClouds}
-            disabled={!baseline}
-            onChange={(e) => setShowRevisionClouds(e.target.checked)}
-            className="accent-pink-500"
-          />
-          Nubes de revisión vs. base
-        </label>
-        <button
-          type="button"
-          onClick={() => {
-            void useProjectStore.getState().acceptBaseline();
-          }}
-          className="px-2 py-0.5 rounded bg-[#1c2028] border border-pink-500/40 text-[10px] font-bold text-pink-200 hover:bg-pink-500/15"
-        >
-          {baseline ? 'Actualizar base' : 'Fijar base actual'}
-        </button>
-      </div>
+        <div className="grid grid-cols-2 gap-2 mb-2">
+          {field('Proyecto', 'project', 'Obra / cliente')}
+          {field('Dibujó', 'drawnBy', 'Nombre')}
+          {field('Revisión', 'revision')}
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[9px] uppercase font-bold text-slate-400">Formato hoja</span>
+            <div className="grid grid-cols-4 gap-1">
+              {PAPER_OPTS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setSaved({ ...saved, paper: p })}
+                  className={`h-9 rounded text-[11px] font-bold border ${
+                    saved.paper === p ? 'bg-[#0696d7] text-white border-[#38bdf8]' : 'bg-[#232832] text-slate-400 border-[#343b48]'
+                  }`}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[9px] uppercase font-bold text-slate-400">Estilo</span>
+            <div className="grid grid-cols-2 gap-1">
+              {(
+                [
+                  ['plant3d', 'Plant 3D'],
+                  ['mono', 'B/N']
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSaved({ ...saved, theme: id })}
+                  className={`h-9 rounded text-[11px] font-bold border ${
+                    saved.theme === id ? 'bg-[#0696d7] text-white border-[#38bdf8]' : 'bg-[#232832] text-slate-400 border-[#343b48]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[9px] uppercase font-bold text-slate-400">Norte isométrico</span>
+            <div className="grid grid-cols-4 gap-1">
+              {NORTH_OPTS.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => setSaved({ ...saved, north: n.id })}
+                  className={`h-9 rounded text-[10px] font-mono font-bold border ${
+                    saved.north === n.id ? 'bg-[#0696d7] text-white border-[#38bdf8]' : 'bg-[#232832] text-slate-400 border-[#343b48]'
+                  }`}
+                >
+                  {n.label}
+                </button>
+              ))}
+            </div>
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5 mb-3 text-[11px] text-slate-300">
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={includeLine} onChange={(e) => setIncludeLine(e.target.checked)} className="accent-[#0696d7]" />
+            Línea completa
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={includeSpools} onChange={(e) => setIncludeSpools(e.target.checked)} className="accent-[#0696d7]" />
+            Un plano por spool
+          </label>
+          <label className="flex items-center gap-1.5" title="Si la línea tiene muchas piezas se reparte en varias hojas para que se lea">
+            <input type="checkbox" checked={splitLine} disabled={!includeLine} onChange={(e) => setSplitLine(e.target.checked)} className="accent-[#0696d7]" />
+            Repartir líneas largas
+          </label>
+          <label className="flex items-center gap-1.5" title="Dibuja nubes y triángulos de revisión donde haya cambios respecto de la línea base">
+            <input
+              type="checkbox"
+              checked={showRevisionClouds}
+              disabled={!baseline}
+              onChange={(e) => setShowRevisionClouds(e.target.checked)}
+              className="accent-pink-500"
+            />
+            Nubes de revisión vs. base
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              void useProjectStore.getState().acceptBaseline();
+            }}
+            className="px-2 py-0.5 rounded bg-[#1c2028] border border-pink-500/40 text-[10px] font-bold text-pink-200 hover:bg-pink-500/15"
+          >
+            {baseline ? 'Actualizar base' : 'Fijar base actual'}
+          </button>
+        </div>
 
-      <SheetPreview sheets={sheets} onPdf={download} extra={extra} />
+        <SheetPreview sheets={sheets} onPdf={download} onDxf={downloadDxf} extra={extra} />
 
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={download}
-          disabled={!sheets.length}
-          className="flex-1 h-10 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs disabled:opacity-50"
-        >
-          ⬇ DESCARGAR PDF
-        </button>
-        <button
-          type="button"
-          onClick={downloadDxf}
-          disabled={!sheets.length}
-          className="h-10 px-3 rounded bg-amber-600/25 border border-amber-500/60 text-amber-200 font-bold text-[11px] hover:bg-amber-600/35 disabled:opacity-50"
-        >
-          Descargar DXF
-        </button>
-        <button
-          type="button"
-          onClick={share}
-          disabled={!sheets.length}
-          className="h-10 px-3 rounded bg-[#181a20] border border-[#434959] text-slate-200 font-bold text-[11px] disabled:opacity-50"
-        >
-          {msg ? '✓' : 'Compartir'}
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={download}
+            disabled={!sheets.length}
+            className="flex-1 h-10 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs disabled:opacity-50"
+          >
+            ⬇ DESCARGAR PDF
+          </button>
+          <button
+            type="button"
+            onClick={downloadDxf}
+            disabled={!sheets.length}
+            className="h-10 px-3 rounded bg-amber-600/25 border border-amber-500/60 text-amber-200 font-bold text-[11px] hover:bg-amber-600/35 disabled:opacity-50"
+          >
+            Descargar DXF
+          </button>
+          <button
+            type="button"
+            onClick={share}
+            disabled={!sheets.length}
+            className="h-10 px-3 rounded bg-[#181a20] border border-[#434959] text-slate-200 font-bold text-[11px] disabled:opacity-50"
+          >
+            {msg ? '✓' : 'Compartir'}
+          </button>
+        </div>
+        {msg && <p className="text-[10px] text-amber-300 mt-1">{msg}</p>}
       </div>
-      {msg && <p className="text-[10px] text-amber-300 mt-1">{msg}</p>}
-    </div>
-    <OrthoSection saved={saved} fileBase={lineRef || graph.activeLineNumber} />
+      {!hideOrtho && <OrthoSection saved={saved} onChangeSaved={setSaved} fileBase={lineRef || graph.activeLineNumber} />}
     </>
   );
 };

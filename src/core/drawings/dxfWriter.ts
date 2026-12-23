@@ -1,5 +1,5 @@
 import { pdfSafeText } from './pdfWriter';
-import { Layer, Sheet } from './sheet';
+import { Layer, Pt, Sheet } from './sheet';
 
 export interface DxfWriterOptions {
   /** Separación horizontal entre hojas en mm (por defecto 30) */
@@ -22,12 +22,142 @@ const DXF_LAYERS: Array<{ name: Exclude<Layer, 'MASK'>; color: number }> = [
   { name: 'REVISION', color: 6 }
 ];
 
+const MODEL_LAYERS = new Set<Layer>(['PIPE', 'SYMBOL', 'SUPPORT', 'HATCH', 'FADED', 'WELD']);
+const MASK_EDGE_EPS = 0.015;
+
+interface MaskPoly {
+  idx: number;
+  pts: Pt[];
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
 const n = (v: number) => v.toFixed(3);
+
+function pointToSegmentDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-12) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function pointInPolygon(px: number, py: number, pts: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0];
+    const yi = pts[i][1];
+    const xj = pts[j][0];
+    const yj = pts[j][1];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-18) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function isStrictlyInsideMask(px: number, py: number, pts: Pt[]): boolean {
+  if (!pointInPolygon(px, py, pts)) return false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    if (pointToSegmentDist(px, py, pts[j][0], pts[j][1], pts[i][0], pts[i][1]) <= MASK_EDGE_EPS) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function segmentIntersectionT(a: Pt, b: Pt, c: Pt, d: Pt): number | null {
+  const rx = b[0] - a[0];
+  const ry = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sy = d[1] - c[1];
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-10) return null;
+  const qpx = c[0] - a[0];
+  const qpy = c[1] - a[1];
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * ry - qpy * rx) / denom;
+  if (t > 1e-6 && t < 1 - 1e-6 && u >= -1e-6 && u <= 1 + 1e-6) return t;
+  return null;
+}
+
+function aabbOverlap(a: Pt, b: Pt, mask: MaskPoly): boolean {
+  const minX = Math.min(a[0], b[0]);
+  const maxX = Math.max(a[0], b[0]);
+  const minY = Math.min(a[1], b[1]);
+  const maxY = Math.max(a[1], b[1]);
+  return maxX >= mask.minX && minX <= mask.maxX && maxY >= mask.minY && minY <= mask.maxY;
+}
+
+function clipSegmentAgainstMask(a: Pt, b: Pt, mask: MaskPoly): { segs: [Pt, Pt][]; clipped: boolean } {
+  if (!aabbOverlap(a, b, mask)) return { segs: [[a, b]], clipped: false };
+  const pts = mask.pts;
+  const ts: number[] = [0, 1];
+  for (let i = 0; i < pts.length; i++) {
+    const t = segmentIntersectionT(a, b, pts[i], pts[(i + 1) % pts.length]);
+    if (t !== null) ts.push(t);
+  }
+  ts.sort((p, q) => p - q);
+  const uniq: number[] = [ts[0]];
+  for (let i = 1; i < ts.length; i++) {
+    if (ts[i] - uniq[uniq.length - 1] > 1e-5) uniq.push(ts[i]);
+  }
+
+  const kept: [number, number][] = [];
+  let clipped = false;
+  for (let i = 0; i + 1 < uniq.length; i++) {
+    const t0 = uniq[i];
+    const t1 = uniq[i + 1];
+    const tm = (t0 + t1) / 2;
+    const mx = a[0] + (b[0] - a[0]) * tm;
+    const my = a[1] + (b[1] - a[1]) * tm;
+    if (isStrictlyInsideMask(mx, my, pts)) {
+      clipped = true;
+      continue;
+    }
+    if (kept.length && Math.abs(kept[kept.length - 1][1] - t0) < 1e-5) {
+      kept[kept.length - 1][1] = t1;
+    } else {
+      kept.push([t0, t1]);
+    }
+  }
+  if (!clipped) return { segs: [[a, b]], clipped: false };
+
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const segs: [Pt, Pt][] = [];
+  for (const [t0, t1] of kept) {
+    const p0: Pt = [a[0] + dx * t0, a[1] + dy * t0];
+    const p1: Pt = [a[0] + dx * t1, a[1] + dy * t1];
+    if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.02) segs.push([p0, p1]);
+  }
+  return { segs, clipped: true };
+}
+
+function clipSegmentAgainstMasks(a: Pt, b: Pt, primIdx: number, masks: MaskPoly[]): { segs: [Pt, Pt][]; clipped: boolean } {
+  let current: [Pt, Pt][] = [[a, b]];
+  let anyClipped = false;
+  for (const mask of masks) {
+    if (mask.idx <= primIdx || !current.length) continue;
+    const next: [Pt, Pt][] = [];
+    for (const [pa, pb] of current) {
+      const res = clipSegmentAgainstMask(pa, pb, mask);
+      if (res.clipped) anyClipped = true;
+      next.push(...res.segs);
+    }
+    current = next;
+  }
+  return { segs: current, clipped: anyClipped };
+}
 
 /**
  * Exporta una o varias hojas (`Sheet`) de planos ortogonales o isométricos a DXF R12 ASCII (`AC1009`).
- * Respeta las 13 capas técnicas visibles, omite máscaras blancas e imágenes embebidas y acomoda
- * múltiples hojas lado a lado en +X (unidades en mm, `$INSUNITS = 4`).
+ * Respeta las 13 capas técnicas visibles, recorta en 2D las líneas ocultas tapadas por máscaras `MASK`
+ * posteriores (caños, codos, válvulas y equipos delanteros), omite la capa `MASK` e imágenes embebidas
+ * y acomoda múltiples hojas lado a lado en +X (unidades en mm, `$INSUNITS = 4`).
  */
 export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): string {
   const gap = options.sheetGapMm ?? 30;
@@ -96,30 +226,74 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
   // 3. ENTITIES
   out.push('0', 'SECTION', '2', 'ENTITIES');
 
+  const emitLine = (layer: Layer, a: Pt, b: Pt, xOff: number, dash?: boolean) => {
+    out.push(
+      '0', 'LINE',
+      '8', layer,
+      ...(dash ? ['6', 'DASHED'] : []),
+      '10', n(a[0] + xOff),
+      '20', n(a[1]),
+      '30', '0.0',
+      '11', n(b[0] + xOff),
+      '21', n(b[1]),
+      '31', '0.0'
+    );
+  };
+
   let xOff = 0;
   for (const sheet of sheets) {
-    for (const p of sheet.prims) {
-      if (p.layer === 'MASK' || p.k === 'image') continue;
+    // Índice de polígonos de máscara para eliminación real de líneas ocultas 2D
+    const masks: MaskPoly[] = [];
+    sheet.prims.forEach((p, idx) => {
+      if (p.k === 'poly' && p.layer === 'MASK' && p.fill && p.pts.length >= 3) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const [px, py] of p.pts) {
+          if (px < minX) minX = px;
+          if (py < minY) minY = py;
+          if (px > maxX) maxX = px;
+          if (py > maxY) maxY = py;
+        }
+        masks.push({ idx, pts: p.pts, minX, minY, maxX, maxY });
+      }
+    });
+
+    sheet.prims.forEach((p, primIdx) => {
+      if (p.layer === 'MASK' || p.k === 'image') return;
 
       if (p.k === 'line') {
-        out.push(
-          '0', 'LINE',
-          '8', p.layer,
-          ...(p.dash ? ['6', 'DASHED'] : []),
-          '10', n(p.a[0] + xOff),
-          '20', n(p.a[1]),
-          '30', '0.0',
-          '11', n(p.b[0] + xOff),
-          '21', n(p.b[1]),
-          '31', '0.0'
-        );
+        if (MODEL_LAYERS.has(p.layer) && masks.length) {
+          const { segs } = clipSegmentAgainstMasks(p.a, p.b, primIdx, masks);
+          for (const [sa, sb] of segs) emitLine(p.layer, sa, sb, xOff, p.dash);
+        } else {
+          emitLine(p.layer, p.a, p.b, xOff, p.dash);
+        }
       } else if (p.k === 'poly') {
-        if (p.pts.length < 2) continue;
+        if (p.pts.length < 2) return;
+        const closed = p.closed || !!p.fill;
+        if (MODEL_LAYERS.has(p.layer) && masks.length) {
+          const edgeCount = closed ? p.pts.length : p.pts.length - 1;
+          const visibleEdges: [Pt, Pt][] = [];
+          let anyClipped = false;
+          for (let i = 0; i < edgeCount; i++) {
+            const a = p.pts[i];
+            const b = p.pts[(i + 1) % p.pts.length];
+            const res = clipSegmentAgainstMasks(a, b, primIdx, masks);
+            if (res.clipped) anyClipped = true;
+            visibleEdges.push(...res.segs);
+          }
+          if (anyClipped) {
+            for (const [sa, sb] of visibleEdges) emitLine(p.layer, sa, sb, xOff);
+            return;
+          }
+        }
         out.push(
           '0', 'POLYLINE',
           '8', p.layer,
           '66', '1',
-          '70', p.closed ? '1' : '0'
+          '70', closed ? '1' : '0'
         );
         for (const [px, py] of p.pts) {
           out.push(
@@ -142,7 +316,7 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
         );
       } else if (p.k === 'text') {
         const safe = pdfSafeText(p.s).replace(/[\r\n]+/g, ' ');
-        if (!safe) continue;
+        if (!safe) return;
         const x = n(p.p[0] + xOff);
         const y = n(p.p[1]);
         const aligned = p.align === 'c' || p.align === 'r';
@@ -165,7 +339,7 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
             : [])
         );
       }
-    }
+    });
     xOff += sheet.width + gap;
   }
 

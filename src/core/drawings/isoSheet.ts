@@ -78,7 +78,7 @@ function makeIso(north: IsoNorth): (v: THREE.Vector3) => Pt {
 }
 
 /** Piezas por hoja de línea antes de partirla en dos o más */
-const MAX_PIECES: Record<PaperSize, number> = { A3: 20, A4: 12 };
+const MAX_PIECES: Record<PaperSize, number> = { A1: 42, A2: 30, A3: 20, A4: 12 };
 
 /**
  * Parte una línea larga en hojas de piezas seguidas. Corta entre spools, nunca adentro de uno.
@@ -224,7 +224,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const iso = makeIso(north);
   const W = paper.width;
   const H = paper.height;
-  const rightW = options.paper === 'A4' ? 110 : 148;
+  const rightW = options.paper === 'A4' ? 110 : options.paper === 'A2' ? 165 : options.paper === 'A1' ? 185 : 148;
   const area: DrawArea = { x0: MARGIN + 3, y0: MARGIN + 3, x1: W - MARGIN - rightW - 3, y1: H - MARGIN - 3 };
   const b = new SheetBuilder(W, H, area);
 
