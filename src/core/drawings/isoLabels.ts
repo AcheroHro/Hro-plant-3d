@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { Spool } from '../spools/spoolEngine';
-import { Component } from '../../types/piping';
+import { Component, NozzleConnectionInfo } from '../../types/piping';
 import { fmtNd } from './isoTables';
 import { filledArrow } from './isoSymbols';
 import { Obb, add, len, mul, norm, obb, perp, sub } from './paperGeometry';
@@ -91,6 +91,15 @@ export function drawOpenEndCallout(b: SheetBuilder, p: Pt, v: THREE.Vector3) {
 /** La línea sigue en otra hoja */
 export function drawContinuation(b: SheetBuilder, p: Pt, v: THREE.Vector3, sheetName: string) {
   drawBlockCallout(b, p, [`CONTINÚA EN ${sheetName.toUpperCase()}`, ...coords(v)]);
+}
+
+/** La línea conecta a la boquilla de un equipo de proceso */
+export function drawEquipmentContinuation(b: SheetBuilder, p: Pt, v: THREE.Vector3, nc: NozzleConnectionInfo) {
+  drawBlockCallout(b, p, [
+    `CONT. EN ${nc.equipmentTag} · ${nc.nozzleTag}`,
+    ...(nc.pressureClass ? [`BRIDA ${nc.pressureClass}#`] : []),
+    ...coords(v)
+  ]);
 }
 
 /** Etiqueta suelta cerca de un punto (número de soldadura, tag de soporte) */

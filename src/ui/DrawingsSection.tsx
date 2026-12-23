@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { usePipingStore } from '../store/usePipingStore';
+import { useProjectStore } from '../store/useProjectStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { buildIsoSheets, IsoNorth, IsoSheetOptions } from '../core/drawings/isoSheet';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
+import { sheetsToDxf } from '../core/drawings/dxfWriter';
 import { IsoTheme, PaperSize } from '../core/drawings/sheet';
 import { OrthoSection } from './OrthoSection';
 import { SheetPreview } from './SheetPreview';
-import { downloadBytes, shareBytes } from '../utils/fileDownloader';
+import { downloadBytes, downloadFile, shareBytes } from '../utils/fileDownloader';
 
 const STORE_KEY = 'achero.drawing';
 
@@ -61,12 +63,14 @@ const NORTH_OPTS: { id: IsoNorth; label: string }[] = [
 export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
   const graph = usePipingStore((s) => s.graph);
   const version = usePipingStore((s) => s.version);
+  const baseline = useProjectStore((s) => s.baseline);
   const showInsulation = useUiConfigStore((s) => s.showInsulation);
   const insulationThicknessMm = useUiConfigStore((s) => s.insulationThicknessMm);
   const [saved, setSaved] = useState<Saved>(loadSaved);
   const [includeLine, setIncludeLine] = useState(true);
   const [splitLine, setSplitLine] = useState(true);
   const [includeSpools, setIncludeSpools] = useState(true);
+  const [showRevisionClouds, setShowRevisionClouds] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,20 +87,28 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
     qrOrigin: window.location.origin,
     insulationMm: showInsulation ? insulationThicknessMm : 0,
     includeLine,
-    spoolIds: includeSpools ? undefined : []
+    spoolIds: includeSpools ? undefined : [],
+    baseline,
+    showRevisionClouds
   };
   const sheets = useMemo(
     () => (graph.components.size ? buildIsoSheets(graph, options) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph, version, saved, includeLine, splitLine, includeSpools, showInsulation, insulationThicknessMm]
+    [graph, version, saved, includeLine, splitLine, includeSpools, showInsulation, insulationThicknessMm, baseline, showRevisionClouds]
   );
   const base = `ISO_${lineRef || graph.activeLineNumber}`;
 
   const pdfBytes = () => sheetsToPdf(sheets, { title: base, author: saved.drawnBy || 'Achero Plant 3D' });
-  const fileName = `${base.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+  const safeBase = base.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const fileName = `${safeBase}.pdf`;
+  const dxfFileName = `${safeBase}.dxf`;
   const download = () => {
     downloadBytes(fileName, pdfBytes(), 'application/pdf');
     usePipingStore.setState({ statusMessage: `Planos PDF exportados: ${fileName} (${sheets.length} hojas).` });
+  };
+  const downloadDxf = () => {
+    downloadFile(dxfFileName, sheetsToDxf(sheets), 'application/dxf');
+    usePipingStore.setState({ statusMessage: `Planos DXF exportados: ${dxfFileName} (${sheets.length} hojas).` });
   };
   const share = async () => {
     const ok = await shareBytes(fileName, pdfBytes(), 'application/pdf', base);
@@ -235,6 +247,25 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
           <input type="checkbox" checked={splitLine} disabled={!includeLine} onChange={(e) => setSplitLine(e.target.checked)} className="accent-[#0696d7]" />
           Repartir líneas largas
         </label>
+        <label className="flex items-center gap-1.5" title="Dibuja nubes y triángulos de revisión donde haya cambios respecto de la línea base">
+          <input
+            type="checkbox"
+            checked={showRevisionClouds}
+            disabled={!baseline}
+            onChange={(e) => setShowRevisionClouds(e.target.checked)}
+            className="accent-pink-500"
+          />
+          Nubes de revisión vs. base
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            void useProjectStore.getState().acceptBaseline();
+          }}
+          className="px-2 py-0.5 rounded bg-[#1c2028] border border-pink-500/40 text-[10px] font-bold text-pink-200 hover:bg-pink-500/15"
+        >
+          {baseline ? 'Actualizar base' : 'Fijar base actual'}
+        </button>
       </div>
 
       <SheetPreview sheets={sheets} onPdf={download} extra={extra} />
@@ -247,6 +278,14 @@ export const DrawingsSection: React.FC<{ lineRef: string }> = ({ lineRef }) => {
           className="flex-1 h-10 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs disabled:opacity-50"
         >
           ⬇ DESCARGAR PDF
+        </button>
+        <button
+          type="button"
+          onClick={downloadDxf}
+          disabled={!sheets.length}
+          className="h-10 px-3 rounded bg-amber-600/25 border border-amber-500/60 text-amber-200 font-bold text-[11px] hover:bg-amber-600/35 disabled:opacity-50"
+        >
+          Descargar DXF
         </button>
         <button
           type="button"

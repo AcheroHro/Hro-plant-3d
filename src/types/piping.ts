@@ -104,6 +104,17 @@ export interface PcfGraphInfo {
 }
 
 /**
+ * Vínculo topológico de un puerto abulonado/conectado a la boquilla de un equipo de proceso
+ */
+export interface NozzleConnectionInfo {
+  equipmentId: string;
+  equipmentTag: string;
+  nozzleId: string;
+  nozzleTag: string;
+  pressureClass?: string;
+}
+
+/**
  * Representación de un puerto de conexión polar de un componente
  */
 export interface Port {
@@ -133,6 +144,8 @@ export interface Port {
   pressureClass?: string;
   /** Si el puerto está conectado a una junta */
   connectedJointId?: string;
+  /** Si el puerto está conectado a una boquilla de equipo */
+  nozzleConnection?: NozzleConnectionInfo;
 }
 
 /**
@@ -377,6 +390,7 @@ export interface SerializedPort {
   plantEndType?: string;
   pressureClass?: string;
   connectedJointId?: string;
+  nozzleConnection?: NozzleConnectionInfo;
 }
 
 export interface SerializedComponent {

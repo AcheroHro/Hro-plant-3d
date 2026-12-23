@@ -19,7 +19,9 @@ export type Layer =
   | 'TABLE_TEXT'
   | 'FADED'
   /** Relleno blanco: lo que está adelante tapa a lo de atrás */
-  | 'MASK';
+  | 'MASK'
+  /** Nubes y triángulos de revisión contra línea base */
+  | 'REVISION';
 
 /** Estilo visual de la hoja: colores clásicos de AutoCAD Plant 3D / Isogen o blanco y negro */
 export type IsoTheme = 'plant3d' | 'mono';
@@ -63,7 +65,8 @@ export const PLANT3D_COLORS: Record<Layer, [number, number, number]> = {
   TABLE: [0.06, 0.2, 0.65],
   TABLE_TEXT: [0.04, 0.36, 0.58],
   FADED: [0.62, 0.65, 0.7],
-  MASK: [1, 1, 1]
+  MASK: [1, 1, 1],
+  REVISION: [0.82, 0.08, 0.42]
 };
 
 /** Paleta monocroma de alto contraste para impresión B/N en taller */
@@ -80,7 +83,8 @@ export const MONO_COLORS: Record<Layer, [number, number, number]> = {
   TABLE: [0, 0, 0],
   TABLE_TEXT: [0, 0, 0],
   FADED: [0.62, 0.62, 0.62],
-  MASK: [1, 1, 1]
+  MASK: [1, 1, 1],
+  REVISION: [0.1, 0.1, 0.1]
 };
 
 /** Color por defecto de cada capa (compatibilidad con informes y vistas previas) */

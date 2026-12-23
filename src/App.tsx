@@ -9,6 +9,8 @@ import { PropertiesInspector } from './ui/PropertiesInspector';
 import { PwaBanner } from './ui/PwaBanner';
 import { ContextDock } from './ui/ContextDock';
 import { SupportEditor } from './ui/SupportEditor';
+import { EquipmentEditor } from './ui/EquipmentEditor';
+import { StructureEditor } from './ui/StructureEditor';
 import { PieceMenu } from './ui/PieceMenu';
 import { MultiSelectBar } from './ui/MultiSelectBar';
 import { SupportPicker, SupportPlacingBar } from './ui/SupportPicker';
@@ -34,6 +36,7 @@ const ProjectsModal = lazy(() => import('./ui/ProjectsModal').then((m) => ({ def
 const PcfImportModal = lazy(() => import('./ui/PcfImportModal').then((m) => ({ default: m.PcfImportModal })));
 const RevisionModal = lazy(() => import('./ui/RevisionModal').then((m) => ({ default: m.RevisionModal })));
 const FieldModal = lazy(() => import('./ui/FieldModal').then((m) => ({ default: m.FieldModal })));
+const QrScannerModal = lazy(() => import('./ui/QrScannerModal').then((m) => ({ default: m.QrScannerModal })));
 const HelpSheet = lazy(() => import('./ui/HelpSheet').then((m) => ({ default: m.HelpSheet })));
 
 export default function App() {
@@ -45,6 +48,7 @@ export default function App() {
   const isToolPaletteOpen = usePipingStore((s) => s.isToolPaletteOpen);
   const isProjectsOpen = useProjectStore((s) => s.isProjectsOpen);
   const isFieldOpen = useProjectStore((s) => s.isFieldOpen);
+  const isQrScannerOpen = useProjectStore((s) => s.isQrScannerOpen);
   const pcfPending = useProjectStore((s) => s.pendingPcfImport);
   const revisionOpen = useRevisionStore((s) => s.isOpen && s.next !== null);
   const helpOpen = useUiConfigStore((s) => s.helpOpen);
@@ -106,6 +110,8 @@ export default function App() {
       {/* Teléfono: barra de pestañas que abre un panel a la vez */}
       <ContextDock />
       <SupportEditor />
+      <EquipmentEditor />
+      <StructureEditor />
 
       {/* Edición con gestos: menú de la pieza apretada y barra de selección múltiple */}
       <PieceMenu />
@@ -143,6 +149,9 @@ export default function App() {
       </LazyModal>
       <LazyModal open={isFieldOpen} onFail={() => useProjectStore.setState({ isFieldOpen: false })}>
         <FieldModal />
+      </LazyModal>
+      <LazyModal open={isQrScannerOpen} onFail={() => useProjectStore.getState().setQrScannerOpen(false)}>
+        <QrScannerModal />
       </LazyModal>
       <LazyModal open={isExportOpen} onFail={() => usePipingStore.setState({ isExportOpen: false })}>
         <ExportModal isOpen={isExportOpen} onClose={toggleExport} />

@@ -18,7 +18,8 @@ const TEXT_OVER: Partial<Record<Layer, number>> = {
   DIM: 85,
   TEXT: 45,
   FADED: 14,
-  HATCH: 5
+  HATCH: 5,
+  REVISION: 40
 };
 /** Cuánto molesta una línea (guía o cota) que cruza cada capa */
 const LINE_OVER: Partial<Record<Layer, number>> = {
@@ -30,7 +31,8 @@ const LINE_OVER: Partial<Record<Layer, number>> = {
   DIM: 3,
   TEXT: 5,
   FADED: 1,
-  HATCH: 0.5
+  HATCH: 0.5,
+  REVISION: 4
 };
 /** Texto sobre texto: solo si no queda ningún otro lugar */
 const TEXT_ON_TEXT = 2000;

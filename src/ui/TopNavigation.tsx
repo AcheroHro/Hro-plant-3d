@@ -3,7 +3,7 @@ import { usePipingStore } from '../store/usePipingStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { quickExportPcf, shareOrExportPcf } from './pcfExport';
-import { Redo2, SlidersHorizontal, Undo2 } from 'lucide-react';
+import { Camera, ClipboardCheck, QrCode, Redo2, SlidersHorizontal, Undo2 } from 'lucide-react';
 import { MobileSheet } from './MobileSheet';
 import {
   ActionIcon,
@@ -52,8 +52,10 @@ export const TopNavigation: React.FC = () => {
   const toggleField = useProjectStore((s) => s.toggleField);
   const importFiles = useProjectStore((s) => s.importFiles);
   const noteCount = useProjectStore((s) => s.notes.length);
+  const qaView = useProjectStore((s) => s.qaView);
 
   const palettes = useUiConfigStore((s) => s.palettes);
+  const arMode = useUiConfigStore((s) => s.arMode);
   const togglePaletteOpen = useUiConfigStore((s) => s.togglePaletteOpen);
   const togglePaletteCollapsed = useUiConfigStore((s) => s.togglePaletteCollapsed);
   const resetWorkspaceLayout = useUiConfigStore((s) => s.resetWorkspaceLayout);
@@ -159,7 +161,15 @@ export const TopNavigation: React.FC = () => {
   // Teléfono: arriba Archivo (proyecto, spec y todo lo que entra o sale de la app), deshacer y
   // Vistas. Lo que se hace sobre el modelo está en la barra de abajo, según lo que esté elegido.
   if (phone) {
-    type FileAction = { label: string; hint: string; Icon: ActionIcon; onClick: () => void; tone?: string; disabled?: boolean; keepOpen?: boolean };
+    type FileAction = {
+      label: string;
+      hint: string;
+      Icon: ActionIcon | React.ComponentType<{ size?: number; className?: string }>;
+      onClick: () => void;
+      tone?: string;
+      disabled?: boolean;
+      keepOpen?: boolean;
+    };
     const groups: { title: string; items: FileAction[] }[] = [
       {
         title: 'Traer',
@@ -167,6 +177,32 @@ export const TopNavigation: React.FC = () => {
           { label: 'Proyectos', hint: projectName, Icon: IconProyecto, onClick: toggleProjects },
           { label: 'Abrir PCF', hint: 'Desde Plant 3D', Icon: IconAbrirPcf, onClick: () => pcfInputRef.current?.click(), tone: 'text-amber-300' },
           { label: 'Cargar spec', hint: '.pspc y .pspx', Icon: IconSpec, onClick: () => fileInputRef.current?.click() }
+        ]
+      },
+      {
+        title: 'Obra / AR',
+        items: [
+          {
+            label: 'Escanear QR',
+            hint: 'Spool y QA',
+            Icon: QrCode,
+            onClick: () => useProjectStore.getState().setQrScannerOpen(true),
+            tone: 'text-sky-300'
+          },
+          {
+            label: 'Avance QA 3D',
+            hint: qaView ? 'Activo en 3D' : 'Colorear spools',
+            Icon: ClipboardCheck,
+            onClick: () => useProjectStore.getState().toggleQaView(),
+            tone: qaView ? 'text-emerald-300' : 'text-slate-200'
+          },
+          {
+            label: 'Cámara AR',
+            hint: arMode ? 'Salir de AR' : 'Superponer 3D',
+            Icon: Camera,
+            onClick: () => useUiConfigStore.getState().toggleArMode(),
+            tone: arMode ? 'text-cyan-300' : 'text-slate-200'
+          }
         ]
       },
       {
@@ -515,6 +551,43 @@ export const TopNavigation: React.FC = () => {
             title="Cambios respecto del PCF de Plant, notas con fotos e informe de campo"
           >
             Campo{noteCount ? ` · ${noteCount}` : ""}
+          </button>
+          <button
+            type="button"
+            onClick={() => useProjectStore.getState().setQrScannerOpen(true)}
+            className="h-9 px-2 rounded bg-[#0696d7]/20 border border-[#0696d7]/60 text-[11px] font-bold text-[#38bdf8] hover:bg-[#0696d7]/35 flex items-center gap-1"
+            title="Escanear código QR del plano de spool"
+          >
+            <QrCode size={14} />
+            QR
+          </button>
+          <button
+            type="button"
+            aria-pressed={qaView}
+            onClick={() => useProjectStore.getState().toggleQaView()}
+            className={`h-9 px-2 rounded border text-[11px] font-bold flex items-center gap-1 ${
+              qaView
+                ? 'bg-emerald-600 text-white border-emerald-300'
+                : 'bg-[#161920] border-[#343b48] text-slate-200 hover:border-emerald-500/60'
+            }`}
+            title="Colorear spools por estado QA/QC en el modelo 3D"
+          >
+            <ClipboardCheck size={14} />
+            QA 3D
+          </button>
+          <button
+            type="button"
+            aria-pressed={arMode}
+            onClick={() => useUiConfigStore.getState().toggleArMode()}
+            className={`h-9 px-2 rounded border text-[11px] font-bold flex items-center gap-1 ${
+              arMode
+                ? 'bg-cyan-600 text-white border-cyan-300'
+                : 'bg-[#161920] border-[#343b48] text-slate-200 hover:border-cyan-500/60'
+            }`}
+            title="Modo Cámara / Realidad Aumentada sobre el modelo 3D"
+          >
+            <Camera size={14} />
+            AR
           </button>
           {/* Selector / Editor de Line Number (como Plant 3D Route Pipe) */}
           <div className="flex flex-col bg-[#161920] border border-[#343b48] rounded px-1.5 py-0.5">

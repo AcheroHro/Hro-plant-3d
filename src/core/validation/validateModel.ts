@@ -4,6 +4,7 @@ import { Component } from '../../types/piping';
 import { pieceName } from '../pieceNames';
 import { supportFrame } from '../graph/supportFrame';
 import { supportLabel } from '../supports/supportTypes';
+import { EquipmentRecord, nozzleWorldPose } from '../equipment/equipmentCatalog';
 
 export type IssueSeverity = 'error' | 'warning' | 'info';
 
@@ -24,7 +25,8 @@ export interface ModelIssue {
     | 'JOINT_SPEC'
     | 'VALVE_LENGTH'
     | 'SUPPORT_LOOSE'
-    | 'SUPPORT_BLOCKED';
+    | 'SUPPORT_BLOCKED'
+    | 'NOZZLE_MISALIGNED';
   severity: IssueSeverity;
   title: string;
   detail: string;
@@ -46,6 +48,8 @@ export interface ValidateOptions {
    * queda como pieza provisoria (placeholder) si el proyecto no la tiene. Sin dato, no se revisa.
    */
   knownSpecs?: string[];
+  /** Equipos del proyecto para validar alineación de puertos conectados a boquillas */
+  equipment?: EquipmentRecord[];
 }
 
 /** Juntas y bulones acompañan a la brida: no cuentan para las specs de una unión */
@@ -288,6 +292,40 @@ export function validateModel(graph: PipingGraph, options: ValidateOptions = {})
       componentIds: [host.id],
       supportId: mark.id
     });
+  }
+
+  if (options.equipment) {
+    for (const port of graph.ports.values()) {
+      const nc = port.nozzleConnection;
+      if (!nc) continue;
+      const eq = options.equipment.find((e) => e.id === nc.equipmentId || e.tag === nc.equipmentTag);
+      const nozzle = eq?.nozzles.find((n) => n.id === nc.nozzleId || n.tag === nc.nozzleTag);
+      if (!eq || !nozzle) {
+        issues.push({
+          code: 'NOZZLE_MISALIGNED',
+          severity: 'warning',
+          title: `Boquilla ${nc.equipmentTag} · ${nc.nozzleTag} no encontrada`,
+          detail: 'El equipo o la boquilla conectados fueron eliminados. Revisá el extremo de la línea.',
+          componentIds: [port.componentId]
+        });
+        continue;
+      }
+      const pose = nozzleWorldPose(eq, nozzle);
+      const comp = graph.components.get(port.componentId);
+      const gap = isFaceEnd(port) ? comp?.parameters.gasketThicknessMm ?? 0 : 0;
+      const expectedPos = pose.position.clone().addScaledVector(pose.direction, gap);
+      const dist = port.position.distanceTo(expectedPos);
+      const dot = port.direction.dot(pose.direction);
+      if (dist > 5 || dot > -0.985) {
+        issues.push({
+          code: 'NOZZLE_MISALIGNED',
+          severity: 'warning',
+          title: `Conexión desalineada con ${eq.tag} · ${nozzle.tag}`,
+          detail: `La boca quedó a ${dist.toFixed(1)} mm de la cara de la boquilla (el equipo o la cañería se movieron).`,
+          componentIds: [port.componentId]
+        });
+      }
+    }
   }
 
   return issues.sort((x, y) => ORDER[x.severity] - ORDER[y.severity]);

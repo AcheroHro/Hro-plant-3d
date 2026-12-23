@@ -17,16 +17,31 @@ import {
 import { saveGraphToIndexedDb, loadActiveProject, ProjectRecord } from '../persistence/indexedDbStorage';
 import { detectPipingCollisions } from '../viewport/collision/collisionDetector';
 import { calculateElbowPlacement } from '../core/math/elbowSolver';
-import { SerializedGraphState, FieldWeldKind, Component, ComponentType, NippleEndFinish, Port, SpecFitting, SupportMark } from '../types/piping';
+import { SerializedGraphState, FieldWeldKind, Component, ComponentType, NippleEndFinish, NozzleConnectionInfo, Port, SpecFitting, SupportMark } from '../types/piping';
 import { PcfBatchImportResult, PcfImporter } from '../core/importers/PcfImporter';
 import { moveSupportTo } from '../core/graph/supportDimensions';
 import { SUPPORT_SHAPES, supportLabel } from '../core/supports/supportTypes';
-import { numberSupports, placeSupport, reattachSupport, releaseSupportPoint, repeatSupport, setSupportPoint, shapeName, SupportTemplate } from '../core/supports/supportEdit';
+import { autoSnapSupportsToStructure, findStructuralSupportTarget, numberSupports, placeSupport, reattachSupport, releaseSupportPoint, repeatSupport, setSupportPoint, shapeName, SupportTemplate } from '../core/supports/supportEdit';
 import { applyElevation, planElevation } from '../core/graph/elevation';
 import { RoutePlan, planConnectionRoutes } from '../core/routing/connectRoutes';
 import { applySlope, centerlineForElevation, deflect, elbowForBend, planOffset, trimmedTakeOff } from '../core/routing/routeMath';
+import { equipmentWorldBounds } from '../core/equipment/equipmentCatalog';
+import { structureWorldBounds } from '../core/structure/structureCatalog';
+import { registerEquipmentSync, useEquipmentStore } from './useEquipmentStore';
+import { registerStructureSync, useStructureStore } from './useStructureStore';
 
 export type CameraMode = 'INSPECT_MODE' | 'ROUTE_MODE';
+
+export interface ConnectTargetNozzle {
+  equipmentId: string;
+  equipmentTag: string;
+  nozzleId: string;
+  nozzleTag: string;
+  nominalDiameter: number;
+  pressureClass?: string;
+  position: [number, number, number];
+  direction: [number, number, number];
+}
 
 /** Qué se muestra cuando se aísla: una línea por su número, o un tramo conectado */
 export type Isolation = { kind: 'line'; line: string } | { kind: 'run'; ids: string[] };
@@ -120,6 +135,7 @@ export interface PipingState {
   /** Conectar a otra boca: esperando que se toque la boca de destino */
   connectPicking: boolean;
   connectTargetId: string | null;
+  connectTargetNozzle: ConnectTargetNozzle | null;
   /** Recorridos posibles hasta la boca de destino; el elegido se ve en el modelo */
   connectRoutes: RoutePlan[];
   connectIndex: number;
@@ -163,6 +179,10 @@ export interface PipingState {
   moveMulti: (delta: THREE.Vector3, copy: boolean) => void;
   startConnectPicking: () => void;
   pickConnectTarget: (portId: string) => void;
+  pickConnectTargetNozzle: (target: ConnectTargetNozzle) => void;
+  focusEquipment: (equipmentId: string) => void;
+  focusStructure: (structureId: string) => void;
+  autoSnapAllSupports: () => void;
   cycleConnectRoute: (delta: number) => void;
   confirmConnect: () => void;
   setTurnAngle: (deg: number | null) => void;
@@ -178,6 +198,8 @@ export interface PipingState {
   addMeasurePoint: (point: THREE.Vector3) => void;
   /** Caja de corte alrededor de la pieza elegida (o de la boca activa, o de todo el modelo) */
   setSectionAround: (marginMm: number) => void;
+  /** Fija directamente la caja del Cubo Ortho (o null para apagarla) */
+  setSectionBox: (box: SectionBox | null, label?: string) => void;
   /** Corre una cara de la caja de corte */
   nudgeSection: (axis: 0 | 1 | 2, side: 'min' | 'max', deltaMm: number) => void;
   clearSection: () => void;
@@ -263,7 +285,7 @@ export interface PipingState {
   setSnappedPortId: (portId: string | null) => void;
   applyRouting: () => void;
   /** Inicia un tramo de cañería directamente desde una boquilla de equipo */
-  startFromNozzle: (position: THREE.Vector3, direction: THREE.Vector3, nominalDiameter: number, label: string) => void;
+  startFromNozzle: (position: THREE.Vector3, direction: THREE.Vector3, nominalDiameter: number, label: string, nozzleInfo?: NozzleConnectionInfo) => void;
   insertFitting: (
     type: ComponentType,
     options?: {
@@ -518,6 +540,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
     isSpoolsOpen: false,
     connectPicking: false,
     connectTargetId: null,
+    connectTargetNozzle: null,
     connectRoutes: [],
     connectIndex: 0,
     isolation: null,
@@ -631,6 +654,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
       undoSnapshots = [];
       redoSnapshots = [];
+      useEquipmentStore.getState().setSelectedEquipmentId(null);
+      useStructureStore.getState().setSelectedStructureId(null);
       const open = g.getOpenPorts();
       const last = open.length ? open[open.length - 1] : null;
       set({
@@ -638,8 +663,13 @@ export const usePipingStore = create<PipingState>((set, get) => {
         lineNumber: state?.activeLineNumber || g.activeLineNumber || get().lineNumber,
         selectedPortId: last?.id ?? null,
         selectedComponentId: null,
-    selectedSupportId: null,
+        selectedSupportId: null,
         snappedPortId: null,
+        connectPicking: false,
+        connectTargetId: null,
+        connectTargetNozzle: null,
+        connectRoutes: [],
+        connectIndex: 0,
         activeDirection: last ? last.direction.clone().normalize() : new THREE.Vector3(1, 0, 0),
         collidingComponentIds: detectPipingCollisions(g).collidingComponentIds,
         canUndo: false,
@@ -786,6 +816,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const box = new THREE.Box3();
       const comp = selectedComponentId ? graph.components.get(selectedComponentId) : null;
       const port = selectedPortId ? graph.ports.get(selectedPortId) : null;
+      const eqState = useEquipmentStore.getState();
+      const stState = useStructureStore.getState();
+      const selEq = eqState.selectedEquipmentId ? eqState.items.find((e) => e.id === eqState.selectedEquipmentId) : null;
+      const selSt = stState.selectedStructureId ? stState.items.find((s) => s.id === stState.selectedStructureId) : null;
       let around = 'todo el modelo';
       if (comp) {
         for (const p of comp.ports) box.expandByPoint(p.position);
@@ -794,14 +828,33 @@ export const usePipingStore = create<PipingState>((set, get) => {
       } else if (port) {
         box.expandByPoint(port.position);
         around = 'la boca activa';
+      } else if (selEq) {
+        for (const p of equipmentWorldBounds(selEq)) box.expandByPoint(p);
+        around = `el equipo ${selEq.tag}`;
+      } else if (selSt) {
+        for (const p of structureWorldBounds(selSt)) box.expandByPoint(p);
+        around = `la estructura ${selSt.tag}`;
       } else {
         for (const c of graph.components.values()) for (const p of c.ports) box.expandByPoint(p.position);
+        for (const eq of eqState.items) if (eq.visible) for (const p of equipmentWorldBounds(eq)) box.expandByPoint(p);
+        for (const st of stState.items) if (st.visible) for (const p of structureWorldBounds(st)) box.expandByPoint(p);
       }
       if (box.isEmpty()) return set({ statusMessage: 'Caja de corte: no hay modelo para cortar.' });
       box.expandByScalar(Math.max(100, marginMm));
       set({
         sectionBox: { min: box.min.toArray() as [number, number, number], max: box.max.toArray() as [number, number, number] },
-        statusMessage: `Caja de corte a ${Math.round(marginMm)} mm alrededor de ${around}. Lo de afuera no se dibuja.`
+        statusMessage: `Cubo Ortho a ${Math.round(marginMm)} mm alrededor de ${around}.`
+      });
+    },
+
+    setSectionBox: (box, label) => {
+      if (!box) {
+        set({ sectionBox: null, statusMessage: 'Cubo Ortho apagado.' });
+        return;
+      }
+      set({
+        sectionBox: { min: [...box.min], max: [...box.max] },
+        statusMessage: label ? `Cubo Ortho activo: ${label}.` : 'Cubo Ortho aplicado.'
       });
     },
 
@@ -1173,13 +1226,33 @@ export const usePipingStore = create<PipingState>((set, get) => {
         const host = graph.components.get(componentId);
         if (!host) throw new Error('Esa pieza ya no está en el modelo.');
         mark = placeSupport(graph, host, offsetMm, template);
+        if (template.pointZ === undefined) {
+          const target = findStructuralSupportTarget(
+            graph,
+            mark,
+            useEquipmentStore.getState().items,
+            useStructureStore.getState().items
+          );
+          if (target && target.offMm <= 80) {
+            try {
+              setSupportPoint(graph, mark, target.z);
+              return `${shapeName(mark)} ${mark.tag} apoyado automáticamente en ${target.tag} (${target.kindLabel}, EL ${Math.round(target.z)} mm).`;
+            } catch {
+              // No entra en esa cota: queda con altura típica
+            }
+          }
+        }
         return `${shapeName(mark)} ${mark.tag} en EL ${Math.round(mark.position.z)} mm de eje.`;
       });
       if (!ok || !mark) return;
       const placed = mark as SupportMark;
       const placing = get().supportPlacing;
       if (placing) set({ supportPlacing: { ...placing, count: placing.count + 1, lastId: placed.id } });
-      else set({ selectedSupportId: placed.id, selectedComponentId: null });
+      else {
+        if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+        if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
+        set({ selectedSupportId: placed.id, selectedComponentId: null });
+      }
     },
 
     repeatSupport: (supportId, stepMm) => {
@@ -1248,6 +1321,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
     setSelectedSupportId: (supportId) => {
       const mark = supportId ? get().graph.supports.get(supportId) : undefined;
       if (!mark) return set({ selectedSupportId: null });
+      if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+      if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
       set({
         selectedSupportId: mark.id,
         selectedComponentId: null,
@@ -1365,6 +1440,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
         set({ selectedPortId: null });
         return;
       }
+      if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+      if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
       const port = get().graph.ports.get(portId);
       if (port) {
         set({
@@ -1385,13 +1462,15 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
       if (get().selectedSupportId) set({ selectedSupportId: null });
+      if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+      if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
       const comp = get().graph.components.get(compId);
       if (!comp) {
         set({ selectedComponentId: null });
         return;
       }
       // Si el componente tiene algún puerto libre, seleccionarlo automáticamente como puerto activo
-      const openPort = comp.ports.find((p) => !p.connectedJointId);
+      const openPort = comp.ports.find((p) => !p.connectedJointId && !p.nozzleConnection);
       if (openPort) {
         set({
           selectedComponentId: comp.id,
@@ -1411,6 +1490,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
     selectPortAndAlign: (portId) => {
       const port = get().graph.ports.get(portId);
       if (!port) return;
+      if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+      if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
       set({
         selectedPortId: port.id,
         selectedComponentId: port.componentId,
@@ -1784,25 +1865,46 @@ export const usePipingStore = create<PipingState>((set, get) => {
 
     setSnappedPortId: (portId) => set({ snappedPortId: portId }),
 
-    startFromNozzle: (position, direction, nominalDiameter, label) => {
+    startFromNozzle: (position, direction, nominalDiameter, label, nozzleInfo) => {
       const { graph, specReader, specCode } = get();
       if (!specReader) return;
 
       const start = position.clone();
       const dir = direction.clone().normalize();
+      if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+      if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
 
-      // Si ya hay una boca libre pegada a esa boquilla, solo la activamos
-      for (const port of graph.getOpenPorts()) {
-        if (port.position.distanceTo(start) < 25) {
+      // Si ya hay un puerto vinculado o pegado a esa boquilla, continuamos desde la boca libre de ese tramo
+      const existing = graph.findPortAtNozzle(nozzleInfo?.equipmentId, nozzleInfo?.nozzleId, start);
+      if (existing) {
+        if (!existing.connectedJointId && !existing.nozzleConnection) {
           set({
-            selectedPortId: port.id,
-            selectedComponentId: port.componentId,
-            activeDirection: port.direction.clone().normalize(),
-            nominalDiameter: port.nominalDiameter || nominalDiameter,
-            statusMessage: `Boca activa en ${label} (${formatSize(port.nominalDiameter)}).`
+            selectedPortId: existing.id,
+            selectedComponentId: existing.componentId,
+            activeDirection: existing.direction.clone().normalize(),
+            nominalDiameter: existing.nominalDiameter || nominalDiameter,
+            statusMessage: `Boca activa en ${label} (${formatSize(existing.nominalDiameter)}).`
           });
           return;
         }
+        const runIds = new Set(graph.connectedRun(existing.componentId));
+        const openInRun = graph.getOpenPorts().filter((p) => runIds.has(p.componentId));
+        if (openInRun.length > 0) {
+          const next = openInRun[openInRun.length - 1];
+          set({
+            selectedPortId: next.id,
+            selectedComponentId: next.componentId,
+            activeDirection: next.direction.clone().normalize(),
+            nominalDiameter: next.nominalDiameter || nominalDiameter,
+            statusMessage: `Boquilla ${label} ya conectada. Boca libre del tramo activada (${formatSize(next.nominalDiameter)}).`
+          });
+          return;
+        }
+        set({
+          selectedComponentId: existing.componentId,
+          statusMessage: `La boquilla ${label} ya está conectada.`
+        });
+        return;
       }
 
       const pipeSpec =
@@ -1813,10 +1915,34 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
 
+      const nd = pipeSpec.nominalDiameter;
+      const flangeSpec = specReader.findFlange(nd, specCode, {
+        pressureClass: nozzleInfo?.pressureClass
+      });
+      const gasketSpec = flangeSpec
+        ? specReader.findGasket(nd, specCode, { pressureClass: nozzleInfo?.pressureClass || flangeSpec.pressureClass })
+        : null;
+      const boltSetSpec = flangeSpec
+        ? specReader.findBoltSet(nd, specCode, { pressureClass: nozzleInfo?.pressureClass || flangeSpec.pressureClass })
+        : null;
+
       const initLen = Math.max(400, Math.round(pipeSpec.outerDiameter * 4));
       pushUndoSnapshot();
-      const end = start.clone().addScaledVector(dir, initLen);
-      const pipe = graph.addPipe(start, end, pipeSpec, initLen);
+      let pipe: Component;
+      let note = '';
+      if (flangeSpec) {
+        const flg = graph.addNozzleMatingFlange(start, dir, flangeSpec, gasketSpec, boltSetSpec, nozzleInfo);
+        const pipeStart = flg.ports[1].position.clone();
+        const pipeEnd = pipeStart.clone().addScaledVector(dir, initLen);
+        pipe = graph.addPipe(pipeStart, pipeEnd, pipeSpec, initLen);
+        graph.connectPorts(flg.ports[1].id, pipe.ports[0].id);
+        note = ` (con contrabrida${gasketSpec ? ', junta y bulones' : ''})`;
+      } else {
+        const end = start.clone().addScaledVector(dir, initLen);
+        pipe = graph.addPipe(start, end, pipeSpec, initLen);
+        if (nozzleInfo) pipe.ports[0].nozzleConnection = { ...nozzleInfo };
+      }
+
       saveGraphToIndexedDb(graph.serialize());
       const collisions = detectPipingCollisions(graph);
       set({
@@ -1825,8 +1951,9 @@ export const usePipingStore = create<PipingState>((set, get) => {
         activeDirection: dir.clone(),
         nominalDiameter: pipeSpec.nominalDiameter,
         collidingComponentIds: collisions.collidingComponentIds,
+        canUndo: true,
         version: get().version + 1,
-        statusMessage: `Tramo de ${initLen} mm iniciado desde boquilla ${label} (${formatSize(pipeSpec.nominalDiameter)}).`
+        statusMessage: `Tramo de ${initLen} mm iniciado desde boquilla ${label} (${formatSize(pipeSpec.nominalDiameter)})${note}.`
       });
     },
 
@@ -2069,20 +2196,28 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
       const start = selectedPortId ? graph.ports.get(selectedPortId) : null;
-      if (!start || start.connectedJointId) {
+      if (!start || start.connectedJointId || start.nozzleConnection) {
         set({ statusMessage: 'Conectar: primero tocá la boca libre desde la que querés salir.' });
         return;
       }
-      if (graph.getOpenPorts().length < 2) {
-        set({ statusMessage: 'Conectar: no hay otra boca libre a la que llegar.' });
+      const freeNozzles = useEquipmentStore
+        .getState()
+        .items.filter((eq) => eq.visible)
+        .reduce(
+          (sum, eq) => sum + eq.nozzles.filter((n) => !graph.findPortAtNozzle(eq.id, n.id)).length,
+          0
+        );
+      if (graph.getOpenPorts().length - 1 + freeNozzles < 1) {
+        set({ statusMessage: 'Conectar: no hay otra boca libre ni boquilla disponible a la que llegar.' });
         return;
       }
       set({
         connectPicking: true,
         connectTargetId: null,
+        connectTargetNozzle: null,
         connectRoutes: [],
         connectIndex: 0,
-        statusMessage: 'Conectar: tocá en el modelo la boca libre de destino.'
+        statusMessage: 'Conectar: tocá en el modelo la boca libre o boquilla de equipo de destino.'
       });
     },
 
@@ -2090,9 +2225,9 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const { graph, specReader, selectedPortId, specCode } = get();
       const start = selectedPortId ? graph.ports.get(selectedPortId) : null;
       const target = graph.ports.get(portId);
-      const fail = (statusMessage: string) => set({ connectTargetId: null, connectRoutes: [], connectIndex: 0, statusMessage });
-      if (!specReader || !start || start.connectedJointId) return fail('Conectar: no hay una boca activa libre.');
-      if (!target || target.connectedJointId) return fail('Conectar: esa boca ya está unida.');
+      const fail = (statusMessage: string) => set({ connectTargetId: null, connectTargetNozzle: null, connectRoutes: [], connectIndex: 0, statusMessage });
+      if (!specReader || !start || start.connectedJointId || start.nozzleConnection) return fail('Conectar: no hay una boca activa libre.');
+      if (!target || target.connectedJointId || target.nozzleConnection) return fail('Conectar: esa boca ya está unida.');
       if (target.id === start.id || target.componentId === start.componentId) {
         return fail('Conectar: elegí una boca de otra pieza.');
       }
@@ -2115,9 +2250,88 @@ export const usePipingStore = create<PipingState>((set, get) => {
       set({
         connectPicking: false,
         connectTargetId: target.id,
+        connectTargetNozzle: null,
         connectRoutes: routes,
         connectIndex: 0,
         statusMessage: `Conectar: ${routes.length} recorrido${routes.length > 1 ? 's' : ''} posible${routes.length > 1 ? 's' : ''}. Elegí uno y confirmá.`
+      });
+    },
+
+    pickConnectTargetNozzle: (target) => {
+      const { graph, specReader, selectedPortId, specCode } = get();
+      const start = selectedPortId ? graph.ports.get(selectedPortId) : null;
+      const fail = (statusMessage: string) => set({ connectTargetId: null, connectTargetNozzle: null, connectRoutes: [], connectIndex: 0, statusMessage });
+      if (!specReader || !start || start.connectedJointId || start.nozzleConnection) {
+        return fail('Conectar: primero tocá la boca libre desde la que querés salir.');
+      }
+      if (isFaceEnd(start)) {
+        return fail('Conectar: la boca activa es una cara de brida. Poné antes su contrabrida o un caño y volvé a intentar.');
+      }
+      const nozzlePos = new THREE.Vector3(...target.position);
+      const nozzleDir = new THREE.Vector3(...target.direction).normalize();
+      if (graph.findPortAtNozzle(target.equipmentId, target.nozzleId, nozzlePos)) {
+        return fail(`Conectar: la boquilla ${target.equipmentTag} · ${target.nozzleTag} ya está conectada.`);
+      }
+      const nd = start.nominalDiameter;
+      if (Math.abs(target.nominalDiameter - nd) > 1e-6) {
+        return fail(`Conectar: la boca activa es ${nd}" y ${target.equipmentTag} · ${target.nozzleTag} es ${target.nominalDiameter}". Poné antes una reducción.`);
+      }
+      const pipeSpec = specReader.findPipe(nd, specCode);
+      const elbowSpec = specReader.findElbow(nd, 90, specCode, findOpts(start));
+      if (!pipeSpec || !elbowSpec) return fail(`Conectar: la spec no tiene caño o codo de 90° en ${nd}".`);
+      const flangeSpec = specReader.findFlange(nd, specCode, { pressureClass: target.pressureClass });
+      const gasketSpec = flangeSpec
+        ? specReader.findGasket(nd, specCode, { pressureClass: target.pressureClass || flangeSpec.pressureClass })
+        : null;
+      const gap = flangeSpec ? gasketSpec?.gasketThicknessMm ?? 0 : 0;
+      const span = flangeSpec ? flangeSpec.faceToFace || 63.5 : 0;
+      const arrivalPos = nozzlePos.clone().addScaledVector(nozzleDir, gap + span);
+
+      const takeOff = elbowSpec.takeOff || elbowSpec.radius || 76.2;
+      const minNipple = Math.max(50, 2 * pipeSpec.outerDiameter);
+      const routes = planConnectionRoutes(start.position, start.direction, arrivalPos, nozzleDir, { takeOff, minNipple });
+      if (routes.length === 0) {
+        return fail(`Conectar: no hay un recorrido a 90° hasta ${target.equipmentTag} · ${target.nozzleTag} (está muy cerca, en ángulo o de espaldas).`);
+      }
+      if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+      if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
+      set({
+        connectPicking: false,
+        connectTargetId: null,
+        connectTargetNozzle: target,
+        connectRoutes: routes,
+        connectIndex: 0,
+        statusMessage: `Conectar a ${target.equipmentTag} · ${target.nozzleTag}: ${routes.length} recorrido${routes.length > 1 ? 's' : ''} posible${routes.length > 1 ? 's' : ''}. Elegí uno y confirmá.`
+      });
+    },
+
+    focusEquipment: (equipmentId) => {
+      const eq = useEquipmentStore.getState().items.find((item) => item.id === equipmentId);
+      if (!eq) return;
+      const points = equipmentWorldBounds(eq);
+      set({
+        focusRequest: { id: eq.id, seq: (get().focusRequest?.seq ?? 0) + 1, points }
+      });
+    },
+
+    focusStructure: (structureId) => {
+      const st = useStructureStore.getState().items.find((item) => item.id === structureId);
+      if (!st) return;
+      const points = structureWorldBounds(st);
+      set({
+        focusRequest: { id: st.id, seq: (get().focusRequest?.seq ?? 0) + 1, points }
+      });
+    },
+
+    autoSnapAllSupports: () => {
+      const equipment = useEquipmentStore.getState().items;
+      const structures = useStructureStore.getState().items;
+      editSupports((graph) => {
+        const count = autoSnapSupportsToStructure(graph, equipment, structures);
+        if (!count) {
+          throw new Error('No hay soportes alineados sobre/bajo vigas, racks, sleepers o bases para ajustar.');
+        }
+        return `${count} soporte${count === 1 ? '' : 's'} ajustado${count === 1 ? '' : 's'} automáticamente al acero u hormigón.`;
       });
     },
 
@@ -2128,16 +2342,16 @@ export const usePipingStore = create<PipingState>((set, get) => {
 
     cancelConnect: () => {
       if (!get().connectPicking && !get().connectRoutes.length) return;
-      set({ connectPicking: false, connectTargetId: null, connectRoutes: [], connectIndex: 0, statusMessage: 'Conectar cancelado.' });
+      set({ connectPicking: false, connectTargetId: null, connectTargetNozzle: null, connectRoutes: [], connectIndex: 0, statusMessage: 'Conectar cancelado.' });
     },
 
     confirmConnect: () => {
-      const { graph, connectRoutes, connectIndex, connectTargetId, selectedPortId, numpadValue } = get();
+      const { graph, specReader, specCode, connectRoutes, connectIndex, connectTargetId, connectTargetNozzle, selectedPortId, numpadValue } = get();
       const route = connectRoutes[connectIndex];
       const start = selectedPortId ? graph.ports.get(selectedPortId) : null;
-      if (!route || !connectTargetId || !start) return;
+      if (!route || (!connectTargetId && !connectTargetNozzle) || !start) return;
       const undoBefore = undoSnapshots.length;
-      const clear = { connectPicking: false, connectTargetId: null, connectRoutes: [], connectIndex: 0, numpadValue };
+      const clear = { connectPicking: false, connectTargetId: null, connectTargetNozzle: null, connectRoutes: [], connectIndex: 0, numpadValue };
       // Todo el recorrido es un solo paso de deshacer; si un tramo falla no queda nada a medias
       const rollback = (why: string) => {
         if (undoSnapshots.length > undoBefore) {
@@ -2158,9 +2372,37 @@ export const usePipingStore = create<PipingState>((set, get) => {
           if (get().selectedPortId === before) return rollback(get().statusMessage);
         }
         const lastId = get().selectedPortId;
+        let successMsg = `Bocas conectadas con ${route.legs.length} tramo${route.legs.length > 1 ? 's' : ''} y ${route.bends} codo${route.bends === 1 ? '' : 's'} (${Math.round(route.totalLength)} mm de eje a eje).`;
         try {
           if (!lastId) throw new Error('No quedó una boca para unir.');
-          graph.connectPorts(lastId, connectTargetId);
+          if (connectTargetNozzle) {
+            if (undoSnapshots.length === undoBefore) pushUndoSnapshot();
+            const nd = start.nominalDiameter;
+            const nozzlePos = new THREE.Vector3(...connectTargetNozzle.position);
+            const nozzleDir = new THREE.Vector3(...connectTargetNozzle.direction).normalize();
+            const nozzleInfo: NozzleConnectionInfo = {
+              equipmentId: connectTargetNozzle.equipmentId,
+              equipmentTag: connectTargetNozzle.equipmentTag,
+              nozzleId: connectTargetNozzle.nozzleId,
+              nozzleTag: connectTargetNozzle.nozzleTag,
+              pressureClass: connectTargetNozzle.pressureClass
+            };
+            const flangeSpec = specReader?.findFlange(nd, specCode, { pressureClass: connectTargetNozzle.pressureClass });
+            if (flangeSpec) {
+              const gasketSpec = specReader?.findGasket(nd, specCode, { pressureClass: connectTargetNozzle.pressureClass || flangeSpec.pressureClass });
+              const boltSetSpec = specReader?.findBoltSet(nd, specCode, { pressureClass: connectTargetNozzle.pressureClass || flangeSpec.pressureClass });
+              const flg = graph.addNozzleMatingFlange(nozzlePos, nozzleDir, flangeSpec, gasketSpec, boltSetSpec, nozzleInfo);
+              graph.connectPorts(lastId, flg.ports[1].id);
+              successMsg = `Conectado a ${connectTargetNozzle.equipmentTag} · ${connectTargetNozzle.nozzleTag} con contrabrida, ${route.legs.length} tramo${route.legs.length > 1 ? 's' : ''} y ${route.bends} codo${route.bends === 1 ? '' : 's'}.`;
+            } else {
+              const lastPort = graph.ports.get(lastId);
+              if (!lastPort) throw new Error('No quedó una boca para unir.');
+              lastPort.nozzleConnection = nozzleInfo;
+              successMsg = `Conectado a ${connectTargetNozzle.equipmentTag} · ${connectTargetNozzle.nozzleTag} con ${route.legs.length} tramo${route.legs.length > 1 ? 's' : ''} y ${route.bends} codo${route.bends === 1 ? '' : 's'}.`;
+            }
+          } else {
+            graph.connectPorts(lastId, connectTargetId!);
+          }
         } catch (e) {
           return rollback((e as Error).message);
         }
@@ -2176,7 +2418,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
           version: get().version + 1,
           canUndo: true,
-          statusMessage: `Bocas conectadas con ${route.legs.length} tramo${route.legs.length > 1 ? 's' : ''} y ${route.bends} codo${route.bends === 1 ? '' : 's'} (${Math.round(route.totalLength)} mm de eje a eje).`
+          statusMessage: successMsg
         });
       } finally {
         connectExecuting = false;
@@ -2788,6 +3030,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
 
     resetGraph: async () => {
       pushUndoSnapshot();
+      useEquipmentStore.getState().setSelectedEquipmentId(null);
+      useStructureStore.getState().setSelectedStructureId(null);
       const specName = get().specCode || 'CS150';
       const newGraph = new PipingGraph(specName, get().nominalDiameter, 'SCH 40');
       newGraph.connectionRules = get().graph.connectionRules;
@@ -2797,8 +3041,13 @@ export const usePipingStore = create<PipingState>((set, get) => {
         graph: newGraph,
         selectedPortId: null,
         selectedComponentId: null,
-    selectedSupportId: null,
+        selectedSupportId: null,
         snappedPortId: null,
+        connectPicking: false,
+        connectTargetId: null,
+        connectTargetNozzle: null,
+        connectRoutes: [],
+        connectIndex: 0,
         collidingComponentIds: new Set(),
         version: get().version + 1,
         statusMessage: 'Modelo vaciado.'
@@ -2833,6 +3082,50 @@ usePipingStore.subscribe((state, prev) => {
   if (connectExecuting) return;
   const pending = state.connectPicking || state.connectRoutes.length > 0;
   if (pending && (state.selectedPortId !== prev.selectedPortId || state.version !== prev.version || state.graph !== prev.graph)) {
-    usePipingStore.setState({ connectPicking: false, connectTargetId: null, connectRoutes: [], connectIndex: 0 });
+    usePipingStore.setState({ connectPicking: false, connectTargetId: null, connectTargetNozzle: null, connectRoutes: [], connectIndex: 0 });
+  }
+});
+
+// Sincroniza selección y renombre de tags desde useEquipmentStore sin importaciones circulares
+registerEquipmentSync({
+  onSelectEquipment: (id) => {
+    if (!id) return;
+    if (useStructureStore.getState().selectedStructureId) useStructureStore.getState().setSelectedStructureId(null);
+    const eq = useEquipmentStore.getState().items.find((e) => e.id === id);
+    usePipingStore.setState({
+      selectedComponentId: null,
+      selectedSupportId: null,
+      ...(eq ? { statusMessage: `Equipo elegido: ${eq.tag} (${eq.nozzles.length} boquilla${eq.nozzles.length === 1 ? '' : 's'}).` } : {})
+    });
+  },
+  onRenameEquipment: (equipmentId, newEquipmentTag, nozzleTags) => {
+    const { graph, version } = usePipingStore.getState();
+    let changed = false;
+    for (const port of graph.ports.values()) {
+      const nc = port.nozzleConnection;
+      if (!nc || nc.equipmentId !== equipmentId) continue;
+      if (nc.equipmentTag !== newEquipmentTag || (nozzleTags && nozzleTags[nc.nozzleId] !== undefined && nozzleTags[nc.nozzleId] !== nc.nozzleTag)) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    graph.syncEquipmentTags(equipmentId, newEquipmentTag, nozzleTags);
+    saveGraphToIndexedDb(graph.serialize());
+    usePipingStore.setState({ version: version + 1 });
+  }
+});
+
+// Sincroniza selección desde useStructureStore sin importaciones circulares
+registerStructureSync({
+  onSelectStructure: (id) => {
+    if (!id) return;
+    if (useEquipmentStore.getState().selectedEquipmentId) useEquipmentStore.getState().setSelectedEquipmentId(null);
+    const st = useStructureStore.getState().items.find((s) => s.id === id);
+    usePipingStore.setState({
+      selectedComponentId: null,
+      selectedSupportId: null,
+      ...(st ? { statusMessage: `Estructura elegida: ${st.tag}.` } : {})
+    });
   }
 });

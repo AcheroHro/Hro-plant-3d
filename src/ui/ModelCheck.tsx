@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { CircleAlert, CircleCheck, CircleHelp, CircleX, Info, TriangleAlert, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
+import { useEquipmentStore } from '../store/useEquipmentStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { countIssues, IssueSeverity, ModelIssue, validateModel } from '../core/validation/validateModel';
 import { knownSpecCodes } from '../core/specs/builtInSpecs';
@@ -31,11 +32,12 @@ export const ModelCheck: React.FC = () => {
   const setIssuesOpen = useUiConfigStore((s) => s.setIssuesOpen);
   const setHelpOpen = useUiConfigStore((s) => s.setHelpOpen);
   const specName = usePipingStore((s) => s.specReader?.specName);
+  const equipment = useEquipmentStore((s) => s.items);
 
   const issues = useMemo(
-    () => validateModel(graph, { collidingIds: colliding, knownSpecs: knownSpecCodes(graph.activeSpec, specName) }),
+    () => validateModel(graph, { collidingIds: colliding, knownSpecs: knownSpecCodes(graph.activeSpec, specName), equipment }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph, version, colliding, specName]
+    [graph, version, colliding, specName, equipment]
   );
   const counts = countIssues(issues);
   const problems = counts.error + counts.warning;

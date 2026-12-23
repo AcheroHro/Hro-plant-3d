@@ -2,8 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Copy, Lock, LockOpen, Repeat, RotateCcw, RotateCw, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
+import { useStructureStore } from '../store/useStructureStore';
 import { elbowLegCount, supportFrame } from '../core/graph/supportFrame';
-import { rackElevation, templateOf } from '../core/supports/supportEdit';
+import { findStructuralSupportTarget, templateOf } from '../core/supports/supportEdit';
 import { SHAPE_LIST, shapeOf, SUPPORT_SHAPES, supportDims } from '../core/supports/supportTypes';
 import { SupportIcon } from './icons/SupportIcons';
 import { supportDimensions } from '../core/graph/supportDimensions';
@@ -60,6 +61,7 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
   const [height, setHeight] = useState('');
   const [other, setOther] = useState('');
   const equipment = useEquipmentStore((s) => s.items);
+  const structures = useStructureStore((s) => s.items);
   const [more, setMore] = useState(false);
   const [step, setStep] = useState('3000');
   const dims = mark ? supportDimensions(graph, mark) : null;
@@ -170,7 +172,7 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
 
   const sizes = supportDims(mark, frame.outerDiameter);
   const locked = mark.pointZ !== undefined;
-  const beam = frame.plumb ? rackElevation(graph, mark, equipment) : null;
+  const beam = frame.plumb ? findStructuralSupportTarget(graph, mark, equipment, structures) : null;
   const legs = onElbow ? elbowLegCount(host) : 0;
   const setDim = (key: string, mm: number) => {
     if (mm > 5000) return usePipingStore.setState({ statusMessage: 'Esa medida es demasiado grande para un soporte.' });
@@ -309,8 +311,14 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
                   Al piso
                 </button>
               )}
-              <button type="button" disabled={!beam} onClick={() => beam && toPoint(beam.z)} className={`${small} px-3`} title={beam ? `${beam.tag}, EL ${Math.round(beam.z)} mm` : 'No hay un pipe rack en esa dirección'}>
-                A la viga
+              <button
+                type="button"
+                disabled={!beam}
+                onClick={() => beam && toPoint(beam.z)}
+                className={`${small} px-3`}
+                title={beam ? `${beam.tag} (${beam.kindLabel}), EL ${Math.round(beam.z)} mm` : 'No hay estructura ni pipe rack en esa dirección'}
+              >
+                {beam?.kindLabel.startsWith('sleeper') ? 'Al sleeper' : beam?.kindLabel.startsWith('base') ? 'A la base' : 'A la viga'}
               </button>
             </div>
             <button
@@ -323,7 +331,7 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
               {locked ? 'Apoyo fijo en esta elevación' : 'Fijar el apoyo a esta elevación'}
             </button>
             {beam && beam.offMm > 0 && Math.abs(beam.z - frame.point.z) < 1 && (
-              <span className="text-xs text-amber-300">Está a la altura de la viga de {beam.tag}, pero la más cercana queda a {beam.offMm} mm en planta: corré el soporte.</span>
+              <span className="text-xs text-amber-300">Está a la altura de {beam.tag} ({beam.kindLabel}), pero la más cercana queda a {beam.offMm} mm en planta: corré el soporte.</span>
             )}
             {frame.blocked && <span className="text-xs text-rose-300">El caño quedó del otro lado del apoyo: cambiá la elevación.</span>}
           </div>

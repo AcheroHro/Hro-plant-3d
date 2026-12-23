@@ -27,6 +27,7 @@ import { PcfImporter } from '../core/importers/PcfImporter';
 import { computeSpools } from '../core/spools/spoolEngine';
 import { PipingGraph } from '../core/graph/PipingGraph';
 import { applyWeldPatch, WeldData, WeldRecord, WeldRow } from '../core/welds/weldLog';
+import { applySpoolQaPatch, QaStage, QA_STAGE_LABEL, SpoolQaRecord } from '../core/qa/spoolQa';
 import { buildRevisionState } from '../core/revision/compareRevision';
 import { currentComparison, provideWeldLog, useRevisionStore } from './useRevisionStore';
 
@@ -49,6 +50,12 @@ interface ProjectState {
   baselineAt?: number;
   notes: FieldNote[];
   weldLog: WeldRecord[];
+  /** Avance QA/QC por spool (Cortado → Soldado → RX → Montado) */
+  spoolQa: SpoolQaRecord[];
+  /** Colorear el visor 3D según la etapa QA/QC de cada spool */
+  qaView: boolean;
+  /** Modal del escáner QR con cámara */
+  isQrScannerOpen: boolean;
   /** Spool que pidió abrir un código QR (lo consume la ventana de spools) */
   spoolRequest: string | null;
   projects: ProjectMeta[];
@@ -80,8 +87,12 @@ interface ProjectState {
   deleteNote: (id: string) => Promise<void>;
   /** Carga los mismos datos en una o varias soldaduras; un campo vacío se borra */
   saveWelds: (rows: WeldRow[], patch: { [K in keyof WeldData]?: WeldData[K] | '' | null }) => Promise<void>;
+  /** Marca la etapa QA/QC de uno o varios spools */
+  setSpoolQaStage: (spoolIds: string | string[], stage: QaStage, meta?: { inspector?: string; notes?: string }) => Promise<void>;
+  toggleQaView: (force?: boolean) => void;
+  setQrScannerOpen: (open: boolean) => void;
   /** Abre el spool de un código QR, buscándolo en los proyectos guardados si no está en el activo */
-  openSpool: (spoolId: string) => Promise<void>;
+  openSpool: (spoolId: string, openModal?: boolean) => Promise<boolean>;
   /** Toma el modelo actual como nueva base (después de mandar los cambios a la oficina) */
   acceptBaseline: () => Promise<void>;
   toggleProjects: () => void;
@@ -97,6 +108,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   baseline: null,
   notes: [],
   weldLog: [],
+  spoolQa: [],
+  qaView: false,
+  isQrScannerOpen: false,
   spoolRequest: null,
   projects: [],
   isProjectsOpen: false,
@@ -106,7 +120,16 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   attach: (rec) => {
     if (!rec) {
-      set({ projectId: null, projectName: 'Proyecto', baseline: null, baselineAt: undefined, notes: [], weldLog: [], sourceName: undefined });
+      set({
+        projectId: null,
+        projectName: 'Proyecto',
+        baseline: null,
+        baselineAt: undefined,
+        notes: [],
+        weldLog: [],
+        spoolQa: [],
+        sourceName: undefined
+      });
       return;
     }
     setActiveProjectId(rec.id);
@@ -117,7 +140,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       baseline: rec.baseline,
       baselineAt: rec.baselineAt,
       notes: rec.notes,
-      weldLog: Array.isArray(rec.weldLog) ? rec.weldLog : []
+      weldLog: Array.isArray(rec.weldLog) ? rec.weldLog : [],
+      spoolQa: Array.isArray(rec.spoolQa) ? rec.spoolQa : []
     });
   },
 
@@ -420,10 +444,41 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     );
   },
 
-  openSpool: async (spoolId) => {
+  setSpoolQaStage: async (spoolIds, stage, meta) => {
+    const ids = Array.isArray(spoolIds) ? spoolIds : [spoolIds];
+    if (!ids.length) return;
+    const graph = usePipingStore.getState().graph;
+    const res = computeSpools(graph);
+    const spoolQa = applySpoolQaPatch(graph, res, get().spoolQa, ids, stage, meta);
+    set({ spoolQa });
+    const { projectId } = get();
+    if (projectId) await updateProject(projectId, { spoolQa });
+    if (get().qaView) usePipingStore.setState((s) => ({ version: s.version + 1 }));
+    status(
+      ids.length === 1
+        ? `QA ${ids[0]}: ${QA_STAGE_LABEL[stage]}.`
+        : `QA actualizado en ${ids.length} spools: ${QA_STAGE_LABEL[stage]}.`
+    );
+  },
+
+  toggleQaView: (force) => {
+    const next = force !== undefined ? force : !get().qaView;
+    set(next ? { qaView: true, fieldView: false } : { qaView: false });
+    if (next && usePipingStore.getState().spoolView) {
+      usePipingStore.setState({ spoolView: false });
+    }
+    usePipingStore.setState((s) => ({ version: s.version + 1 }));
+  },
+
+  setQrScannerOpen: (open) => set({ isQrScannerOpen: open }),
+
+  openSpool: async (spoolId, openModal = true) => {
     const show = () => {
-      set({ spoolRequest: spoolId, isProjectsOpen: false });
-      usePipingStore.setState({ isSpoolsOpen: true });
+      if (openModal) {
+        set({ spoolRequest: spoolId, isProjectsOpen: false });
+        usePipingStore.setState({ isSpoolsOpen: true });
+      }
+      return true;
     };
     if (computeSpools(usePipingStore.getState().graph).spools.some((s) => s.id === spoolId)) return show();
     for (const meta of await listProjects()) {
@@ -438,6 +493,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return show();
     }
     status(`El spool ${spoolId} no está en los proyectos de este equipo. Abrí la copia .achero del proyecto y volvé a escanear.`);
+    return false;
   },
 
   acceptBaseline: async () => {
@@ -457,7 +513,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
   toggleField: () => set((s) => ({ isFieldOpen: !s.isFieldOpen })),
   toggleFieldView: () => {
-    set((s) => ({ fieldView: !s.fieldView }));
+    const next = !get().fieldView;
+    set(next ? { fieldView: true, qaView: false } : { fieldView: false });
     usePipingStore.setState((s) => ({ version: s.version + 1 }));
   }
 }));
@@ -468,3 +525,9 @@ useProjectStore.subscribe((s, prev) => {
 });
 
 provideWeldLog(() => useProjectStore.getState().weldLog);
+
+usePipingStore.subscribe((s, prev) => {
+  if (s.spoolView && !prev.spoolView && useProjectStore.getState().qaView) {
+    useProjectStore.setState({ qaView: false });
+  }
+});

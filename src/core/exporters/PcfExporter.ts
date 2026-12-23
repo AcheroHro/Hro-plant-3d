@@ -160,6 +160,17 @@ export class PcfExporter {
           `${IND}SUPPORT-DIRECTION ${frame.direction}`
         );
       }
+      for (const comp of graph.components.values()) {
+        if (!included(comp.id)) continue;
+        for (const port of comp.ports) {
+          if (!port.nozzleConnection) continue;
+          lines.push(
+            'END-CONNECTION-EQUIPMENT',
+            `${IND}CO-ORDS ${point(port.position)} ${formatBore(port.nominalDiameter, boreUnits)}`,
+            `${IND}CONNECTION-REFERENCE ${port.nozzleConnection.equipmentTag}/${port.nozzleConnection.nozzleTag}`
+          );
+        }
+      }
     }
 
     if (isogen && (options.includeWeldsAndFasteners ?? true)) {

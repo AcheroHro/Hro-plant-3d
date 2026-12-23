@@ -17,6 +17,17 @@ export const FIELD_COLORS = {
 
 export const FIELD_UNCHANGED_COLOR = 0x4b5563;
 
+/** Colores de avance QA/QC por spool en el visor 3D y AR */
+export const QA_STAGE_COLORS = {
+  PENDIENTE: 0x64748b, // gris pizarra
+  CORTADO: 0xf59e0b,   // ámbar
+  SOLDADO: 0x38bdf8,   // celeste
+  RX: 0xa855f7,        // violeta
+  MONTADO: 0x10b981    // verde esmeralda
+} as const;
+
+export const QA_ERECTION_COLOR = 0x475569;
+
 /** Colores para distinguir líneas en el modo "Color por línea" y en el Gestor de Líneas */
 export const LINE_COLORS = [
   0x38bdf8, // celeste

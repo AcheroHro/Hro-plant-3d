@@ -1,11 +1,17 @@
-import React, { useState } from 'react';
+import React from 'react';
 import * as THREE from 'three';
-import { Box, Compass, Eye, EyeOff, Factory, Flame, Focus, Layers, Palette, Pencil, RotateCw, Sun, Trash2 } from 'lucide-react';
+import { Anchor, Box, Camera, ClipboardCheck, Compass, Eye, EyeOff, Factory, Flame, Focus, Layers, Palette, Pencil, QrCode, RotateCw, Sun, Trash2 } from 'lucide-react';
 import { IconCajaCorte, IconCotas, IconEncuadrar, IconMedir, IconPlanoDxf } from './icons/ActionIcons';
 import { useUiConfigStore, VisualStyle } from '../store/useUiConfigStore';
+import { useProjectStore } from '../store/useProjectStore';
 import { useReferenceStore } from '../store/useReferenceStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
-import { EQUIPMENT_PRESETS, EquipmentKind, nozzleWorldPose } from '../core/equipment/equipmentCatalog';
+import { useStructureStore } from '../store/useStructureStore';
+import { useOrthoViewsStore } from '../store/useOrthoViewsStore';
+import { vibrate } from './useIsPhone';
+import { EQUIPMENT_KIND_ORDER, EQUIPMENT_PRESETS, nozzleWorldPose } from '../core/equipment/equipmentCatalog';
+import { STRUCTURE_KIND_ORDER, STRUCTURE_PRESETS, isSteelMember } from '../core/structure/structureCatalog';
+import { getSteelProfile } from '../core/structure/steelProfiles';
 import { usePipingStore, lineOf } from '../store/usePipingStore';
 import { colorForLine, colorHexCss } from '../viewport/spoolColors';
 import { FloatingPalette } from './FloatingPalette';
@@ -41,7 +47,12 @@ export const TouchCompass: React.FC = () => {
   const reference = useReferenceStore((s) => s.reference);
   const referenceNote = useReferenceStore((s) => s.note);
   const equipmentItems = useEquipmentStore((s) => s.items);
-  const [editingEqId, setEditingEqId] = useState<string | null>(null);
+  const selectedEquipmentId = useEquipmentStore((s) => s.selectedEquipmentId);
+  const structureItems = useStructureStore((s) => s.items);
+  const selectedStructureId = useStructureStore((s) => s.selectedStructureId);
+  const orthoViews = useOrthoViewsStore((s) => s.items);
+  const qaView = useProjectStore((s) => s.qaView);
+  const arMode = useUiConfigStore((s) => s.arMode);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   // Líneas presentes en el modelo con su conteo de piezas (Gestor de Líneas tipo capas)
@@ -160,6 +171,50 @@ export const TouchCompass: React.FC = () => {
           >
             <Palette size={18} />
             Líneas
+          </button>
+        </div>
+
+        <div className="flex gap-1 w-full">
+          <button
+            type="button"
+            className={toggle(false)}
+            onClick={() => {
+              vibrate();
+              useUiConfigStore.getState().setMobilePanel(null);
+              useProjectStore.getState().setQrScannerOpen(true);
+            }}
+            title="Escanear código QR de un plano de spool para ver o actualizar QA"
+          >
+            <QrCode size={18} />
+            QR
+          </button>
+          <button
+            type="button"
+            className={toggle(qaView)}
+            aria-pressed={qaView}
+            onClick={() => {
+              vibrate();
+              useProjectStore.getState().toggleQaView();
+            }}
+            title="Colorear spools por estado de avance QA/QC (Pendiente, Cortado, Soldado, RX, Montado)"
+          >
+            <ClipboardCheck size={18} />
+            QA 3D
+          </button>
+          <button
+            type="button"
+            className={toggle(arMode)}
+            aria-pressed={arMode}
+            onClick={() => {
+              vibrate();
+              const next = !arMode;
+              useUiConfigStore.getState().setArMode(next);
+              if (next) useUiConfigStore.getState().setMobilePanel(null);
+            }}
+            title="Superponer el modelo 3D sobre la cámara en vivo (modo realidad aumentada)"
+          >
+            <Camera size={18} />
+            AR
           </button>
         </div>
 
@@ -291,16 +346,8 @@ export const TouchCompass: React.FC = () => {
             </span>
           </div>
           <div className="grid grid-cols-2 gap-1">
-            {(['vertical_tank', 'horizontal_vessel', 'centrifugal_pump', 'pipe_rack'] as EquipmentKind[]).map((kind) => {
+            {EQUIPMENT_KIND_ORDER.map((kind) => {
               const preset = EQUIPMENT_PRESETS[kind];
-              const shortLabel =
-                kind === 'vertical_tank'
-                  ? '+ Tanque'
-                  : kind === 'horizontal_vessel'
-                    ? '+ Recipiente'
-                    : kind === 'centrifugal_pump'
-                      ? '+ Bomba'
-                      : '+ Pipe Rack';
               return (
                 <button
                   key={kind}
@@ -312,13 +359,13 @@ export const TouchCompass: React.FC = () => {
                       statusMessage:
                         kind === 'pipe_rack'
                           ? `Pipe Rack ${created.tag} colocado (BOP ${created.beamLevelsMm?.join(' / ')} mm).`
-                          : `${preset.label} ${created.tag} colocado. Tocá una boquilla para rutear.`
+                          : `${preset.label} ${created.tag} colocado. Tocá una boquilla o el equipo para editarlo.`
                     });
                     if (store().graph.components.size === 0) store().frameAll();
                   }}
                   className="py-1 px-1.5 !min-h-[30px] rounded bg-[#212631] border border-[#3a4150] text-[10px] font-bold text-slate-200 active:scale-95 hover:border-amber-400/60"
                 >
-                  {shortLabel}
+                  {preset.shortLabel}
                 </button>
               );
             })}
@@ -326,12 +373,16 @@ export const TouchCompass: React.FC = () => {
           {equipmentItems.length > 0 && (
             <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
               {equipmentItems.map((eq) => {
-                const isEditing = editingEqId === eq.id;
+                const isSelected = selectedEquipmentId === eq.id;
                 return (
                   <div
                     key={eq.id}
                     className={`rounded border px-1.5 py-1 space-y-1 ${
-                      eq.visible ? 'bg-[#1b1f27] border-[#2e3543]' : 'bg-[#15181e] border-[#252a34] opacity-60'
+                      isSelected
+                        ? 'bg-[#0b2a3f] border-[#38bdf8]'
+                        : eq.visible
+                          ? 'bg-[#1b1f27] border-[#2e3543]'
+                          : 'bg-[#15181e] border-[#252a34] opacity-60'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -340,11 +391,14 @@ export const TouchCompass: React.FC = () => {
                         <button
                           type="button"
                           aria-label={`Editar ${eq.tag}`}
-                          aria-pressed={isEditing}
-                          title="Editar tag y coordenadas X/Y/Z"
-                          onClick={() => setEditingEqId(isEditing ? null : eq.id)}
+                          aria-pressed={isSelected}
+                          title="Abrir editor paramétrico y gestor de boquillas"
+                          onClick={() => {
+                            useEquipmentStore.getState().setSelectedEquipmentId(isSelected ? null : eq.id);
+                            if (!isSelected) useUiConfigStore.getState().setMobilePanel(null);
+                          }}
                           className={`w-6 h-6 !min-h-0 rounded border flex items-center justify-center ${
-                            isEditing
+                            isSelected
                               ? 'bg-[#0b3550] border-[#38bdf8] text-[#38bdf8]'
                               : 'bg-[#252a34] border-[#3a4150] text-slate-200'
                           }`}
@@ -373,70 +427,66 @@ export const TouchCompass: React.FC = () => {
                           type="button"
                           aria-label={`Eliminar ${eq.tag}`}
                           title="Eliminar equipo"
-                          onClick={() => {
-                            if (isEditing) setEditingEqId(null);
-                            useEquipmentStore.getState().removeEquipment(eq.id);
-                          }}
+                          onClick={() => useEquipmentStore.getState().removeEquipment(eq.id)}
                           className="w-6 h-6 !min-h-0 rounded bg-[#252a34] border border-rose-900/60 text-rose-300 flex items-center justify-center"
                         >
                           <Trash2 size={11} />
                         </button>
                       </div>
                     </div>
-                    {isEditing && (
-                      <div className="pt-1 border-t border-[#2e3543] space-y-1">
-                        <input
-                          type="text"
-                          aria-label={`Tag de ${eq.tag}`}
-                          value={eq.tag}
-                          onChange={(e) => useEquipmentStore.getState().updateEquipment(eq.id, { tag: e.target.value })}
-                          className="w-full h-7 px-1.5 rounded bg-[#111419] border border-[#3a4150] text-[10px] font-mono font-bold text-amber-300 outline-none"
-                        />
-                        <div className="grid grid-cols-3 gap-1">
-                          {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                            <label key={axis} className="flex flex-col gap-0.5 min-w-0">
-                              <span className="text-[9px] text-slate-400 font-mono">{axis} (mm)</span>
-                              <input
-                                type="number"
-                                step={100}
-                                aria-label={`${axis} de ${eq.tag}`}
-                                value={eq.position[idx]}
-                                onChange={(e) => {
-                                  const v = Number(e.target.value);
-                                  if (!Number.isFinite(v)) return;
-                                  const nextPos: [number, number, number] = [...eq.position];
-                                  nextPos[idx] = v;
-                                  useEquipmentStore.getState().updateEquipment(eq.id, { position: nextPos });
-                                }}
-                                className="w-full h-7 px-1 rounded bg-[#111419] border border-[#3a4150] text-[10px] font-mono text-slate-100 outline-none"
-                              />
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                     {eq.nozzles.length > 0 && (
                       <div className="flex flex-wrap gap-1">
-                        {eq.nozzles.map((noz) => (
-                          <button
-                            key={noz.id}
-                            type="button"
-                            title={`Iniciar tramo desde ${eq.tag} · ${noz.tag} (${noz.nominalDiameter}")`}
-                            onClick={() => {
-                              const pose = nozzleWorldPose(eq, noz);
-                              store().startFromNozzle(
-                                pose.position,
-                                pose.direction,
-                                noz.nominalDiameter,
-                                `${eq.tag} · ${noz.tag}`
-                              );
-                              useUiConfigStore.getState().setMobilePanel(null);
-                            }}
-                            className="px-1.5 py-0.5 !min-h-[24px] rounded bg-[#0b3550] border border-[#38bdf8]/60 text-[9px] font-mono font-bold text-[#7dd3fc] active:scale-95"
-                          >
-                            {noz.tag} {noz.nominalDiameter}"
-                          </button>
-                        ))}
+                        {eq.nozzles.map((noz) => {
+                          const linked = Boolean(graph.findPortAtNozzle(eq.id, noz.id));
+                          return (
+                            <button
+                              key={noz.id}
+                              type="button"
+                              title={
+                                store().connectPicking
+                                  ? `Conectar hasta ${eq.tag} · ${noz.tag} (${noz.nominalDiameter}")`
+                                  : `Iniciar o seguir desde ${eq.tag} · ${noz.tag} (${noz.nominalDiameter}")`
+                              }
+                              onClick={() => {
+                                const pose = nozzleWorldPose(eq, noz);
+                                if (store().connectPicking) {
+                                  store().pickConnectTargetNozzle({
+                                    equipmentId: eq.id,
+                                    equipmentTag: eq.tag,
+                                    nozzleId: noz.id,
+                                    nozzleTag: noz.tag,
+                                    nominalDiameter: noz.nominalDiameter,
+                                    pressureClass: noz.pressureClass || '150',
+                                    position: [pose.position.x, pose.position.y, pose.position.z],
+                                    direction: [pose.direction.x, pose.direction.y, pose.direction.z]
+                                  });
+                                } else {
+                                  store().startFromNozzle(
+                                    pose.position,
+                                    pose.direction,
+                                    noz.nominalDiameter,
+                                    `${eq.tag} · ${noz.tag}`,
+                                    {
+                                      equipmentId: eq.id,
+                                      equipmentTag: eq.tag,
+                                      nozzleId: noz.id,
+                                      nozzleTag: noz.tag,
+                                      pressureClass: noz.pressureClass || '150'
+                                    }
+                                  );
+                                }
+                                useUiConfigStore.getState().setMobilePanel(null);
+                              }}
+                              className={`px-1.5 py-0.5 !min-h-[24px] rounded border text-[9px] font-mono font-bold active:scale-95 ${
+                                linked
+                                  ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-300'
+                                  : 'bg-[#0b3550] border-[#38bdf8]/60 text-[#7dd3fc]'
+                              }`}
+                            >
+                              {noz.tag} {noz.nominalDiameter}"
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                     {eq.beamLevelsMm && eq.beamLevelsMm.length > 0 && (
@@ -460,6 +510,132 @@ export const TouchCompass: React.FC = () => {
                         })}
                       </div>
                     )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Estructuras metálicas (W / IPE / HEB / UPN), Bases H°A° y Sleepers */}
+        <div className="w-full rounded-lg bg-[#14171d] border border-[#2e3440] p-1.5 space-y-1.5" data-structure-panel>
+          <div className="flex items-center justify-between gap-1 px-0.5">
+            <span className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wide text-slate-300">
+              <Layers size={11} className="text-sky-400" />
+              Estructuras y Bases ({structureItems.length})
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {STRUCTURE_KIND_ORDER.map((kind) => {
+              const preset = STRUCTURE_PRESETS[kind];
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  title={preset.description}
+                  onClick={() => {
+                    const created = useStructureStore.getState().addStructure(kind);
+                    usePipingStore.setState({
+                      statusMessage: `${preset.label} ${created.tag} colocada. Tocala para cambiar perfil o medidas.`
+                    });
+                    if (store().graph.components.size === 0) store().frameAll();
+                  }}
+                  className="py-1 px-1.5 !min-h-[30px] rounded bg-[#212631] border border-[#3a4150] text-[10px] font-bold text-slate-200 active:scale-95 hover:border-sky-400/60"
+                >
+                  {preset.shortLabel}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              title="Crear pórtico completo: 4 bases H°A°, 4 columnas HEB200, vigas IPE200 y arriostres UPN140"
+              onClick={() => {
+                const created = useStructureStore.getState().addPortalFrame();
+                usePipingStore.setState({
+                  statusMessage: `Pórtico completo creado (${created.length} elementos: bases, columnas, vigas y arriostres).`
+                });
+                if (store().graph.components.size === 0) store().frameAll();
+              }}
+              className="py-1 px-1.5 !min-h-[30px] rounded bg-[#0b3550] border border-[#38bdf8]/60 text-[10px] font-bold text-[#7dd3fc] active:scale-95"
+            >
+              + Pórtico completo
+            </button>
+          </div>
+          {graph.supports.size > 0 && structureItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => store().autoSnapAllSupports()}
+              className="w-full py-1 px-1.5 !min-h-[30px] rounded bg-yellow-500/15 border border-yellow-400/60 text-[10px] font-bold text-yellow-200 flex items-center justify-center gap-1 active:scale-95"
+            >
+              <Anchor size={11} /> Ajustar soportes al acero
+            </button>
+          )}
+          {structureItems.length > 0 && (
+            <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+              {structureItems.map((st) => {
+                const isSelected = selectedStructureId === st.id;
+                const meta = isSteelMember(st.kind) ? getSteelProfile(st.profileId).label : STRUCTURE_PRESETS[st.kind].label;
+                return (
+                  <div
+                    key={st.id}
+                    className={`rounded border px-1.5 py-1 flex items-center justify-between gap-1 ${
+                      isSelected
+                        ? 'bg-[#0b2a3f] border-[#38bdf8]'
+                        : st.visible
+                          ? 'bg-[#1b1f27] border-[#2e3543]'
+                          : 'bg-[#15181e] border-[#252a34] opacity-60'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-[10px] font-mono font-bold text-sky-300 truncate">{st.tag}</span>
+                      <span className="block text-[9px] text-slate-400 truncate">{meta}</span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Editar ${st.tag}`}
+                        aria-pressed={isSelected}
+                        title="Abrir editor estructural"
+                        onClick={() => {
+                          useStructureStore.getState().setSelectedStructureId(isSelected ? null : st.id);
+                          if (!isSelected) useUiConfigStore.getState().setMobilePanel(null);
+                        }}
+                        className={`w-6 h-6 !min-h-0 rounded border flex items-center justify-center ${
+                          isSelected
+                            ? 'bg-[#0b3550] border-[#38bdf8] text-[#38bdf8]'
+                            : 'bg-[#252a34] border-[#3a4150] text-slate-200'
+                        }`}
+                      >
+                        <Pencil size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Girar 90° ${st.tag}`}
+                        title="Girar 90°"
+                        onClick={() => useStructureStore.getState().rotateStructure(st.id, 90)}
+                        className="w-6 h-6 !min-h-0 rounded bg-[#252a34] border border-[#3a4150] text-slate-200 flex items-center justify-center"
+                      >
+                        <RotateCw size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={st.visible ? `Ocultar ${st.tag}` : `Mostrar ${st.tag}`}
+                        title={st.visible ? 'Ocultar estructura' : 'Mostrar estructura'}
+                        onClick={() => useStructureStore.getState().toggleVisible(st.id)}
+                        className="w-6 h-6 !min-h-0 rounded bg-[#252a34] border border-[#3a4150] text-slate-200 flex items-center justify-center"
+                      >
+                        {st.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Eliminar ${st.tag}`}
+                        title="Eliminar estructura"
+                        onClick={() => useStructureStore.getState().removeStructure(st.id)}
+                        className="w-6 h-6 !min-h-0 rounded bg-[#252a34] border border-rose-900/60 text-rose-300 flex items-center justify-center"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -598,6 +774,48 @@ export const TouchCompass: React.FC = () => {
                 ))}
               </div>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                vibrate(10);
+                const cubeCount = orthoViews.filter((v) => v.box !== null).length;
+                const saved = useOrthoViewsStore.getState().saveOrthoView({
+                  name: `Cubo Ortho ${cubeCount + 1}`,
+                  views: ['PLANTA', 'ALZADO', 'PERFIL'],
+                  separate: false,
+                  box: sectionBox,
+                  cuts: {},
+                  pipeStyle: 'double',
+                  showBop: false,
+                  fixedScale: null
+                });
+                usePipingStore.setState({ statusMessage: `Cubo Ortho guardado: ${saved.name}.` });
+              }}
+              className="w-full min-h-[38px] rounded border border-sky-400/60 bg-sky-500/15 hover:bg-sky-500/25 text-[10px] font-bold text-sky-200 active:scale-95 transition-all"
+            >
+              + Guardar Cubo Ortho
+            </button>
+          </div>
+        )}
+        {orthoViews.some((v) => v.box !== null) && (
+          <div className="flex flex-wrap gap-1 pt-1">
+            {orthoViews
+              .filter((v) => v.box !== null)
+              .map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    vibrate(8);
+                    useOrthoViewsStore.getState().setActivePresetId(preset.id);
+                    store().setSectionBox(preset.box, preset.name);
+                  }}
+                  className="min-h-[30px] px-2 rounded bg-[#252a34] border border-amber-500/40 text-[9px] font-bold text-amber-200 hover:bg-amber-500/15"
+                  title={`Activar ${preset.name}`}
+                >
+                  {preset.name}
+                </button>
+              ))}
           </div>
         )}
       </div>

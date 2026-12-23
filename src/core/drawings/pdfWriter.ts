@@ -18,7 +18,8 @@ const ASCII_FALLBACK: [RegExp, string][] = [
   [/−/g, '-'],
   [/≈/g, '~'],
   [/≤/g, '<='],
-  [/≥/g, '>=']
+  [/≥/g, '>='],
+  [/Δ/g, 'REV ']
 ];
 
 export function pdfSafeText(s: string): string {

@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { EquipmentRecord } from '../equipment/equipmentCatalog';
+import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCatalog';
 import { drawDimLine } from './isoDimensions';
 import { lineTags } from './orthoLabels';
 import { fmtNd, table, titleBlock } from './isoTables';
-import { Body, ClipBox, elbowVertex, equipmentBodies, pipingBodies, ring } from './orthoSolids';
+import { Body, ClipBox, elbowVertex, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
 import { add, obb } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
@@ -15,6 +16,7 @@ import { DrawArea, SheetBuilder } from './sheetBuilder';
  */
 
 export type OrthoView = 'PLANTA' | 'ALZADO' | 'PERFIL';
+export type OrthoPipeStyle = 'double' | 'single' | 'mixed';
 
 export interface OrthoOptions {
   project?: string;
@@ -27,6 +29,7 @@ export interface OrthoOptions {
   /** Piezas a dibujar (null o sin definir = todas) */
   ids?: ReadonlySet<string> | null;
   equipment?: EquipmentRecord[];
+  structures?: StructuralElement[];
   /** Una hoja por vista, más grande, en vez de las tres juntas */
   separate?: boolean;
   views?: OrthoView[];
@@ -34,6 +37,14 @@ export interface OrthoOptions {
   box?: ClipBox | null;
   /** Corte de cada vista: planta por debajo de un nivel, alzado al norte de N, perfil al este de E */
   cuts?: { PLANTA?: number; ALZADO?: number; PERFIL?: number };
+  /** Representación de cañerías: doble línea (por defecto), unifilar o mixta (≤ 2" unifilar) */
+  pipeStyle?: OrthoPipeStyle;
+  /** Mostrar elevaciones BOP EL. (fondo de caño) en tramos horizontales */
+  showBop?: boolean;
+  /** Denominador de escala fija (ej. 50 para 1:50); si no entra en el papel, cae a escala automática */
+  fixedScale?: number | null;
+  /** Nombre personalizado de la vista guardada para el rótulo */
+  viewName?: string;
 }
 
 const MARGIN = 9;
@@ -103,6 +114,10 @@ function collect(graph: PipingGraph, view: OrthoView, o: OrthoOptions): View {
     // Los equipos no se cortan: cada parte se dibuja si alguna punta está del lado que se ve
     bodies.push(...equipmentBodies(eq).filter((b) => !box || touches(b, box)));
   }
+  for (const st of o.structures ?? []) {
+    if (!st.visible) continue;
+    bodies.push(...structureBodies(st).filter((b) => !box || touches(b, box)));
+  }
   return { view, bodies, ext: extents(view, bodies) };
 }
 
@@ -156,7 +171,12 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   const rows = [rowA, rowB].filter(Boolean).length;
   const freeW = area.x1 - area.x0 - cols * (PAD.left + PAD.right);
   const freeH = area.y1 - area.y0 - rows * (PAD.bottom + PAD.top);
-  const den = pickScale(Math.max((size(colA) + size(colB)) / freeW, (size(rowA) + size(rowB)) / freeH, 1));
+  const autoDen = pickScale(Math.max((size(colA) + size(colB)) / freeW, (size(rowA) + size(rowB)) / freeH, 1));
+  const fixedValid =
+    o.fixedScale && o.fixedScale > 0
+      ? (size(colA) + size(colB)) / o.fixedScale <= freeW && (size(rowA) + size(rowB)) / o.fixedScale <= freeH
+      : false;
+  const den = fixedValid ? Math.max(1, Math.round(o.fixedScale!)) : autoDen;
   const k = 1 / den;
 
   // Lo que sobra se reparte entre las vistas
@@ -180,17 +200,38 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   for (const v of views) {
     const at = mapOf(v);
     const { u, v: w } = PROJ[v.view];
-    for (const t of lineTags(graph, v.bodies, (p) => at(u(p), w(p)))) {
-      const cur = owner.get(t.text);
-      if (!cur || t.len > cur.len + 0.5) owner.set(t.text, { view: v.view, len: t.len });
+    for (const t of lineTags(graph, v.bodies, (p) => at(u(p), w(p)), { showBop: o.showBop })) {
+      const cur = owner.get(t.key);
+      if (!cur || t.len > cur.len + 0.5) owner.set(t.key, { view: v.view, len: t.len });
     }
   }
-  for (const v of views) drawView(b, graph, v, mapOf(v), o, all, (text) => owner.get(text)?.view === v.view);
+  for (const v of views) drawView(b, graph, v, mapOf(v), o, all, (key) => owner.get(key)?.view === v.view);
   if (plan) drawPlanNorth(b, [area.x1 - 9, area.y0 + 12]);
 
   // Columna derecha
   const tx = W - MARGIN - rightW;
   const tbH = small ? 44 : 50;
+  const cutNotes = views
+    .filter((v) => o.cuts?.[v.view] !== undefined)
+    .map((v) => {
+      const n = Math.round(o.cuts![v.view]!);
+      const what = v.view === 'PLANTA' ? `lo que está debajo de EL ${n}` : v.view === 'ALZADO' ? `lo que está al Norte de N ${n}` : `lo que está al Este de E ${n}`;
+      return `Corte ${CUT[v.view]}-${CUT[v.view]}: se ve ${what}.`;
+    });
+  const notes = [
+    ...cutNotes,
+    ...(o.box ? ['Recortado con la caja de corte del visor.'] : []),
+    ...(cutNotes.length || o.box ? ['Los equipos y accesorios no se cortan: se dibujan enteros.'] : []),
+    ...(o.pipeStyle === 'single'
+      ? ['Representación unifilar al eje de cañería.']
+      : o.pipeStyle === 'mixed'
+        ? ['Representación mixta: ≤2" unifilar, >2" doble línea.']
+        : []),
+    o.showBop ? 'Cotas en mm. Elevaciones BOP EL. a fondo de caño; cotas entre ejes.' : 'Cotas en mm. Niveles y cotas al eje de la cañería.',
+    'Vistas en primer diedro (ISO-E).'
+  ];
+  const notesFloorY = MARGIN + tbH + 2.6 + notes.length * 3 + 2;
+
   let y = H - MARGIN;
   const shown = new Set(views.flatMap((v) => v.bodies.map((x) => x.id)));
   const lines = new Map<string, { nd: Set<number>; n: number }>();
@@ -217,8 +258,9 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
     small ? 8 : 16
   );
   const eqs = (o.equipment ?? []).filter((e) => e.visible && shown.has(e.id));
-  if (eqs.length) {
+  if (eqs.length && y - notesFloorY > 20) {
     const cw = (rightW - 24) / 3;
+    const maxEq = Math.max(1, Math.min(small ? 6 : 12, Math.floor((y - 1.8 - notesFloorY) / 3.9) - 3));
     y = table(
       b,
       tx,
@@ -232,26 +274,30 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
         { h: 'EL', w: cw, align: 'r' }
       ],
       eqs.map((e) => [e.tag, ...e.position.map((n) => String(Math.round(n)))]),
-      small ? 6 : 12
+      maxEq
     );
   }
-  const cutNotes = views
-    .filter((v) => o.cuts?.[v.view] !== undefined)
-    .map((v) => {
-      const n = Math.round(o.cuts![v.view]!);
-      const what = v.view === 'PLANTA' ? `lo que está debajo de EL ${n}` : v.view === 'ALZADO' ? `lo que está al Norte de N ${n}` : `lo que está al Este de E ${n}`;
-      return `Corte ${CUT[v.view]}-${CUT[v.view]}: se ve ${what}.`;
-    });
-  const notes = [
-    ...cutNotes,
-    ...(o.box ? ['Recortado con la caja de corte del visor.'] : []),
-    ...(cutNotes.length || o.box ? ['Los equipos y accesorios no se cortan: se dibujan enteros.'] : []),
-    'Cotas en mm. Niveles y cotas al eje de la cañería.',
-    'Vistas en primer diedro (ISO-E).'
-  ];
+  const sts = (o.structures ?? []).filter((s) => s.visible && shown.has(s.id));
+  if (sts.length && y - notesFloorY > 18) {
+    const maxSt = Math.max(1, Math.min(small ? 5 : 10, Math.floor((y - 1.8 - notesFloorY) / 3.9) - 3));
+    y = table(
+      b,
+      tx,
+      y - 1.8,
+      rightW,
+      'ESTRUCTURAS',
+      [
+        { h: 'Tag', w: 24, align: 'l' },
+        { h: 'Tipo', w: rightW - 48, align: 'l' },
+        { h: 'EL', w: 24, align: 'r' }
+      ],
+      sts.map((s) => [s.tag, STRUCTURE_PRESETS[s.kind].label, String(Math.round(s.position[2]))]),
+      maxSt
+    );
+  }
   notes.forEach((n, i) => b.text([tx + 1.8, MARGIN + tbH + 2.6 + (notes.length - 1 - i) * 3], fitText(n, 1.8, rightW - 24), 1.8, 'TEXT'));
   drawFirstAngle(b, [tx + rightW - 19, MARGIN + tbH + 5.5]);
-  const title = views.length === 1 ? viewTitle(views[0].view, o) : 'PLANTA Y VISTAS';
+  const title = o.viewName?.trim() || (views.length === 1 ? viewTitle(views[0].view, o) : 'PLANTA Y VISTAS');
   titleBlock(b, tx, MARGIN, rightW, tbH, graph, null, title, o, `1:${den}`);
 
   return { name: views.length === 1 ? TITLE[views[0].view].split(' ')[0].replace(/^(.)(.*)$/, (_, p: string, q: string) => p + q.toLowerCase()) : 'Vistas', width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' };
@@ -287,7 +333,36 @@ const insideHull = (p: Pt, h: Pt[]) =>
 
 type Map2 = (u: number, v: number) => Pt;
 
-function drawView(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: OrthoOptions, all: View[], tagged: (text: string) => boolean) {
+const useSingleLine = (body: Body, style: OrthoPipeStyle = 'double'): boolean => {
+  if (body.kind !== 'pipe' && body.kind !== 'fitting') return false;
+  if (style === 'single') return true;
+  if (style === 'mixed') return (body.nominalDiameter ?? 0) <= 2 + 1e-6;
+  return false;
+};
+
+/** Tira blanca de grosor fijo (para cortar trazos traseros en modo unifilar) */
+function drawMaskStrip(b: SheetBuilder, a: Pt, z: Pt, halfW = 0.45) {
+  const dx = z[0] - a[0];
+  const dy = z[1] - a[1];
+  const l = Math.hypot(dx, dy);
+  if (l < 1.2) return;
+  const nx = (-dy / l) * halfW;
+  const ny = (dx / l) * halfW;
+  b.poly(
+    [
+      [a[0] + nx, a[1] + ny],
+      [z[0] + nx, z[1] + ny],
+      [z[0] - nx, z[1] - ny],
+      [a[0] - nx, a[1] - ny]
+    ],
+    true,
+    0,
+    'MASK',
+    true
+  );
+}
+
+function drawView(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: OrthoOptions, all: View[], tagged: (key: string) => boolean) {
   const { u, v, near, eye } = PROJ[view.view];
   const { ext } = view;
   const P = (p: THREE.Vector3): Pt => at(u(p), v(p));
@@ -304,6 +379,47 @@ function drawView(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: 
   for (const { body } of order) {
     const layer: Layer = body.kind === 'pipe' ? 'PIPE' : body.kind === 'fitting' ? 'SYMBOL' : 'SUPPORT';
     const w = body.kind === 'pipe' ? 0.3 : body.kind === 'fitting' ? 0.26 : 0.22;
+
+    if (useSingleLine(body, o.pipeStyle) && body.singleLine?.length) {
+      const lines2d = body.singleLine.map((pts) => pts.map(P));
+      for (const pts of lines2d) {
+        for (let i = 1; i < pts.length; i++) drawMaskStrip(b, pts[i - 1], pts[i], 0.45);
+      }
+      for (const pts of lines2d) {
+        if (pts.length >= 2) b.poly(pts, false, body.kind === 'pipe' ? 0.48 : 0.42, layer);
+      }
+      const first = lines2d[0];
+      if (first && first.length >= 2) {
+        const a = first[0];
+        const z = first[first.length - 1];
+        const segLen = Math.hypot(z[0] - a[0], z[1] - a[1]);
+        if (segLen >= 0.4) {
+          const dx = (z[0] - a[0]) / segLen;
+          const dy = (z[1] - a[1]) / segLen;
+          const nx = -dy;
+          const ny = dx;
+          const mid: Pt = [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2];
+          if (body.compType === 'FLANGE') {
+            b.line([mid[0] + nx, mid[1] + ny], [mid[0] - nx, mid[1] - ny], 0.4, 'SYMBOL');
+          } else if (body.compType === 'VALVE' && segLen >= 2.2) {
+            const hl = Math.min(1.6, segLen * 0.42);
+            const a1: Pt = [mid[0] - dx * hl, mid[1] - dy * hl];
+            const z1: Pt = [mid[0] + dx * hl, mid[1] + dy * hl];
+            b.poly([[a1[0] + nx, a1[1] + ny], [a1[0] - nx, a1[1] - ny], mid], true, 0.25, 'SYMBOL', false);
+            b.poly([[z1[0] + nx, z1[1] + ny], [z1[0] - nx, z1[1] - ny], mid], true, 0.25, 'SYMBOL', false);
+          }
+        }
+      }
+      if (body.axis) {
+        const { a, b: z, cutA, cutB } = body.axis;
+        const dir = z.clone().sub(a).normalize();
+        const facing = dir.dot(eye);
+        const cutEnd = facing > 0.5 && cutB ? z : facing < -0.5 && cutA ? a : null;
+        if (cutEnd) b.circle(P(cutEnd), 0.75, 0.25, layer, true);
+      }
+      continue;
+    }
+
     const hulls = body.solids.map((s) => convexHull(s.map(P)));
     // Contorno de la unión: primero todos con borde, después todos en blanco por encima
     for (const h of hulls) b.poly(h, true, w * 2, layer, true);
@@ -479,17 +595,28 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
   }
   // Niveles a la derecha del alzado y del perfil
   // Dos niveles casi iguales (una excéntrica): el de arriba se escribe más alto, con la línea quebrada
+  const horizRuns = o.showBop
+    ? view.bodies
+        .filter((body) => body.kind === 'pipe' && body.axis && Math.abs(body.axis.a.z - body.axis.b.z) < 2)
+        .map((body) => ({
+          clZ: (body.axis!.a.z + body.axis!.b.z) / 2,
+          r: body.axis!.r
+        }))
+    : [];
   let lastY = -Infinity;
   for (const lv of thin(vertical.map((x) => ({ ...x, q: -x.q })), 4.2 * mm)) {
-    const real = at(0, lv.t)[1];
+    const matchRun = horizRuns.find((run) => Math.abs(run.clZ - lv.t) < 2);
+    const levelZ = matchRun ? Math.round(matchRun.clZ - matchRun.r) : lv.t;
+    const real = at(0, levelZ)[1];
     const y = Math.max(real, lastY + 3.2);
     lastY = y;
     const x = x1 + 5;
     b.poly(y === real ? [[at(-lv.q, 0)[0], y], [x, y]] : [[at(-lv.q, 0)[0], real], [x1 + 1.5, real], [x1 + 3, y], [x, y]], false, 0.1, 'DIM');
     b.poly([[x, y], [x + 1, y + 1.5], [x - 1, y + 1.5]], true, 0.15, 'DIM', false);
-    const text = `EL ${lv.t >= 0 ? '+' : ''}${Math.round(lv.t)}`;
-    b.text([x + 1.8, y + 0.3], text, 1.9, 'TEXT');
-    b.reserve(obb([x + 1.8 + textWidth(text, 1.9) / 2, y + 1], textWidth(text, 1.9) / 2 + 0.3, 1.1));
+    const text = matchRun ? `BOP EL. ${levelZ >= 0 ? '+' : ''}${levelZ}` : `EL ${lv.t >= 0 ? '+' : ''}${Math.round(lv.t)}`;
+    const sz = matchRun ? 1.75 : 1.9;
+    b.text([x + 1.8, y + 0.3], text, sz, 'TEXT');
+    b.reserve(obb([x + 1.8 + textWidth(text, sz) / 2, y + 1], textWidth(text, sz) / 2 + 0.3, 1.1));
   }
 }
 
@@ -552,7 +679,22 @@ function drawViewLabels(b: SheetBuilder, graph: PipingGraph, view: View, P: (p: 
     );
     if (!hidden) label(c, e.tag, 2.6);
   }
-  for (const { text, at } of lineTags(graph, view.bodies, P)) if (tagged(text)) label(at, text, 2.2);
+  for (const st of o.structures ?? []) {
+    if (!st.visible) continue;
+    const parts = view.bodies.filter((x) => x.id === st.id);
+    if (!parts.length) continue;
+    const pts = parts.flatMap((x) => x.solids.flat()).map(P);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const c: Pt = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    const { near } = PROJ[view.view];
+    const front = Math.max(...parts.flatMap((x) => x.solids.flat()).map(near));
+    const hidden = view.bodies.some(
+      (x) => x.kind === 'equipment' && Math.max(...x.solids.flat().map(near)) > front && x.solids.some((s) => insideHull(c, convexHull(s.map(P))))
+    );
+    if (!hidden) label(c, st.tag, 2.0);
+  }
+  for (const { key, text, at } of lineTags(graph, view.bodies, P, { showBop: o.showBop })) if (tagged(key)) label(at, text, 2.2);
 }
 
 // ---------------------------------------------------------------------------------------------

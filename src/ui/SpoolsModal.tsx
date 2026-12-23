@@ -4,12 +4,15 @@ import { usePipingStore } from '../store/usePipingStore';
 import { FieldWeldKind } from '../types/piping';
 import { computeSpools, spoolSheetText, Spool, SpoolWeld } from '../core/spools/spoolEngine';
 import { downloadFile } from '../utils/fileDownloader';
-import { SPOOL_COLORS } from '../viewport/spoolColors';
+import { SPOOL_COLORS, QA_STAGE_COLORS, colorHexCss } from '../viewport/spoolColors';
 import { useProjectStore } from '../store/useProjectStore';
 import { exportDrawingsPdf } from './DrawingsSection';
 import { WeldsTab } from './WeldsTab';
 import { WeightsTab } from './WeightsTab';
+import { QaTab } from './QaTab';
+import { QA_STAGE_LABEL, QA_STAGE_SHORT, resolveSpoolQa } from '../core/qa/spoolQa';
 import { centerDistances, computeWeights, fmtKg, weightLabel } from '../core/weights/weights';
+import { QrCode } from 'lucide-react';
 
 const mm = (v: number) => `${Math.round(v)}`;
 const nd = (v: number) => `${v}"`;
@@ -18,7 +21,7 @@ const WELD_LABEL: Record<string, string> = { SHOP: 'Taller', FW: 'Campo', FFW: '
 
 /**
  * Spools de la línea: piezas de taller separadas en bridas y soldaduras de campo,
- * con su lista de cortes, accesorios y soldaduras, y los materiales de montaje.
+ * con su lista de cortes, accesorios y soldaduras, avance QA/QC y materiales de montaje.
  */
 export const SpoolsModal: React.FC = () => {
   const isOpen = usePipingStore((s) => s.isSpoolsOpen);
@@ -30,9 +33,12 @@ export const SpoolsModal: React.FC = () => {
   const toggleSpoolView = usePipingStore((s) => s.toggleSpoolView);
   const setFieldWeld = usePipingStore((s) => s.setFieldWeld);
   const setSelectedComponentId = usePipingStore((s) => s.setSelectedComponentId);
+  const qaView = useProjectStore((s) => s.qaView);
+  const spoolQa = useProjectStore((s) => s.spoolQa);
+  const weldLog = useProjectStore((s) => s.weldLog);
 
   const [openId, setOpenId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'SPOOLS' | 'PESOS' | 'SOLDADURAS' | 'MONTAJE'>('SPOOLS');
+  const [tab, setTab] = useState<'SPOOLS' | 'QA' | 'PESOS' | 'SOLDADURAS' | 'MONTAJE'>('SPOOLS');
   const [weldSpool, setWeldSpool] = useState<string | null>(null);
   const spoolRequest = useProjectStore((s) => s.spoolRequest);
 
@@ -48,7 +54,11 @@ export const SpoolsModal: React.FC = () => {
 
   const result = useMemo(() => (isOpen ? computeSpools(graph) : null), [isOpen, graph, version]);
   const weights = useMemo(() => (result ? computeWeights(graph, result) : null), [graph, result]);
-  if (!isOpen || !result || !weights) return null;
+  const qaMap = useMemo(
+    () => (result ? resolveSpoolQa(graph, result, spoolQa, weldLog) : null),
+    [graph, result, spoolQa, weldLog]
+  );
+  if (!isOpen || !result || !weights || !qaMap) return null;
   const { spools, erection, welds } = result;
   const fieldCount = welds.filter((w) => w.kind !== 'SHOP').length;
   const totalInches = spools.reduce((n, s) => n + s.weldInches, 0);
@@ -89,28 +99,36 @@ export const SpoolsModal: React.FC = () => {
   };
 
   const exportCsv = () => {
-    const rows = [['Spool', 'Tipo', 'Item', 'ND', 'Cant', 'Largo corte (mm)', 'Sobrelargo (mm)', 'Extremo 1', 'Extremo 2', 'Descripcion']];
+    const rows = [['Spool', 'Tipo', 'Item', 'ND', 'Cant', 'Largo corte (mm)', 'Sobrelargo (mm)', 'Extremo 1', 'Extremo 2', 'Estado QA', 'Descripcion']];
     for (const sp of spools) {
       const w = weights.spools.get(sp.id)!;
-      rows.push([sp.id, 'PESO', '', '', '1', '', '', '', '', `${weightLabel(w)} vacio, ${fmtKg(w.wetKg)} kg lleno de agua`]);
+      const qaLabel = QA_STAGE_LABEL[qaMap.get(sp.id)?.stage ?? 'PENDIENTE'];
+      rows.push([sp.id, 'PESO', '', '', '1', '', '', '', '', qaLabel, `${weightLabel(w)} vacio, ${fmtKg(w.wetKg)} kg lleno de agua`]);
       for (const c of sp.cuts) {
-        rows.push([sp.id, 'CORTE', c.nippleId, nd(c.nominalDiameter), '1', mm(c.cutLengthMm), mm(c.allowanceMm), c.endFinish1, c.endFinish2, c.description]);
+        rows.push([sp.id, 'CORTE', c.nippleId, nd(c.nominalDiameter), '1', mm(c.cutLengthMm), mm(c.allowanceMm), c.endFinish1, c.endFinish2, qaLabel, c.description]);
       }
       for (const i of sp.items) {
-        rows.push([sp.id, i.type, i.skey || '', `${nd(i.nominalDiameter)}${i.reducedNominalDiameter ? `x${nd(i.reducedNominalDiameter)}` : ''}`, String(i.quantity), '', '', '', '', i.description]);
+        rows.push([sp.id, i.type, i.skey || '', `${nd(i.nominalDiameter)}${i.reducedNominalDiameter ? `x${nd(i.reducedNominalDiameter)}` : ''}`, String(i.quantity), '', '', '', '', qaLabel, i.description]);
       }
-      for (const w of sp.shopWelds) rows.push([sp.id, 'SOLDADURA', w.number, nd(w.nominalDiameter), '1', '', '', w.type, '', 'Taller']);
+      for (const w of sp.shopWelds) rows.push([sp.id, 'SOLDADURA', w.number, nd(w.nominalDiameter), '1', '', '', w.type, '', qaLabel, 'Taller']);
     }
     for (const w of welds.filter((x) => x.kind !== 'SHOP')) {
-      rows.push([w.spoolIds.join(' / '), 'SOLD. CAMPO', w.number, nd(w.nominalDiameter), '1', '', mm(w.allowanceMm ?? 0), w.type, '', WELD_LABEL[w.kind]]);
+      rows.push([w.spoolIds.join(' / '), 'SOLD. CAMPO', w.number, nd(w.nominalDiameter), '1', '', mm(w.allowanceMm ?? 0), w.type, '', '', WELD_LABEL[w.kind]]);
     }
-    for (const e of erection) rows.push(['MONTAJE', e.type, '', nd(e.nominalDiameter), String(e.quantity), '', '', '', '', e.description]);
+    for (const e of erection) rows.push(['MONTAJE', e.type, '', nd(e.nominalDiameter), String(e.quantity), '', '', '', '', '', e.description]);
     const csv = '﻿' + rows.map((r) => r.map((v) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(';')).join('\r\n');
     downloadFile(`Spools_${lineNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`, csv, 'text/csv');
   };
 
   const showIn3d = (sp: Spool) => {
     if (!spoolView) toggleSpoolView();
+    setSelectedComponentId(sp.componentIds[0]);
+    toggleSpools();
+  };
+
+  const showIn3dQa = (sp: Spool) => {
+    useProjectStore.getState().toggleQaView(true);
+    usePipingStore.getState().focusComponent(sp.componentIds[0], sp.componentIds);
     setSelectedComponentId(sp.componentIds[0]);
     toggleSpools();
   };
@@ -153,10 +171,31 @@ export const SpoolsModal: React.FC = () => {
               {spools.length} spools • {welds.length - fieldCount} soldaduras de taller ({Math.round(totalInches * 10) / 10} pulg-diám) • {fieldCount} de campo
             </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                toggleSpools();
+                useProjectStore.getState().setQrScannerOpen(true);
+              }}
+              className="px-2.5 h-8 rounded bg-[#0696d7]/20 hover:bg-[#0696d7] text-[#38bdf8] hover:text-white border border-[#0696d7]/60 text-[11px] font-bold flex items-center gap-1"
+              title="Escanear código QR del plano de spool"
+            >
+              <QrCode size={14} />
+              QR
+            </button>
             <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
               <input type="checkbox" checked={spoolView} onChange={toggleSpoolView} className="accent-[#0696d7]" />
               Colorear en 3D
+            </label>
+            <label className="flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={qaView}
+                onChange={() => useProjectStore.getState().toggleQaView()}
+                className="accent-emerald-500"
+              />
+              QA en 3D
             </label>
             <button
               type="button"
@@ -169,7 +208,7 @@ export const SpoolsModal: React.FC = () => {
         </div>
 
         <div className="flex shrink-0 px-4 pt-2 bg-[#161920] border-b border-[#343b48] gap-2 overflow-x-auto [&>button]:shrink-0">
-          {(['SPOOLS', 'PESOS', 'SOLDADURAS', 'MONTAJE'] as const).map((t) => (
+          {(['SPOOLS', 'QA', 'PESOS', 'SOLDADURAS', 'MONTAJE'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -178,7 +217,15 @@ export const SpoolsModal: React.FC = () => {
                 tab === t ? 'bg-[#1b1f26] text-emerald-400 border-[#343b48]' : 'text-slate-400 border-transparent hover:text-slate-200'
               }`}
             >
-              {t === 'SPOOLS' ? `Spools (${spools.length})` : t === 'PESOS' ? 'Pesos' : t === 'SOLDADURAS' ? `Soldaduras (${welds.length})` : `Montaje (${erection.length})`}
+              {t === 'SPOOLS'
+                ? `Spools (${spools.length})`
+                : t === 'QA'
+                ? 'Avance QA'
+                : t === 'PESOS'
+                ? 'Pesos'
+                : t === 'SOLDADURAS'
+                ? `Soldaduras (${welds.length})`
+                : `Montaje (${erection.length})`}
             </button>
           ))}
         </div>
@@ -186,6 +233,8 @@ export const SpoolsModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
           {tab === 'SOLDADURAS' ? (
             <WeldsTab result={result} spoolId={weldSpool && spools.some((s) => s.id === weldSpool) ? weldSpool : null} onSpoolChange={setWeldSpool} />
+          ) : tab === 'QA' ? (
+            <QaTab result={result} onFocusSpool={showIn3dQa} />
           ) : tab === 'PESOS' ? (
             <WeightsTab result={result} report={weights} onShow={showCenter} />
           ) : tab === 'SPOOLS' ? (
@@ -195,6 +244,8 @@ export const SpoolsModal: React.FC = () => {
               spools.map((sp) => {
                 const open = openId === sp.id;
                 const color = SPOOL_COLORS[sp.colorIndex % SPOOL_COLORS.length];
+                const qaStage = qaMap.get(sp.id)?.stage ?? 'PENDIENTE';
+                const qaCss = colorHexCss(QA_STAGE_COLORS[qaStage]);
                 return (
                   <div key={sp.id} className="border border-[#343b48] rounded-lg bg-[#20242c]">
                     <button
@@ -205,6 +256,17 @@ export const SpoolsModal: React.FC = () => {
                       <span className="flex items-center gap-2 min-w-0">
                         <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: `#${color.toString(16).padStart(6, '0')}` }} />
                         <span className="font-mono font-black text-amber-300 text-sm truncate">{sp.id}</span>
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 border"
+                          style={{
+                            color: qaCss,
+                            borderColor: `${qaCss}88`,
+                            backgroundColor: `${qaCss}22`
+                          }}
+                          title={`Estado QA/QC: ${QA_STAGE_LABEL[qaStage]}`}
+                        >
+                          {QA_STAGE_SHORT[qaStage]}
+                        </span>
                       </span>
                       <span className="font-mono text-[11px] text-slate-400 text-right">
                         {sp.cuts.length} cortes • {sp.shopWelds.length} sold. • {sp.envelopeMm.map(mm).join('×')} mm • {weightLabel(weights.spools.get(sp.id)!)}

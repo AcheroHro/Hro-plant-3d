@@ -1,6 +1,9 @@
 import { SerializedGraphState } from '../types/piping';
 import { SpecCatalogData } from '../core/specs/catalogTypes';
 import { EquipmentRecord } from '../core/equipment/equipmentCatalog';
+import { StructuralElement } from '../core/structure/structureCatalog';
+import type { SavedOrthoView } from '../store/useOrthoViewsStore';
+import type { SpoolQaRecord } from '../core/qa/spoolQa';
 import { WeldRecord } from '../core/welds/weldLog';
 
 /**
@@ -54,6 +57,9 @@ export interface ProjectRecord {
   notes: FieldNote[];
   reference?: ReferenceRecord;
   equipment?: EquipmentRecord[];
+  structures?: StructuralElement[];
+  orthoViews?: SavedOrthoView[];
+  spoolQa?: SpoolQaRecord[];
   /** Registro de soldaduras de obra */
   weldLog?: WeldRecord[];
 }
@@ -411,6 +417,9 @@ export async function importProjectBundle(text: string): Promise<ProjectRecord> 
       createdAt: src.createdAt,
       reference: src.reference,
       equipment: src.equipment,
+      structures: src.structures,
+      orthoViews: src.orthoViews,
+      spoolQa: src.spoolQa,
       weldLog: src.weldLog
     })) ?? rec
   );

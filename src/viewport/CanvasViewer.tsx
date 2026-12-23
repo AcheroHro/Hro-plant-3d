@@ -13,7 +13,11 @@ import { IncrementalBatches } from './incrementalBatches';
 import { buildSupportObject, createModelMaterials, modelPieces, ModelMaterials } from './modelPieces';
 import { applyIndustrialEnvironment } from './pbrTextures';
 import { computeSpools } from '../core/spools/spoolEngine';
-import { SPOOL_COLORS, ERECTION_COLOR, FIELD_COLORS, FIELD_UNCHANGED_COLOR, colorForLine } from './spoolColors';
+import { SPOOL_COLORS, ERECTION_COLOR, FIELD_COLORS, FIELD_UNCHANGED_COLOR, QA_STAGE_COLORS, QA_ERECTION_COLOR, colorForLine } from './spoolColors';
+import { resolveSpoolQa } from '../core/qa/spoolQa';
+import { deviceOrientationToCameraAngles } from '../core/qa/arOrientation';
+import { ArCameraStatus, ArHudBar } from '../ui/ArHudBar';
+import { QaOverlayBar } from '../ui/QaOverlayBar';
 import { useProjectStore } from '../store/useProjectStore';
 import { ChangeKind, diffStates } from '../core/field/changeLog';
 import { findScreenMagneticSnap } from './snapping/magneticSnap';
@@ -21,7 +25,10 @@ import { buildModelLabels, ModelLabel } from './modelLabels';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { useReferenceStore } from '../store/useReferenceStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
+import { useStructureStore } from '../store/useStructureStore';
+import { useOrthoViewsStore } from '../store/useOrthoViewsStore';
 import { buildEquipmentGroup } from './equipmentMesh';
+import { buildStructureGroup } from './structureMesh';
 import { buildPlantCompassGroup } from './plantCompass';
 import { buildInsulationGroup } from './insulationMesh';
 import { supportDimensions } from '../core/graph/supportDimensions';
@@ -88,6 +95,10 @@ export const CanvasViewer: React.FC = () => {
   const spoolView = usePipingStore((s) => s.spoolView);
   const fieldView = useProjectStore((s) => s.fieldView);
   const fieldBaseline = useProjectStore((s) => s.baseline);
+  const qaView = useProjectStore((s) => s.qaView);
+  const spoolQa = useProjectStore((s) => s.spoolQa);
+  const weldLog = useProjectStore((s) => s.weldLog);
+  const isQrScannerOpen = useProjectStore((s) => s.isQrScannerOpen);
   const triggerFrameAll = usePipingStore((s) => s.triggerFrameAll);
   const focusRequest = usePipingStore((s) => s.focusRequest);
   const setSnappedPortId = usePipingStore((s) => s.setSnappedPortId);
@@ -96,6 +107,7 @@ export const CanvasViewer: React.FC = () => {
   const connectRoutes = usePipingStore((s) => s.connectRoutes);
   const connectIndex = usePipingStore((s) => s.connectIndex);
   const connectTargetId = usePipingStore((s) => s.connectTargetId);
+  const connectTargetNozzle = usePipingStore((s) => s.connectTargetNozzle);
   const connectPicking = usePipingStore((s) => s.connectPicking);
   const applyRouting = usePipingStore((s) => s.applyRouting);
   const multiSelect = usePipingStore((s) => s.multiSelect);
@@ -117,9 +129,18 @@ export const CanvasViewer: React.FC = () => {
   const insulationThicknessMm = useUiConfigStore((s) => s.insulationThicknessMm);
   const touchDragMode = useUiConfigStore((s) => s.touchDragMode);
   const toggleTouchDragMode = useUiConfigStore((s) => s.toggleTouchDragMode);
+  const arMode = useUiConfigStore((s) => s.arMode);
+  const arOpacity = useUiConfigStore((s) => s.arOpacity);
+  const arShowGrid = useUiConfigStore((s) => s.arShowGrid);
+  const arGyroEnabled = useUiConfigStore((s) => s.arGyroEnabled);
   const dockCollapsed = useUiConfigStore((s) => s.dockCollapsed);
   const mobilePanel = useUiConfigStore((s) => s.mobilePanel);
   const phone = usePhoneLayout();
+  const arVideoRef = useRef<HTMLVideoElement>(null);
+  const [arFacingMode, setArFacingMode] = useState<'environment' | 'user'>('environment');
+  const [arCameraStatus, setArCameraStatus] = useState<ArCameraStatus>('idle');
+  const gyroOffsetRef = useRef<number | null>(null);
+  const lastGyroAzimuthRef = useRef<number | null>(null);
   // Estirar un caño arrastrando su grip: largo provisorio hasta soltar
   const [stretch, setStretch] = useState<{ compId: string; anchor: 'start' | 'end'; length: number } | null>(null);
   // Cota del caño elegido: al tocarla se edita el largo
@@ -145,7 +166,11 @@ export const CanvasViewer: React.FC = () => {
   const reference = useReferenceStore((s) => s.reference);
   const refGroupRef = useRef<THREE.LineSegments | null>(null);
   const equipmentItems = useEquipmentStore((s) => s.items);
+  const selectedEquipmentId = useEquipmentStore((s) => s.selectedEquipmentId);
   const equipmentGroupRef = useRef<THREE.Group | null>(null);
+  const structureItems = useStructureStore((s) => s.items);
+  const selectedStructureId = useStructureStore((s) => s.selectedStructureId);
+  const structureGroupRef = useRef<THREE.Group | null>(null);
 
   // Referencias para la escena Three.js
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -256,6 +281,8 @@ export const CanvasViewer: React.FC = () => {
       mats.forEach((m) => m.dispose());
     }
     const nextGrid = createAdaptiveGrid(spec, outdoor);
+    const uiNow = useUiConfigStore.getState();
+    nextGrid.visible = !uiNow.arMode || uiNow.arShowGrid;
     scene.add(nextGrid);
     gridRef.current = nextGrid;
   };
@@ -271,7 +298,9 @@ export const CanvasViewer: React.FC = () => {
     // 1. Inicializar Escena Three.js (Fondo oscuro CAD Plant 3D: #11161d o claro en modo Exterior)
     const scene = new THREE.Scene();
     const initialStyle = useUiConfigStore.getState().visualStyle;
-    scene.background = new THREE.Color(initialStyle === 'outdoor' ? 0xeef2f6 : 0x11161d);
+    scene.background = useUiConfigStore.getState().arMode
+      ? null
+      : new THREE.Color(initialStyle === 'outdoor' ? 0xeef2f6 : 0x11161d);
     sceneRef.current = scene;
 
     // 2. Inicializar Cámaras Perspectiva y Ortográfica con Z-Up
@@ -288,10 +317,11 @@ export const CanvasViewer: React.FC = () => {
 
     cameraRef.current = useUiConfigStore.getState().cameraProjection === 'orthographic' ? orthoCamera : perspCamera;
 
-    // 3. Inicializar Renderizador WebGL con tone mapping ACES para materiales PBR metálicos
+    // 3. Inicializar Renderizador WebGL con alfa para modo AR y tone mapping ACES para materiales PBR
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
+      alpha: true,
       powerPreference: 'high-performance'
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -629,12 +659,18 @@ export const CanvasViewer: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraProjection]);
 
-  // Aplicar estilo visual CAD (fondo, grilla, iluminación y materiales)
+  // Aplicar estilo visual CAD y transparencia de fondo para modo AR
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
     const outdoor = visualStyle === 'outdoor';
-    scene.background = new THREE.Color(outdoor ? 0xeef2f6 : 0x11161d);
+    if (arMode) {
+      scene.background = null;
+      rendererRef.current?.setClearColor(0x000000, 0);
+    } else {
+      scene.background = new THREE.Color(outdoor ? 0xeef2f6 : 0x11161d);
+      rendererRef.current?.setClearAlpha(1);
+    }
     const lights = lightsRef.current;
     if (lights) {
       lights.ambient.intensity = outdoor ? 1.25 : 0.85;
@@ -644,19 +680,103 @@ export const CanvasViewer: React.FC = () => {
     if (gridRef.current) {
       gridKeyRef.current = '';
       syncAdaptiveGrid(outdoor);
+      gridRef.current.visible = !arMode || arShowGrid;
     }
     modelMaterialsRef.current?.setVisualStyle(visualStyle);
     requestRenderRef.current();
-  }, [visualStyle]);
+  }, [visualStyle, arMode, arShowGrid]);
+
+  // Stream de cámara trasera/frontal en modo AR (se pausa mientras el escáner QR usa la cámara)
+  useEffect(() => {
+    if (!arMode || isQrScannerOpen) {
+      setArCameraStatus('idle');
+      return;
+    }
+    let active = true;
+    let stream: MediaStream | null = null;
+    const videoEl = arVideoRef.current;
+
+    const startCamera = async () => {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        if (active) setArCameraStatus('fallback');
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: arFacingMode } },
+          audio: false
+        });
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (videoEl) {
+          videoEl.srcObject = stream;
+          await videoEl.play().catch(() => undefined);
+        }
+        setArCameraStatus('live');
+      } catch {
+        if (active) setArCameraStatus('fallback');
+      }
+    };
+
+    void startCamera();
+    return () => {
+      active = false;
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (videoEl) videoEl.srcObject = null;
+    };
+  }, [arMode, arFacingMode, isQrScannerOpen]);
+
+  // Seguimiento de orientación por giroscopio en modo AR (cuaterniones Z-up sin bloqueo cardánico)
+  useEffect(() => {
+    if (!arMode || !arGyroEnabled) {
+      gyroOffsetRef.current = null;
+      lastGyroAzimuthRef.current = null;
+      return;
+    }
+    const handleOrientation = (ev: DeviceOrientationEvent) => {
+      if (useUiConfigStore.getState().arLocked) return;
+      if (ev.alpha === null && ev.beta === null && ev.gamma === null) return;
+      const screenAngle =
+        typeof window !== 'undefined'
+          ? (window.screen?.orientation?.angle ?? (window as Window & { orientation?: number }).orientation ?? 0)
+          : 0;
+      const raw = deviceOrientationToCameraAngles(ev.alpha ?? 0, ev.beta ?? 90, ev.gamma ?? 0, screenAngle, 0);
+      lastGyroAzimuthRef.current = raw.azimuth;
+      if (gyroOffsetRef.current === null) {
+        gyroOffsetRef.current = cameraAzimuthRef.current - raw.azimuth;
+      }
+      const next = deviceOrientationToCameraAngles(
+        ev.alpha ?? 0,
+        ev.beta ?? 90,
+        ev.gamma ?? 0,
+        screenAngle,
+        gyroOffsetRef.current
+      );
+      const da = Math.atan2(Math.sin(next.azimuth - cameraAzimuthRef.current), Math.cos(next.azimuth - cameraAzimuthRef.current));
+      cameraAzimuthRef.current += da * 0.25;
+      cameraPolarRef.current = THREE.MathUtils.clamp(cameraPolarRef.current + (next.polar - cameraPolarRef.current) * 0.25, 0.06, Math.PI - 0.06);
+      updateCameraPosition();
+    };
+    window.addEventListener('deviceorientation', handleOrientation);
+    return () => window.removeEventListener('deviceorientation', handleOrientation);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arMode, arGyroEnabled]);
 
   // Función Encuadrar Todo (Zoom Extents) respetando barra superior e inferior/lateral del teléfono
   const executeFrameAll = () => {
     if (!cameraRef.current || !pipeGroupRef.current || !containerRef.current) return;
     // Solo lo visible: en la malla fusionada una pieza borrada queda apagada hasta el reagrupado
     const box = visibleBounds(pipeGroupRef.current);
-    // Sin cañerías todavía: se encuadran los equipos o la referencia de obra, si hay alguno a la vista
-    if (box.isEmpty() && equipmentGroupRef.current && equipmentGroupRef.current.children.length > 0) {
-      box.setFromObject(equipmentGroupRef.current);
+    // Sin cañerías todavía: se encuadran los equipos, estructuras o la referencia de obra, si hay alguno a la vista
+    if (box.isEmpty()) {
+      if (equipmentGroupRef.current && equipmentGroupRef.current.children.length > 0) {
+        box.expandByObject(equipmentGroupRef.current);
+      }
+      if (structureGroupRef.current && structureGroupRef.current.children.length > 0) {
+        box.expandByObject(structureGroupRef.current);
+      }
     }
     if (box.isEmpty() && refGroupRef.current?.visible) box.setFromObject(refGroupRef.current);
     if (box.isEmpty()) {
@@ -772,8 +892,9 @@ export const CanvasViewer: React.FC = () => {
     const materials = modelMaterialsRef.current;
 
     // Vista por spools: un color por spool y gris para el material de montaje
-    const spoolResult = spoolView ? computeSpools(graph) : null;
+    const spoolResult = spoolView || qaView ? computeSpools(graph) : null;
     const spoolColorIndex = new Map(spoolResult?.spools.map((sp) => [sp.id, sp.colorIndex]) ?? []);
+    const qaResolved = qaView && spoolResult ? resolveSpoolQa(graph, spoolResult, spoolQa, weldLog) : null;
     // Vista de campo: lo que cambió respecto del PCF de Plant, por color
     const fieldColor = new Map<string, number>();
     if (fieldView && fieldBaseline) {
@@ -792,8 +913,13 @@ export const CanvasViewer: React.FC = () => {
     const revision = activeRevision();
     const colorOf = (compId: string): number | null => {
       if (revision) return revisionColor(revision.currentKinds, compId);
+      if (qaView && spoolResult && qaResolved) {
+        const sid = spoolResult.spoolOf.get(compId);
+        const st = sid ? qaResolved.get(sid)?.stage : undefined;
+        return st ? QA_STAGE_COLORS[st] : QA_ERECTION_COLOR;
+      }
       if (fieldView && fieldBaseline) return fieldColor.get(compId) ?? FIELD_UNCHANGED_COLOR;
-      if (spoolResult) {
+      if (spoolResult && spoolView) {
         const sid = spoolResult.spoolOf.get(compId);
         return sid ? SPOOL_COLORS[(spoolColorIndex.get(sid) ?? 0) % SPOOL_COLORS.length] : ERECTION_COLOR;
       }
@@ -828,7 +954,7 @@ export const CanvasViewer: React.FC = () => {
     for (const obj of [...batches, ...rest]) pipeGroup.add(obj);
     batchesRef.current = batches;
     requestRenderRef.current();
-  }, [graph, version, revisionView, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine]);
+  }, [graph, version, revisionView, collidingComponentIds, spoolView, fieldView, fieldBaseline, qaView, spoolQa, weldLog, isolation, hiddenLines, colorByLine]);
 
   // Al cerrar el visor se sueltan las mallas guardadas, asistencia visual y materiales del modelo
   useEffect(
@@ -853,8 +979,9 @@ export const CanvasViewer: React.FC = () => {
       scaleAssistRef.current = null;
     }
     const visibleIds = shownIds(graph, isolation, hiddenLines);
-    const spoolResult = spoolView ? computeSpools(graph) : null;
+    const spoolResult = spoolView || qaView ? computeSpools(graph) : null;
     const spoolColorIndex = new Map(spoolResult?.spools.map((sp) => [sp.id, sp.colorIndex]) ?? []);
+    const qaResolved = qaView && spoolResult ? resolveSpoolQa(graph, spoolResult, spoolQa, weldLog) : null;
     const fieldColor = new Map<string, number>();
     if (fieldView && fieldBaseline) {
       for (const ch of diffStates(fieldBaseline, graph.serialize())) {
@@ -870,8 +997,13 @@ export const CanvasViewer: React.FC = () => {
     const revision = activeRevision();
     const colorOf = (compId: string): number | null => {
       if (revision) return revisionColor(revision.currentKinds, compId);
+      if (qaView && spoolResult && qaResolved) {
+        const sid = spoolResult.spoolOf.get(compId);
+        const st = sid ? qaResolved.get(sid)?.stage : undefined;
+        return st ? QA_STAGE_COLORS[st] : QA_ERECTION_COLOR;
+      }
       if (fieldView && fieldBaseline) return fieldColor.get(compId) ?? FIELD_UNCHANGED_COLOR;
-      if (spoolResult) {
+      if (spoolResult && spoolView) {
         const sid = spoolResult.spoolOf.get(compId);
         return sid ? SPOOL_COLORS[(spoolColorIndex.get(sid) ?? 0) % SPOOL_COLORS.length] : ERECTION_COLOR;
       }
@@ -891,7 +1023,7 @@ export const CanvasViewer: React.FC = () => {
     scene.add(assist.group);
     scaleAssistRef.current = assist;
     requestRenderRef.current();
-  }, [graph, version, revisionView, collidingComponentIds, spoolView, fieldView, fieldBaseline, isolation, hiddenLines, colorByLine, visualStyle, selectedComponentId]);
+  }, [graph, version, revisionView, collidingComponentIds, spoolView, fieldView, fieldBaseline, qaView, spoolQa, weldLog, isolation, hiddenLines, colorByLine, visualStyle, selectedComponentId]);
 
   // Pieza elegida y selección múltiple: se apagan sus triángulos en las mallas fusionadas y se
   // dibujan aparte con el color de selección. Elegir otra pieza no rearma el modelo.
@@ -1146,12 +1278,44 @@ export const CanvasViewer: React.FC = () => {
       new THREE.Plane(new THREE.Vector3(0, 0, -1), z1 + pad)
     ];
     const helper = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)), 0xf59e0b);
-    scene.add(helper);
+    const orthoCubeGroup = new THREE.Group();
+    const sx = Math.max(1, x1 - x0);
+    const sy = Math.max(1, y1 - y0);
+    const sz = Math.max(1, z1 - z0);
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const cz = (z0 + z1) / 2;
+    const cubeGeom = new THREE.BoxGeometry(sx, sy, sz);
+    const cubeMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.05,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const cubeMesh = new THREE.Mesh(cubeGeom, cubeMat);
+    cubeMesh.position.set(cx, cy, cz);
+    const topGeom = new THREE.PlaneGeometry(sx, sy);
+    const topMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.11,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const topPlane = new THREE.Mesh(topGeom, topMat);
+    topPlane.position.set(cx, cy, z1);
+    orthoCubeGroup.add(cubeMesh, topPlane);
+    scene.add(helper, orthoCubeGroup);
     requestRenderRef.current();
     return () => {
-      scene.remove(helper);
+      scene.remove(helper, orthoCubeGroup);
       helper.geometry.dispose();
       (helper.material as THREE.Material).dispose();
+      cubeGeom.dispose();
+      cubeMat.dispose();
+      topGeom.dispose();
+      topMat.dispose();
       renderer.clippingPlanes = [];
       requestRenderRef.current();
     };
@@ -1254,6 +1418,12 @@ export const CanvasViewer: React.FC = () => {
         ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), target.direction);
         ring.renderOrder = 998;
         cursorGroup.add(ring);
+      } else if (connectTargetNozzle) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(od * 0.9, od * 0.12, 10, 28), overlay(0xe879f9));
+        ring.position.set(...connectTargetNozzle.position);
+        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...connectTargetNozzle.direction).normalize());
+        ring.renderOrder = 998;
+        cursorGroup.add(ring);
       }
       requestRenderRef.current();
       return;
@@ -1331,7 +1501,7 @@ export const CanvasViewer: React.FC = () => {
     cursorGroup.add(handle);
     handleRef.current = handle;
     requestRenderRef.current();
-  }, [graph, version, selectedPortId, selectedComponentId, activeDirection, numpadValue, connectRoutes, connectIndex, connectTargetId, multiMode, stretch, showPlantCompass]);
+  }, [graph, version, selectedPortId, selectedComponentId, activeDirection, numpadValue, connectRoutes, connectIndex, connectTargetId, connectTargetNozzle, multiMode, stretch, showPlantCompass]);
 
   // Proyectar etiquetas cuando se encienden o cambian
   useEffect(() => {
@@ -1348,13 +1518,15 @@ export const CanvasViewer: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedComponentId, version]);
 
-  // La referencia de obra y los equipos se guardan con el proyecto: al cambiar de modelo se traen los suyos
+  // La referencia de obra, los equipos y las estructuras se guardan con el proyecto
   useEffect(() => {
     void useReferenceStore.getState().loadForActiveProject();
     void useEquipmentStore.getState().loadForActiveProject();
+    void useStructureStore.getState().loadForActiveProject();
+    void useOrthoViewsStore.getState().loadForActiveProject();
   }, [graph]);
 
-  // Equipos de proceso (tanques, recipientes, bombas) con boquillas conectables
+  // Equipos de proceso (tanques, recipientes, bombas, etc.) con boquillas conectables
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene || !equipmentItems.length) {
@@ -1365,7 +1537,7 @@ export const CanvasViewer: React.FC = () => {
     group.name = 'equipment-layer';
     for (const eq of equipmentItems) {
       if (!eq.visible) continue;
-      group.add(buildEquipmentGroup(eq, visualStyle));
+      group.add(buildEquipmentGroup(eq, visualStyle, eq.id === selectedEquipmentId));
     }
     scene.add(group);
     equipmentGroupRef.current = group;
@@ -1376,7 +1548,31 @@ export const CanvasViewer: React.FC = () => {
       if (equipmentGroupRef.current === group) equipmentGroupRef.current = null;
       requestRenderRef.current();
     };
-  }, [equipmentItems, visualStyle]);
+  }, [equipmentItems, visualStyle, selectedEquipmentId]);
+
+  // Estructuras metálicas (W / IPE / HEB / UPN), bases H°A° y sleepers
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || !structureItems.length) {
+      requestRenderRef.current();
+      return;
+    }
+    const group = new THREE.Group();
+    group.name = 'structure-layer';
+    for (const st of structureItems) {
+      if (!st.visible) continue;
+      group.add(buildStructureGroup(st, visualStyle, st.id === selectedStructureId));
+    }
+    scene.add(group);
+    structureGroupRef.current = group;
+    requestRenderRef.current();
+    return () => {
+      scene.remove(group);
+      disposeObject(group);
+      if (structureGroupRef.current === group) structureGroupRef.current = null;
+      requestRenderRef.current();
+    };
+  }, [structureItems, visualStyle, selectedStructureId]);
 
   // Envolvente translúcida de aislación térmica (Toggle Insulation Display de Plant 3D)
   useEffect(() => {
@@ -1780,6 +1976,7 @@ export const CanvasViewer: React.FC = () => {
     } else if (pointers.length === 1 && dragLengthRef.current) {
       dragLength(e);
     } else if (pointers.length === 1) {
+      if (useUiConfigStore.getState().arMode && useUiConfigStore.getState().arLocked) return;
       if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
         const cam = cameraRef.current;
         const container = containerRef.current;
@@ -1812,6 +2009,7 @@ export const CanvasViewer: React.FC = () => {
         }
       }
     } else if (pointers.length === 2) {
+      if (useUiConfigStore.getState().arMode && useUiConfigStore.getState().arLocked) return;
       // 2 dedos: Paneo 1:1 exacto + Zoom exponencial anclado al centro del pellizco
       const cam = cameraRef.current;
       const container = containerRef.current;
@@ -1993,32 +2191,47 @@ export const CanvasViewer: React.FC = () => {
         }
 
         // Prioridad 1.5: Boquillas de equipos de proceso y vigas de Pipe Rack
-        if (!handled && equipmentGroupRef.current && !store.multiMode && !store.connectPicking) {
-          const eqHits = raycaster.intersectObjects(equipmentGroupRef.current.children, true);
+        const eqHits =
+          !handled && equipmentGroupRef.current && !store.multiMode
+            ? raycaster.intersectObjects(equipmentGroupRef.current.children, true)
+            : [];
+        if (!handled && eqHits.length > 0) {
           const nozzleHit = eqHits.find((h) => h.object.userData?.nozzleRef);
           if (nozzleHit) {
             const ref = nozzleHit.object.userData.nozzleRef as {
+              equipmentId: string;
               equipmentTag: string;
+              nozzleId: string;
               nozzleTag: string;
               nominalDiameter: number;
+              pressureClass?: string;
               position: [number, number, number];
               direction: [number, number, number];
             };
-            if (store.alignPicking) {
+            if (store.connectPicking) {
+              store.pickConnectTargetNozzle(ref);
+            } else if (store.alignPicking) {
               store.pickAlignTarget(new THREE.Vector3(...ref.position));
             } else {
               store.startFromNozzle(
                 new THREE.Vector3(...ref.position),
                 new THREE.Vector3(...ref.direction),
                 ref.nominalDiameter,
-                `${ref.equipmentTag} · ${ref.nozzleTag}`
+                `${ref.equipmentTag} · ${ref.nozzleTag}`,
+                {
+                  equipmentId: ref.equipmentId,
+                  equipmentTag: ref.equipmentTag,
+                  nozzleId: ref.nozzleId,
+                  nozzleTag: ref.nozzleTag,
+                  pressureClass: ref.pressureClass
+                }
               );
             }
             if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(20);
             handled = true;
           } else {
             const rackHit = eqHits.find((h) => typeof h.object.userData?.rackLevelMm === 'number');
-            if (rackHit && store.selectedPortId) {
+            if (rackHit && store.selectedPortId && !store.connectPicking && !store.alignPicking) {
               const levelMm = rackHit.object.userData.rackLevelMm as number;
               store.goToElevation(levelMm, 'BOP');
               if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
@@ -2043,11 +2256,48 @@ export const CanvasViewer: React.FC = () => {
           }
         }
 
+        // Prioridad 2.5: Selección del cuerpo de un equipo de proceso o estructura
+        if (
+          !handled &&
+          eqHits.length > 0 &&
+          !store.multiMode &&
+          !store.connectPicking &&
+          !store.alignPicking &&
+          !store.measureActive
+        ) {
+          const eqBodyHit = eqHits.find((h) => typeof h.object.userData?.equipmentId === 'string');
+          if (eqBodyHit) {
+            useEquipmentStore.getState().setSelectedEquipmentId(eqBodyHit.object.userData.equipmentId as string);
+            if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
+            handled = true;
+          }
+        }
+
+        // Prioridad 2.6: Selección de perfiles estructurales, bases H°A° y sleepers
+        if (
+          !handled &&
+          structureGroupRef.current &&
+          !store.multiMode &&
+          !store.connectPicking &&
+          !store.alignPicking &&
+          !store.measureActive
+        ) {
+          const stHits = raycaster.intersectObjects(structureGroupRef.current.children, true);
+          const stHit = stHits.find((h) => typeof h.object.userData?.structureId === 'string');
+          if (stHit) {
+            useStructureStore.getState().setSelectedStructureId(stHit.object.userData.structureId as string);
+            if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(15);
+            handled = true;
+          }
+        }
+
         // Si se tocó el espacio vacío del visor 3D (fuera de 24 px), deseleccionar la pieza y la boca activa
         if (!handled && !store.multiMode && !store.measureActive) {
           if (store.alignPicking) store.startAlignPicking();
           else {
             setSelectedComponentId(null);
+            useEquipmentStore.getState().setSelectedEquipmentId(null);
+            useStructureStore.getState().setSelectedStructureId(null);
             if (!store.connectPicking && !store.connectRoutes.length) store.setSelectedPortId(null);
           }
         }
@@ -2067,6 +2317,7 @@ export const CanvasViewer: React.FC = () => {
   };
 
   const handleWheel = (e: React.WheelEvent) => {
+    if (useUiConfigStore.getState().arMode && useUiConfigStore.getState().arLocked) return;
     e.preventDefault();
     const cam = cameraRef.current;
     const container = containerRef.current;
@@ -2086,12 +2337,146 @@ export const CanvasViewer: React.FC = () => {
     updateCameraPosition();
   };
 
+  const handleToggleArGyro = async () => {
+    const ui = useUiConfigStore.getState();
+    if (ui.arGyroEnabled) {
+      ui.setArGyroEnabled(false);
+      return;
+    }
+    const devOri = typeof window !== 'undefined'
+      ? (window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<'granted' | 'denied'> } | undefined)
+      : undefined;
+    if (devOri?.requestPermission) {
+      try {
+        const perm = await devOri.requestPermission();
+        if (perm !== 'granted') {
+          usePipingStore.setState({ statusMessage: 'Permiso de giroscopio denegado por el dispositivo.' });
+          return;
+        }
+      } catch {
+        usePipingStore.setState({ statusMessage: 'No se pudo habilitar el giroscopio en este equipo.' });
+        return;
+      }
+    }
+    gyroOffsetRef.current = null;
+    ui.setArGyroEnabled(true);
+    usePipingStore.setState({ statusMessage: 'Giroscopio AR activo. Tocá "Calibrar" mirando al frente de obra.' });
+  };
+
+  const handleCalibrateArGyro = () => {
+    if (lastGyroAzimuthRef.current !== null) {
+      gyroOffsetRef.current = cameraAzimuthRef.current - lastGyroAzimuthRef.current;
+      usePipingStore.setState({ statusMessage: 'Rumbo AR calibrado con la vista actual.' });
+    } else {
+      gyroOffsetRef.current = null;
+      usePipingStore.setState({ statusMessage: 'Esperando lectura del giroscopio para calibrar...' });
+    }
+  };
+
+  const handleCaptureArPhoto = () => {
+    const canvas = canvasRef.current;
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const video = arVideoRef.current;
+    if (!canvas || !renderer || !scene || !camera) return;
+
+    const w = canvas.width || 1280;
+    const h = canvas.height || 720;
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+
+    // 1) Fondo: frame en vivo de la cámara o fondo técnico si está en modo simulado
+    if (video && arCameraStatus === 'live' && video.videoWidth > 0 && video.videoHeight > 0) {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const scale = Math.max(w / vw, h / vh);
+      const dw = vw * scale;
+      const dh = vh * scale;
+      ctx.drawImage(video, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#0f172a');
+      grad.addColorStop(1, '#1e293b');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 2) Render WebGL sincrónico en el mismo tick (sin preserveDrawingBuffer permanente)
+    renderer.render(scene, camera);
+    ctx.save();
+    ctx.globalAlpha = useUiConfigStore.getState().arOpacity;
+    ctx.drawImage(canvas, 0, 0, w, h);
+    ctx.restore();
+
+    // 3) Sello técnico de obra
+    const stampH = Math.max(36, Math.round(h * 0.055));
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.fillRect(0, h - stampH, w, stampH);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = `bold ${Math.max(14, Math.round(stampH * 0.42))}px sans-serif`;
+    const proj = useProjectStore.getState().projectName || 'Achero Plant 3D';
+    const lineNo = usePipingStore.getState().lineNumber || '';
+    const dateStr = new Date().toLocaleString('es-AR');
+    ctx.fillText(`ACHERO AR · ${proj}${lineNo ? ` · ${lineNo}` : ''} · ${dateStr}`, 16, h - Math.round(stampH * 0.34));
+
+    out.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const fileName = `ar_${Date.now()}.jpg`;
+        const file = new File([blob], fileName, { type: 'image/jpeg' });
+        const hasProject = Boolean(useProjectStore.getState().projectId);
+        if (hasProject && typeof indexedDB !== 'undefined') {
+          void useProjectStore
+            .getState()
+            .addNote(`Captura AR${lineNo ? ` (${lineNo})` : ''} — ${dateStr}`, [file])
+            .then(() => usePipingStore.setState({ statusMessage: 'Foto AR guardada como nota de campo.' }));
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          a.click();
+          URL.revokeObjectURL(url);
+          usePipingStore.setState({ statusMessage: `Foto AR descargada: ${fileName}.` });
+        }
+      },
+      'image/jpeg',
+      0.9
+    );
+  };
+
   return (
     <div
       ref={containerRef}
       className="relative w-full h-full overflow-hidden select-none"
       style={{ touchAction: 'none' }}
     >
+      {arMode && (
+        <>
+          <video
+            ref={arVideoRef}
+            playsInline
+            muted
+            autoPlay
+            className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${
+              arCameraStatus === 'live' ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+          {arCameraStatus !== 'live' && (
+            <div
+              aria-hidden
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background: 'radial-gradient(circle at 50% 40%, #1e293b 0%, #0f172a 65%, #020617 100%)'
+              }}
+            />
+          )}
+        </>
+      )}
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}
@@ -2106,7 +2491,8 @@ export const CanvasViewer: React.FC = () => {
           openMenuAt(e.clientX, e.clientY, false);
           longPressRef.current = null;
         }}
-        className={`w-full h-full block outline-none ${touchDragMode === 'pan' ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'}`}
+        style={{ opacity: arMode ? arOpacity : 1 }}
+        className={`relative w-full h-full block outline-none ${touchDragMode === 'pan' ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'}`}
       />
       {/* Barra flotante rápida de navegación para spools grandes: 1 dedo Girar/Mover, Encuadrar y caminar el spool */}
       {!(phone && multiMode) && (
@@ -2418,6 +2804,14 @@ export const CanvasViewer: React.FC = () => {
         <span>{numpadValue || '0'} mm</span>
         <span className="w-6 h-6 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center text-xs">✓</span>
       </button>
+      <QaOverlayBar />
+      <ArHudBar
+        cameraStatus={arCameraStatus}
+        onFlipCamera={() => setArFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
+        onToggleGyro={() => void handleToggleArGyro()}
+        onCalibrateGyro={handleCalibrateArGyro}
+        onCapturePhoto={handleCaptureArPhoto}
+      />
     </div>
   );
 };

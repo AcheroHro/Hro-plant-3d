@@ -3,12 +3,15 @@ import type { PipingGraph } from '../graph/PipingGraph';
 import { isFaceEnd } from '../graph/PipingGraph';
 import { computeSpools, Spool, SpoolResult, SpoolWeld } from '../spools/spoolEngine';
 import { computeWeights, fmtKg, weightLabel } from '../weights/weights';
-import { Component, Port, SupportMark } from '../../types/piping';
+import { supportFrame } from '../graph/supportFrame';
+import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
+import { Component, Port, SerializedGraphState, SupportMark } from '../../types/piping';
 import { drawDimensions } from './isoDimensions';
 import { flatSideLabel, reducerShape } from './reducerShape';
-import { cutDiamond, drawContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
+import { cutDiamond, drawContinuation, drawEquipmentContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
 import { buildLayout } from './isoLayout';
-import { drawComponent, drawFilletPair, drawNorth, drawRollingOffset, drawSupport, midPoint, symSize } from './isoSymbols';
+import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, midPoint, SkewLegLabel, symSize } from './isoSymbols';
+import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
 import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock } from './isoTables';
 import { add, len, mul, norm, sub } from './paperGeometry';
 import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet } from './sheet';
@@ -20,8 +23,9 @@ import { DrawArea, SheetBuilder } from './sheetBuilder';
  * - Una hoja con la línea completa y una hoja por spool.
  * - Paleta Plant 3D (marco/tablas azules, cañería rojo-naranja, cotas con flechas cerradas) o B/N.
  * - Norte rotativo (NE, NO, SE, SO) con rosa de los vientos estilo Plant 3D.
- * - Símbolos por tipo de válvula, bridas, ticks de soldadura, soportes acotados y triángulos de desvío.
+ * - Símbolos por tipo de válvula, bridas, ticks de soldadura, soportes acotados y prismas de desvío 3D.
  * - Recuadros [N] de BOM, diamantes <N-01> de corte, bloques multilínea EXTREMO LIBRE y tabla SCH/CL.
+ * - Tabla de soportes en hoja y nubes de revisión vectoriales contra línea base.
  */
 
 export type IsoNorth = 'NE' | 'NW' | 'SE' | 'SW';
@@ -44,6 +48,10 @@ export interface IsoSheetOptions {
   splitLine?: boolean;
   /** Spools a dibujar; por defecto todos. [] = ninguno */
   spoolIds?: string[];
+  /** Línea base contra la cual dibujar nubes de revisión */
+  baseline?: SerializedGraphState | null;
+  /** Activar/desactivar nubes de revisión cuando exista `baseline` (por defecto sí) */
+  showRevisionClouds?: boolean;
 }
 
 const COS30 = Math.cos(Math.PI / 6);
@@ -268,18 +276,22 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const cy = (minY + maxY) / 2;
   const ox = (area.x0 + area.x1) / 2;
   const oy = (area.y0 + area.y1) / 2;
-  const P = (v: THREE.Vector3): Pt => {
-    const [x, y] = iso(layout.map(v));
+  const PLayout = (vl: THREE.Vector3): Pt => {
+    const [x, y] = iso(vl);
     return [ox + (x - cx) * scale, oy + (y - cy) * scale];
   };
+  const P = (v: THREE.Vector3): Pt => PLayout(layout.map(v));
 
   // Rosa de los vientos estilo Plant 3D en esquina superior derecha del área de dibujo
   drawNorth(b, [area.x1 - 13, area.y1 - 13], iso);
 
-  // Triángulos de desvío (Rolling Offsets / Pendientes) en el fondo antes de la cañería
+  // Prisma y triángulos rayados de desvío (Rolling Offsets / Skew 3D) en el fondo antes de la cañería
+  const skewLabels: SkewLegLabel[] = [];
   for (const c of main) {
     if (c.type === 'PIPE' && c.ports.length >= 2) {
-      drawRollingOffset(b, c.ports[0].position, c.ports[1].position, P);
+      const a3 = c.ports[0].position;
+      const b3 = c.ports[1].position;
+      skewLabels.push(...drawSkewBox(b, a3, b3, layout.map(a3), layout.map(b3), PLayout));
     }
   }
 
@@ -311,13 +323,19 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   for (const w of welds) drawWeld(b, graph, w, P);
 
   drawDimensions(b, graph, main, sheetSupports, P, iso);
+  for (const lbl of skewLabels) {
+    placeLabel(b, lbl.at, lbl.text, 1.7, 'HATCH', false, 2.2);
+  }
   drawLineTagAndFlow(b, graph, main, spool, P);
   for (const k of continues) {
     const far = k.comp.ports.find((q) => q !== k.port) ?? k.port;
     drawContinuation(b, P(far.position), k.port.position, k.sheet);
   }
   for (const c of main) {
-    for (const port of c.ports) if (!port.connectedJointId) drawOpenEndCallout(b, P(port.position), port.position);
+    for (const port of c.ports) {
+      if (port.nozzleConnection) drawEquipmentContinuation(b, P(port.position), port.position, port.nozzleConnection);
+      else if (!port.connectedJointId) drawOpenEndCallout(b, P(port.position), port.position);
+    }
   }
 
   // Recuadros [N] de la lista de materiales y hexágonos <N-01> de corte
@@ -343,7 +361,15 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
     if (cut && c.type === 'PIPE' && c.ports.length >= 2) cutDiamond(b, [P(c.ports[0].position), P(c.ports[1].position)], cut.nippleId);
   }
 
-  // Columna derecha: tablas Plant 3D (BOM con SCH/CL, Lista de Cortes, Soldaduras/Spools) y rótulo
+  // Nubes de revisión contra línea base (calculadas antes de las notas para reservar su renglón)
+  const revCode = (options.revision || 'A').trim().toUpperCase() || 'A';
+  const revClusters =
+    options.baseline && options.showRevisionClouds !== false
+      ? computeRevisionClusters(graph, options.baseline, mainIds)
+      : [];
+  const revDrawn = revClusters.length ? drawRevisionClouds(b, graph, revClusters, P, revCode) : 0;
+
+  // Columna derecha: tablas Plant 3D (BOM con SCH/CL, Cortes, Soportes, Soldaduras/Spools) y rótulo
   const tx = W - MARGIN - rightW;
   let y = H - MARGIN;
   const title = scope.title;
@@ -354,7 +380,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const notes = [
     'Cotas en mm a centro de accesorio, cara de brida y soporte.',
     'Isometría sin escala (N.T.S.): no medir sobre el plano.',
-    ...(cuts.some((c) => c.allowanceMm) ? ['* Corte con sobrelargo para soldadura de ajuste en campo (FFW).'] : [])
+    ...(cuts.some((c) => c.allowanceMm) ? ['* Corte con sobrelargo para soldadura de ajuste en campo (FFW).'] : []),
+    ...(revDrawn ? [`Rev. ${revCode}: ${revDrawn} zona${revDrawn === 1 ? '' : 's'} con cambios vs. línea base.`] : [])
   ];
   // Las tablas llegan hasta arriba de las notas (y del QR): nunca tapan el rótulo
   const qrSize = spool && options.qrOrigin ? (options.paper === 'A4' ? 17 : 24) : 0;
@@ -363,6 +390,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const fit = (max: number, below: number) => Math.max(1, Math.min(max, Math.floor((y - 1.8 - floorY - below) / TABLE_ROW) - 4));
   const spoolWelds = spool ? [...spool.shopWelds, ...spool.fieldWelds] : [];
   const sheetSpools = res.spools.filter((s) => s.componentIds.some((id) => mainIds.has(id)));
+  const supportsBlock = block(sheetSupports.length);
   const lastTable = spool ? block(spoolWelds.length) + 8.5 : block(sheetSpools.length);
   y = table(
     b,
@@ -378,7 +406,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
       { h: 'Descripción', w: tableW - 33 - schW, align: 'l' }
     ],
     bom.map((r) => [String(r.item), r.qty, r.nd, r.schClass, r.description]),
-    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + lastTable)
+    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + supportsBlock + lastTable)
   );
 
   if (cuts.length) {
@@ -405,7 +433,39 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
           `${c.endFinish1} / ${c.endFinish2}`
         ];
       }),
-      fit(options.paper === 'A4' ? 10 : 14, lastTable)
+      fit(options.paper === 'A4' ? 10 : 14, supportsBlock + lastTable)
+    );
+  }
+
+  if (sheetSupports.length) {
+    y = table(
+      b,
+      tx,
+      y - 1.8,
+      tableW,
+      'TABLA DE SOPORTES',
+      [
+        { h: 'Tag', w: 19, align: 'l' },
+        { h: 'Tipo', w: tableW - 77, align: 'l' },
+        { h: 'ND', w: 12, align: 'c' },
+        { h: 'Eje EL', w: 22, align: 'r' },
+        { h: 'Apoyo', w: 24, align: 'r' }
+      ],
+      sheetSupports.map((mark) => {
+        const host = graph.supportHost(mark);
+        const frame = host ? supportFrame(mark, host) : null;
+        const nd = host ? fmtNd(host.parameters.nominalDiameter) : '—';
+        const shapeName = SUPPORT_SHAPES[shapeOf(mark)].name;
+        const axisEl = `${mark.position.z >= 0 ? '+' : ''}${Math.round(mark.position.z)}`;
+        const supportEl =
+          mark.pointZ !== undefined
+            ? `${mark.pointZ >= 0 ? '+' : ''}${Math.round(mark.pointZ)}`
+            : frame
+              ? `H=${Math.round(frame.reachMm)}`
+              : '—';
+        return [mark.tag || '—', shapeName, nd, axisEl, supportEl];
+      }),
+      fit(options.paper === 'A4' ? 6 : 10, lastTable)
     );
   }
 

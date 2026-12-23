@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { Component, SupportMark, SupportShape } from '../../types/piping';
 import type { EquipmentRecord } from '../equipment/equipmentCatalog';
+import { getSteelProfile } from '../structure/steelProfiles';
+import { StructuralElement, footingDimensions } from '../structure/structureCatalog';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { supportDimensions } from '../graph/supportDimensions';
 import { minSupportReach, supportFrame } from '../graph/supportFrame';
@@ -143,6 +145,108 @@ export function rackElevation(graph: PipingGraph, mark: SupportMark, equipment: 
     }
   }
   return best && { z: best.z, tag: best.tag, offMm: best.offMm };
+}
+
+export interface StructuralSupportTarget {
+  z: number;
+  tag: string;
+  kindLabel: string;
+  offMm: number;
+}
+
+/**
+ * Busca la superficie estructural más cercana en la dirección del soporte:
+ * - pipe rack (vía `rackElevation`)
+ * - vigas metálicas (TOS si apoya hacia abajo, BOS = ala inferior si cuelga hacia arriba)
+ * - durmientes (`sleeper`) y bases/pedestales (`footing`) si apoya hacia abajo
+ */
+export function findStructuralSupportTarget(
+  graph: PipingGraph,
+  mark: SupportMark,
+  equipment: EquipmentRecord[],
+  structures: StructuralElement[] = []
+): StructuralSupportTarget | null {
+  const host = graph.supportHost(mark);
+  if (!host) return null;
+  const f = supportFrame(mark, host);
+  if (!f.plumb) return null;
+  const min = minSupportReach(mark, f.outerDiameter);
+  const candidates: Array<StructuralSupportTarget & { reach: number }> = [];
+
+  const rack = rackElevation(graph, mark, equipment);
+  if (rack) {
+    const reach = (rack.z - f.origin.z) * Math.sign(f.away.z);
+    if (reach >= min - 0.5) candidates.push({ ...rack, kindLabel: 'pipe rack', reach });
+  }
+
+  for (const s of structures) {
+    if (!s.visible) continue;
+    const local = f.origin
+      .clone()
+      .sub(new THREE.Vector3(s.position[0], s.position[1], s.position[2]))
+      .applyAxisAngle(new THREE.Vector3(0, 0, 1), -THREE.MathUtils.degToRad(s.rotationDeg || 0));
+
+    if (s.kind === 'beam') {
+      const prof = getSteelProfile(s.profileId);
+      if (Math.abs(local.x) > s.lengthMm / 2 + 120 || Math.abs(local.y) > prof.widthMm / 2 + 650) continue;
+      const offMm = Math.round(
+        Math.max(0, Math.abs(local.y) - prof.widthMm / 2 - 25, Math.abs(local.x) - s.lengthMm / 2)
+      );
+      const z = f.away.z < 0 ? s.position[2] : s.position[2] - prof.depthMm;
+      const reach = (z - f.origin.z) * Math.sign(f.away.z);
+      if (reach >= min - 0.5) {
+        candidates.push({ z, tag: s.tag, kindLabel: `viga ${prof.label}`, offMm, reach });
+      }
+    } else if ((s.kind === 'sleeper' || s.kind === 'footing') && f.away.z < 0) {
+      let halfL = s.lengthMm / 2;
+      let halfW = s.widthMm / 2;
+      if (s.kind === 'footing') {
+        if (Math.abs(local.x) > s.lengthMm / 2 + 200 || Math.abs(local.y) > s.widthMm / 2 + 200) continue;
+        const { pedL, pedW } = footingDimensions(s);
+        halfL = pedL / 2;
+        halfW = pedW / 2;
+      }
+      const offMm = Math.round(Math.max(0, Math.abs(local.x) - halfL, Math.abs(local.y) - halfW));
+      if (offMm > 600) continue;
+      const z = s.position[2];
+      const reach = f.origin.z - z;
+      if (reach >= min - 0.5) {
+        candidates.push({
+          z,
+          tag: s.tag,
+          kindLabel: s.kind === 'sleeper' ? 'sleeper H°A°' : 'base H°A°',
+          offMm,
+          reach
+        });
+      }
+    }
+  }
+
+  if (!candidates.length) return null;
+  const direct = candidates.filter((c) => c.offMm <= 80).sort((a, b) => a.reach - b.reach);
+  const best = direct.length ? direct[0] : candidates.sort((a, b) => a.reach + a.offMm * 2 - (b.reach + b.offMm * 2))[0];
+  return { z: best.z, tag: best.tag, kindLabel: best.kindLabel, offMm: best.offMm };
+}
+
+/** Auto-ajusta todos los soportes verticales que queden directamente sobre/bajo acero u hormigón */
+export function autoSnapSupportsToStructure(
+  graph: PipingGraph,
+  equipment: EquipmentRecord[],
+  structures: StructuralElement[],
+  maxPlanOffsetMm = 80
+): number {
+  let snapped = 0;
+  for (const mark of graph.liveSupports()) {
+    const target = findStructuralSupportTarget(graph, mark, equipment, structures);
+    if (!target || target.offMm > maxPlanOffsetMm) continue;
+    try {
+      setSupportPoint(graph, mark, target.z);
+      snapped++;
+    } catch {
+      // No cabe el soporte a esa cota: se deja como estaba
+    }
+  }
+  return snapped;
 }
 
 /** Lleva un soporte suelto al caño más cercano, a lo sumo a `maxMm`. Devuelve cuánto se corrió, o null */

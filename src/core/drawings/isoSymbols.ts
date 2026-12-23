@@ -121,27 +121,45 @@ function drawFittingEnd(
   }
 }
 
-/** Triángulo rayado de desvío (Rolling Offset / pendiente) estilo AutoCAD Plant 3D */
-export function drawRollingOffset(b: SheetBuilder, a3: THREE.Vector3, b3: THREE.Vector3, P: (v: THREE.Vector3) => Pt) {
+export interface SkewLegLabel {
+  at: Pt;
+  text: string;
+}
+
+/**
+ * Prisma/triángulos rayados de desvío (Rolling Offset / Skew 3D) estilo AutoCAD Plant 3D / Isogen.
+ * Recibe las coordenadas reales (`a3`, `b3`) para calcular `dE`/`dN`/`dEL` y las coordenadas
+ * deformadas (`layoutA`, `layoutB`) para que los vértices del prisma coincidan exacto con el caño.
+ */
+export function drawSkewBox(
+  b: SheetBuilder,
+  a3: THREE.Vector3,
+  b3: THREE.Vector3,
+  layoutA: THREE.Vector3,
+  layoutB: THREE.Vector3,
+  PLayout: (v: THREE.Vector3) => Pt
+): SkewLegLabel[] {
   const dx = b3.x - a3.x;
   const dy = b3.y - a3.y;
   const dz = b3.z - a3.z;
   const axes = [Math.abs(dx) > 5, Math.abs(dy) > 5, Math.abs(dz) > 5].filter(Boolean).length;
-  if (axes < 2) return;
+  if (axes < 2) return [];
 
-  const pA = P(a3);
-  const pB = P(b3);
-  if (len(sub(pB, pA)) < 6) return;
+  const pA = PLayout(layoutA);
+  const pB = PLayout(layoutB);
+  const paperLen = len(sub(pB, pA));
+  if (paperLen < 6) return [];
 
-  // Primer triángulo: desvío horizontal en planta (o vertical si es en plano XZ/YZ)
-  const drawHatchTriangle = (u3: THREE.Vector3, corner3: THREE.Vector3, v3: THREE.Vector3) => {
-    const u = P(u3);
-    const c = P(corner3);
-    const v = P(v3);
+  const mid = (u: Pt, v: Pt): Pt => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
+
+  const drawHorizTriangle = (u3: THREE.Vector3, corner3: THREE.Vector3, v3: THREE.Vector3) => {
+    const u = PLayout(u3);
+    const c = PLayout(corner3);
+    const v = PLayout(v3);
     if (len(sub(c, u)) < 2.5 || len(sub(v, c)) < 2.5) return;
     b.line(u, c, 0.16, 'HATCH', true);
     b.line(c, v, 0.16, 'HATCH', true);
-    // Líneas rayadas paralelas al cateto c->v
+    b.line(u, v, 0.15, 'HATCH', true);
     const steps = Math.max(3, Math.min(8, Math.floor(len(sub(c, u)) / 3)));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
@@ -151,19 +169,81 @@ export function drawRollingOffset(b: SheetBuilder, a3: THREE.Vector3, b3: THREE.
     }
   };
 
+  const drawVertTriangle = (u3: THREE.Vector3, corner3: THREE.Vector3, v3: THREE.Vector3) => {
+    const u = PLayout(u3);
+    const c = PLayout(corner3);
+    const v = PLayout(v3);
+    if (len(sub(c, u)) < 2.5 || len(sub(v, c)) < 2.5) return;
+    b.line(u, c, 0.16, 'HATCH', true);
+    b.line(c, v, 0.18, 'HATCH', true);
+    // Rayado vertical a plomo entre la hipotenusa de planta/horizontal y el caño inclinado
+    const steps = Math.max(3, Math.min(8, Math.floor(len(sub(c, u)) / 3)));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const p1: Pt = [u[0] + (c[0] - u[0]) * t, u[1] + (c[1] - u[1]) * t];
+      const p2: Pt = [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t];
+      b.line(p1, p2, 0.12, 'HATCH');
+    }
+  };
+
+  const labels: SkewLegLabel[] = [];
+  const wantLabels = paperLen >= 14;
+
   if (Math.abs(dx) > 5 && Math.abs(dy) > 5 && Math.abs(dz) > 5) {
-    // Desvío 3D: planta (X luego Y) + elevación (Z)
-    const pX = new THREE.Vector3(b3.x, a3.y, a3.z);
-    const pXY = new THREE.Vector3(b3.x, b3.y, a3.z);
-    drawHatchTriangle(a3, pX, pXY);
-    drawHatchTriangle(a3, pXY, b3);
+    // Desvío 3D: prisma de referencia + triángulo horizontal de planta + triángulo vertical de elevación
+    const pX3 = new THREE.Vector3(layoutB.x, layoutA.y, layoutA.z);
+    const pY3 = new THREE.Vector3(layoutA.x, layoutB.y, layoutA.z);
+    const pXY3 = new THREE.Vector3(layoutB.x, layoutB.y, layoutA.z);
+
+    // Aristas traseras del prisma 3D en línea punteada suave
+    b.line(PLayout(layoutA), PLayout(pY3), 0.12, 'HATCH', true);
+    b.line(PLayout(pY3), PLayout(pXY3), 0.12, 'HATCH', true);
+
+    drawHorizTriangle(layoutA, pX3, pXY3);
+    drawVertTriangle(layoutA, pXY3, layoutB);
+
+    if (wantLabels) {
+      labels.push(
+        { at: mid(PLayout(layoutA), PLayout(pX3)), text: `dE ${Math.round(Math.abs(dx))}` },
+        { at: mid(PLayout(pX3), PLayout(pXY3)), text: `dN ${Math.round(Math.abs(dy))}` },
+        { at: mid(PLayout(pXY3), PLayout(layoutB)), text: `dEL ${dz >= 0 ? '+' : ''}${Math.round(dz)}` }
+      );
+    }
   } else if (Math.abs(dx) > 5 && Math.abs(dy) > 5) {
-    drawHatchTriangle(a3, new THREE.Vector3(b3.x, a3.y, a3.z), b3);
+    const corner3 = new THREE.Vector3(layoutB.x, layoutA.y, layoutA.z);
+    drawHorizTriangle(layoutA, corner3, layoutB);
+    if (wantLabels) {
+      labels.push(
+        { at: mid(PLayout(layoutA), PLayout(corner3)), text: `dE ${Math.round(Math.abs(dx))}` },
+        { at: mid(PLayout(corner3), PLayout(layoutB)), text: `dN ${Math.round(Math.abs(dy))}` }
+      );
+    }
   } else if (Math.abs(dx) > 5 && Math.abs(dz) > 5) {
-    drawHatchTriangle(a3, new THREE.Vector3(b3.x, a3.y, a3.z), b3);
+    const corner3 = new THREE.Vector3(layoutB.x, layoutA.y, layoutA.z);
+    drawVertTriangle(layoutA, corner3, layoutB);
+    if (wantLabels) {
+      labels.push(
+        { at: mid(PLayout(layoutA), PLayout(corner3)), text: `dE ${Math.round(Math.abs(dx))}` },
+        { at: mid(PLayout(corner3), PLayout(layoutB)), text: `dEL ${dz >= 0 ? '+' : ''}${Math.round(dz)}` }
+      );
+    }
   } else {
-    drawHatchTriangle(a3, new THREE.Vector3(a3.x, b3.y, a3.z), b3);
+    const corner3 = new THREE.Vector3(layoutA.x, layoutB.y, layoutA.z);
+    drawVertTriangle(layoutA, corner3, layoutB);
+    if (wantLabels) {
+      labels.push(
+        { at: mid(PLayout(layoutA), PLayout(corner3)), text: `dN ${Math.round(Math.abs(dy))}` },
+        { at: mid(PLayout(corner3), PLayout(layoutB)), text: `dEL ${dz >= 0 ? '+' : ''}${Math.round(dz)}` }
+      );
+    }
   }
+
+  return labels;
+}
+
+/** Triángulo rayado de desvío (compatibilidad directa usando coordenadas proyectadas) */
+export function drawRollingOffset(b: SheetBuilder, a3: THREE.Vector3, b3: THREE.Vector3, P: (v: THREE.Vector3) => Pt) {
+  drawSkewBox(b, a3, b3, a3, b3, P);
 }
 
 export function drawComponent(b: SheetBuilder, graph: PipingGraph, c: Component, P: (v: THREE.Vector3) => Pt, layer: 'PIPE' | 'FADED', iso?: (v: THREE.Vector3) => Pt) {

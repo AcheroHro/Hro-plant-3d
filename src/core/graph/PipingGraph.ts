@@ -18,7 +18,8 @@ import {
   NippleEndFinish,
   SupportKind,
   SupportMark,
-  SupportShape
+  SupportShape,
+  NozzleConnectionInfo
 } from '../../types/piping';
 import { calculateElbowPlacement, validateOpposedPorts, EPSILON } from '../math/elbowSolver';
 import { ConnectionRule, DEFAULT_CONNECTION_RULES, resolveConnection } from '../specs/connectionRules';
@@ -439,6 +440,119 @@ export class PipingGraph {
     this.addComponent(component);
     this.connectPorts(port.id, port1.id, undefined, { gapMm: gap });
     return component;
+  }
+
+  /**
+   * Inserta una contrabrida enfrentada a la boquilla de un equipo, dejando el lado cuello libre
+   * para rutear cañería y registrando el vínculo topológico en la cara de la brida.
+   */
+  public addNozzleMatingFlange(
+    nozzlePos: THREE.Vector3,
+    nozzleDir: THREE.Vector3,
+    flangeSpec: SpecFitting,
+    gasketSpec?: SpecFitting | null,
+    boltSetSpec?: SpecFitting | null,
+    nozzleConnection?: NozzleConnectionInfo
+  ): Component {
+    const compId = this.generateId('flg');
+    const span = flangeSpec.faceToFace || 63.5;
+    const dir = nozzleDir.clone().normalize();
+    const gap = gasketSpec?.gasketThicknessMm ?? 0;
+
+    const p1 = nozzlePos.clone().addScaledVector(dir, gap);
+    const p2 = p1.clone().addScaledVector(dir, span);
+    // S1 = cara de brida (FL) hacia la boquilla, S2 = cuello hacia el caño
+    const port1 = this.portFromSpec(compId, 1, p1, dir.clone().negate(), flangeSpec, 0);
+    const port2 = this.portFromSpec(compId, 2, p2, dir, flangeSpec, 1);
+    if (!flangeSpec.plantEndTypes) {
+      port1.endType = 'FLANG';
+      port2.endType = flangeSpec.endType;
+    }
+    if (nozzleConnection) {
+      port1.nozzleConnection = { ...nozzleConnection };
+    }
+
+    const nd = flangeSpec.nominalDiameter;
+    const defaultBoltCount = boltSetSpec?.boltCount || flangeSpec.boltHoles || (nd >= 4 ? 8 : 4);
+    const defaultBoltSize = boltSetSpec?.boltSize || (nd >= 4 ? '5/8"' : '1/2"');
+
+    const component: Component = {
+      id: compId,
+      type: 'FLANGE',
+      specCode: flangeSpec.specCode,
+      catalogId: String(flangeSpec.pnpid),
+      ports: [port1, port2],
+      centerline: [p1.clone(), p2.clone()],
+      parameters: {
+        nominalDiameter: nd,
+        outerDiameter: flangeSpec.outerDiameter,
+        wallThickness: flangeSpec.wallThickness,
+        schedule: flangeSpec.schedule,
+        faceToFace: span,
+        boltCircle: flangeSpec.boltCircle || flangeSpec.outerDiameter * 1.3,
+        boltHoles: defaultBoltCount,
+        description: flangeSpec.shortDescription,
+        gasketDescription: gasketSpec?.shortDescription,
+        gasketThicknessMm: gasketSpec?.gasketThicknessMm,
+        boltSetDescription: boltSetSpec?.shortDescription,
+        boltSize: defaultBoltSize,
+        boltCount: defaultBoltCount,
+        boltLengthMm: boltSetSpec?.boltLengthMm,
+        ...this.specParameters(flangeSpec)
+      }
+    };
+
+    this.addComponent(component);
+    return component;
+  }
+
+  /**
+   * Busca el puerto vinculado a una boquilla de equipo por ID o por cercanía espacial.
+   */
+  public findPortAtNozzle(
+    equipmentId?: string,
+    nozzleId?: string,
+    worldPos?: THREE.Vector3,
+    tolMm = 25
+  ): Port | null {
+    if (equipmentId || nozzleId) {
+      for (const port of this.ports.values()) {
+        const nc = port.nozzleConnection;
+        if (!nc) continue;
+        if (equipmentId && nozzleId && nc.equipmentId === equipmentId && nc.nozzleId === nozzleId) {
+          return port;
+        }
+        if (!equipmentId && nozzleId && nc.nozzleId === nozzleId) {
+          return port;
+        }
+      }
+    }
+    if (worldPos) {
+      for (const port of this.ports.values()) {
+        if (!port.connectedJointId && port.position.distanceTo(worldPos) < tolMm) {
+          return port;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Actualiza el tag del equipo y opcionalmente los tags de sus boquillas en los puertos conectados.
+   */
+  public syncEquipmentTags(
+    equipmentId: string,
+    newEquipmentTag: string,
+    nozzleTags?: Record<string, string>
+  ): void {
+    for (const port of this.ports.values()) {
+      const nc = port.nozzleConnection;
+      if (!nc || nc.equipmentId !== equipmentId) continue;
+      nc.equipmentTag = newEquipmentTag;
+      if (nozzleTags && nozzleTags[nc.nozzleId] !== undefined) {
+        nc.nozzleTag = nozzleTags[nc.nozzleId];
+      }
+    }
   }
 
   /**
@@ -1841,7 +1955,7 @@ export class PipingGraph {
   public getOpenPorts(): Port[] {
     const open: Port[] = [];
     for (const port of this.ports.values()) {
-      if (!port.connectedJointId) {
+      if (!port.connectedJointId && !port.nozzleConnection) {
         open.push(port);
       }
     }
@@ -1917,6 +2031,24 @@ export class PipingGraph {
         'BOLT_SET',
         nd,
         src?.parameters.boltSetDescription || `BOLT SET ${cls} LB (${bolts}x ${boltSize}, genérico)`,
+        1,
+        0
+      );
+    }
+
+    // Juntas y bulones de contrabridas conectadas a boquillas de equipo
+    for (const port of this.ports.values()) {
+      if (port.connectedJointId || !port.nozzleConnection || !isFaceEnd(port)) continue;
+      const comp = this.components.get(port.componentId);
+      const nd = port.nominalDiameter || comp?.parameters.nominalDiameter || 2;
+      const cls = port.pressureClass || port.nozzleConnection.pressureClass || '150';
+      const bolts = comp?.parameters.boltCount || (nd >= 4 ? 8 : 4);
+      const boltSize = comp?.parameters.boltSize || (nd >= 4 ? '5/8"' : '1/2"');
+      addItem('GASKET', nd, comp?.parameters.gasketDescription || `GASKET ${cls} LB ND ${nd}" (genérica)`, 1, 0);
+      addItem(
+        'BOLT_SET',
+        nd,
+        comp?.parameters.boltSetDescription || `BOLT SET ${cls} LB (${bolts}x ${boltSize}, genérico)`,
         1,
         0
       );
@@ -2068,7 +2200,8 @@ export class PipingGraph {
           endType: p.endType,
           plantEndType: p.plantEndType,
           pressureClass: p.pressureClass,
-          connectedJointId: p.connectedJointId
+          connectedJointId: p.connectedJointId,
+          ...(p.nozzleConnection ? { nozzleConnection: { ...p.nozzleConnection } } : {})
         })),
         centerline: comp.centerline.map(c => [c.x, c.y, c.z]),
         parameters: { ...comp.parameters }
@@ -2165,7 +2298,8 @@ export class PipingGraph {
             endType: sp.endType,
             plantEndType: sp.plantEndType,
             pressureClass: sp.pressureClass,
-            connectedJointId: sp.connectedJointId
+            connectedJointId: sp.connectedJointId,
+            ...(sp.nozzleConnection ? { nozzleConnection: { ...sp.nozzleConnection } } : {})
           };
           this.ports.set(port.id, port);
           return port;

@@ -221,6 +221,18 @@ interface UiConfigState {
   touchDragMode: 'orbit' | 'pan';
   setTouchDragMode: (mode: 'orbit' | 'pan') => void;
   toggleTouchDragMode: () => void;
+  /** Modo Cámara / Realidad Aumentada en obra (efímero, siempre arranca apagado) */
+  arMode: boolean;
+  arOpacity: number;
+  arShowGrid: boolean;
+  arLocked: boolean;
+  arGyroEnabled: boolean;
+  setArMode: (on: boolean) => void;
+  toggleArMode: () => void;
+  setArOpacity: (opacity: number) => void;
+  toggleArShowGrid: () => void;
+  toggleArLocked: () => void;
+  setArGyroEnabled: (on: boolean) => void;
   /** Lista de avisos de la revisión del modelo */
   issuesOpen: boolean;
   /** Paso del recorrido guiado, o null si no está en curso */
@@ -453,6 +465,22 @@ export const useUiConfigStore = create<UiConfigState>((set, get) => {
     touchDragMode: 'orbit',
     setTouchDragMode: (mode) => set({ touchDragMode: mode }),
     toggleTouchDragMode: () => set((s) => ({ touchDragMode: s.touchDragMode === 'orbit' ? 'pan' : 'orbit' })),
+    arMode: false,
+    arOpacity: 0.82,
+    arShowGrid: false,
+    arLocked: false,
+    arGyroEnabled: false,
+    setArMode: (on) =>
+      set(
+        on
+          ? { arMode: true, cameraProjection: 'perspective', arLocked: false }
+          : { arMode: false, arLocked: false, arGyroEnabled: false }
+      ),
+    toggleArMode: () => get().setArMode(!get().arMode),
+    setArOpacity: (opacity) => set({ arOpacity: Math.max(0.25, Math.min(1, opacity)) }),
+    toggleArShowGrid: () => set((s) => ({ arShowGrid: !s.arShowGrid })),
+    toggleArLocked: () => set((s) => ({ arLocked: !s.arLocked })),
+    setArGyroEnabled: (on) => set({ arGyroEnabled: on }),
     issuesOpen: false,
     tourStep: null,
 

@@ -1,4 +1,4 @@
-import type { PipingGraph } from '../graph/PipingGraph';
+import { isFaceEnd, type PipingGraph } from '../graph/PipingGraph';
 import { SUPPORT_SHAPES } from '../supports/supportTypes';
 import { Spool } from '../spools/spoolEngine';
 import { Component, ComponentType, SupportKind, SupportMark } from '../../types/piping';
@@ -149,6 +149,35 @@ export function buildBom(graph: PipingGraph, comps: Component[], supports: Suppo
       };
       g.count++;
       groups.set(key, g);
+    }
+  }
+  // Juntas y bulones de conexión contra boquilla de equipo (solo en la hoja de línea, igual que el montaje)
+  for (const c of comps) {
+    for (const port of c.ports) {
+      if (port.connectedJointId || !port.nozzleConnection || !isFaceEnd(port)) continue;
+      if (!ownsJoint(c.id, '__equipment__')) continue;
+      const nd = fmtNd(port.nominalDiameter);
+      const cls = port.pressureClass || port.nozzleConnection.pressureClass || schClassOf(c) || '—';
+      for (const [type, desc] of [
+        ['GASKET', c.parameters.gasketDescription || `Junta ${nd}`],
+        ['BOLT_SET', c.parameters.boltSetDescription || `Juego de bulones ${nd}`]
+      ] as const) {
+        const key = `${type}|${desc}|${nd}|${cls}`;
+        const g = groups.get(key) ?? {
+          item: 0,
+          type: type as ComponentType,
+          description: desc,
+          nd,
+          schClass: cls,
+          qty: '',
+          componentIds: [],
+          supportIds: [],
+          lengthMm: 0,
+          count: 0
+        };
+        g.count++;
+        groups.set(key, g);
+      }
     }
   }
   // Soportes del modelo

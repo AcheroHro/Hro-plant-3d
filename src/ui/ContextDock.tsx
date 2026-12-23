@@ -7,6 +7,10 @@ import { useUiConfigStore } from '../store/useUiConfigStore';
 import { pieceName } from '../core/pieceNames';
 import { TouchNumpad } from './TouchNumpad';
 import { SupportEditor } from './SupportEditor';
+import { EquipmentEditor } from './EquipmentEditor';
+import { StructureEditor } from './StructureEditor';
+import { useEquipmentStore } from '../store/useEquipmentStore';
+import { useStructureStore } from '../store/useStructureStore';
 import { usePhoneLayout, vibrate } from './useIsPhone';
 import {
   ActionIcon,
@@ -59,6 +63,8 @@ export const ContextDock: React.FC = () => {
   const selectedPortId = usePipingStore((s) => s.selectedPortId);
   const multiMode = usePipingStore((s) => s.multiMode);
   const selectedSupportId = usePipingStore((s) => s.selectedSupportId);
+  const selectedEquipmentId = useEquipmentStore((s) => s.selectedEquipmentId);
+  const selectedStructureId = useStructureStore((s) => s.selectedStructureId);
   const placing = usePipingStore((s) => s.supportPlacing !== null);
   const dragStartY = useRef<number | null>(null);
 
@@ -66,10 +72,10 @@ export const ContextDock: React.FC = () => {
   if (mobilePanel && mobilePanel !== 'trazar') return null;
 
   const isPortrait = layout === 'portrait';
-  const collapsed = isPortrait && dockCollapsed && !selectedSupportId;
+  const collapsed = isPortrait && dockCollapsed && !selectedSupportId && !selectedEquipmentId && !selectedStructureId;
   const comp = selectedComponentId ? graph.components.get(selectedComponentId) : undefined;
   const port = selectedPortId ? graph.ports.get(selectedPortId) : undefined;
-  const openPort = port && !port.connectedJointId ? port : undefined;
+  const openPort = port && !port.connectedJointId && !port.nozzleConnection ? port : undefined;
 
   const onHandleDown = (e: React.PointerEvent) => {
     dragStartY.current = e.clientY;
@@ -91,15 +97,15 @@ export const ContextDock: React.FC = () => {
 
   return (
     <section
-      aria-label={selectedSupportId ? 'Soporte elegido' : comp ? `Acciones de ${pieceName(comp.type)}` : 'Trazar'}
+      aria-label={selectedStructureId ? 'Estructura elegida' : selectedEquipmentId ? 'Equipo elegido' : selectedSupportId ? 'Soporte elegido' : comp ? `Acciones de ${pieceName(comp.type)}` : 'Trazar'}
       data-tour="dock"
       className={`fixed z-40 flex flex-col bg-[#161a22]/97 backdrop-blur-xl border-[#323946] shadow-2xl pointer-events-auto transition-[max-height] duration-200 ${
         isPortrait
-          ? `left-0 right-0 bottom-0 ${collapsed ? 'max-h-[96px]' : selectedSupportId ? 'max-h-[50vh]' : 'max-h-[60vh]'} rounded-t-2xl border-t dock-safe`
+          ? `left-0 right-0 bottom-0 ${collapsed ? 'max-h-[96px]' : selectedSupportId ? 'max-h-[50vh]' : selectedEquipmentId || selectedStructureId ? 'max-h-[62vh]' : 'max-h-[60vh]'} rounded-t-2xl border-t dock-safe`
           : 'right-0 bottom-0 mobile-sheet-top w-[min(380px,50vw)] border-l'
       }`}
     >
-      {isPortrait && !selectedSupportId && (
+      {isPortrait && !selectedSupportId && !selectedEquipmentId && !selectedStructureId && (
         <button
           type="button"
           onPointerDown={onHandleDown}
@@ -114,7 +120,11 @@ export const ContextDock: React.FC = () => {
           <span className="w-10 h-1 rounded-full bg-slate-500/70" />
         </button>
       )}
-      {selectedSupportId ? (
+      {selectedStructureId ? (
+        <StructureEditor docked />
+      ) : selectedEquipmentId ? (
+        <EquipmentEditor docked />
+      ) : selectedSupportId ? (
         <SupportEditor docked />
       ) : comp ? (
         <PieceDock comp={comp} openPort={openPort} collapsed={collapsed} canCollapse={isPortrait} onToggleCollapse={toggleDockCollapsed} />
