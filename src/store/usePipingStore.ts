@@ -14,8 +14,9 @@ import {
   loadSpecFromFiles,
   savePreferredFamilies
 } from '../core/specs/specLoader';
-import { saveGraphToIndexedDb, loadActiveProject, ProjectRecord } from '../persistence/indexedDbStorage';
+import { saveGraphToIndexedDb, loadActiveProject, getActiveProjectId, ProjectRecord } from '../persistence/indexedDbStorage';
 import { detectPipingCollisions } from '../viewport/collision/collisionDetector';
+import { obstacleClashes } from '../core/validation/obstacleClash';
 import { calculateElbowPlacement } from '../core/math/elbowSolver';
 import { SerializedGraphState, FieldWeldKind, Component, ComponentType, NippleEndFinish, NozzleConnectionInfo, Port, SpecFitting, SupportMark } from '../types/piping';
 import { PcfBatchImportResult, PcfImporter } from '../core/importers/PcfImporter';
@@ -25,10 +26,24 @@ import { autoSnapSupportsToStructure, findStructuralSupportTarget, numberSupport
 import { applyElevation, planElevation } from '../core/graph/elevation';
 import { RoutePlan, planConnectionRoutes } from '../core/routing/connectRoutes';
 import { applySlope, centerlineForElevation, deflect, elbowForBend, planOffset, trimmedTakeOff } from '../core/routing/routeMath';
-import { equipmentWorldBounds } from '../core/equipment/equipmentCatalog';
-import { structureWorldBounds } from '../core/structure/structureCatalog';
+import { EquipmentRecord, equipmentWorldBounds } from '../core/equipment/equipmentCatalog';
+import { StructuralElement, structureWorldBounds } from '../core/structure/structureCatalog';
 import { registerEquipmentSync, useEquipmentStore } from './useEquipmentStore';
 import { registerStructureSync, useStructureStore } from './useStructureStore';
+
+/** Choques entre caños y contra equipos y estructuras */
+function detectClashes(graph: PipingGraph): { collidingComponentIds: Set<string> } {
+  const { collidingComponentIds } = detectPipingCollisions(graph);
+  for (const id of obstacleClashes(graph, useEquipmentStore.getState().items, useStructureStore.getState().items).keys()) collidingComponentIds.add(id);
+  return { collidingComponentIds };
+}
+
+/** Un paso del historial: piezas, equipos y estructuras juntos (sin los que todavía no se cargaron) */
+interface HistoryStep {
+  graph: SerializedGraphState;
+  equipment?: EquipmentRecord[];
+  structures?: StructuralElement[];
+}
 
 export type CameraMode = 'INSPECT_MODE' | 'ROUTE_MODE';
 
@@ -334,12 +349,38 @@ let connectExecuting = false;
 
 export const usePipingStore = create<PipingState>((set, get) => {
   // Historial de snapshots para Undo / Redo 100% fiable
-  let undoSnapshots: SerializedGraphState[] = [];
-  let redoSnapshots: SerializedGraphState[] = [];
+  let undoSnapshots: HistoryStep[] = [];
+  let redoSnapshots: HistoryStep[] = [];
+
+  const historyStep = (): HistoryStep => {
+    const eq = useEquipmentStore.getState();
+    const st = useStructureStore.getState();
+    return {
+      graph: get().graph.serialize(),
+      equipment: eq.loading ? undefined : eq.items,
+      structures: st.loading ? undefined : st.items
+    };
+  };
+  const applyHistoryStep = (step: HistoryStep) => {
+    get().graph.deserialize(step.graph);
+    if (step.equipment && step.equipment !== useEquipmentStore.getState().items) useEquipmentStore.getState().restore(step.equipment);
+    if (step.structures && step.structures !== useStructureStore.getState().items) useStructureStore.getState().restore(step.structures);
+    saveGraphToIndexedDb(get().graph.serialize());
+  };
+
+  // Varios toques seguidos en la misma medida (+100, +100…) son un solo paso
+  let lastItemEdit: { key: string; at: number } | null = null;
+  const beforeItemChange = (key?: string) => {
+    const now = Date.now();
+    if (!key || lastItemEdit?.key !== key || now - lastItemEdit.at > 1500) pushUndoSnapshot();
+    lastItemEdit = key ? { key, at: now } : null;
+  };
+  registerEquipmentSync({ onBeforeChange: beforeItemChange });
+  registerStructureSync({ onBeforeChange: beforeItemChange });
 
   const pushUndoSnapshot = () => {
-    const { graph } = get();
-    undoSnapshots.push(graph.serialize());
+    lastItemEdit = null;
+    undoSnapshots.push(historyStep());
     if (undoSnapshots.length > 50) undoSnapshots.shift();
     redoSnapshots = [];
     set({ canUndo: true, canRedo: false });
@@ -491,6 +532,31 @@ export const usePipingStore = create<PipingState>((set, get) => {
     return { port: added.ports[1], note: ` + ${flg.familyDescription || 'brida'} automática con junta.` };
   };
 
+  /** Extremo del lado caño de una pieza de spec (en una brida, el que no es la cara) */
+  const pipeEnd = (spec?: SpecFitting | null) => spec?.plantEndTypes?.find((e) => !isFaceEnd({ plantEndType: e, endType: spec.endType }));
+
+  /**
+   * Si la pieza no se puede unir directo a la boca (dos enchufes SW, o una brida SO con un codo SW),
+   * pone antes un niple del largo mínimo, como hace Plant 3D. Si no hace falta, devuelve la misma boca.
+   */
+  const nippleIfNeeded = (port: Port, plantEndType?: string): { port: Port; note: string } => {
+    const { graph, specReader, specCode } = get();
+    if (!specReader || !graph.endsIncompatible(port, { plantEndType })) return { port, note: '' };
+    const pipe = specReader.findPipe(port.nominalDiameter, specCode);
+    const [inEnd, outEnd] = [pipe?.plantEndTypes?.[0], pipe?.plantEndTypes?.[1] ?? pipe?.plantEndTypes?.[0]];
+    if (
+      !pipe ||
+      graph.endsIncompatible(port, { plantEndType: inEnd }) ||
+      graph.endsIncompatible({ plantEndType: outEnd }, { plantEndType })
+    ) {
+      return { port, note: ` ⚠ Los extremos ${port.plantEndType} y ${plantEndType} no se pueden unir: revisalo.` };
+    }
+    const mm = Math.ceil(Math.max(50, 2 * pipe.outerDiameter));
+    const nipple = graph.addPipe(port.position, port.position.clone().addScaledVector(port.direction, mm), pipe, mm);
+    graph.connectPorts(port.id, nipple.ports[0].id);
+    return { port: nipple.ports[1], note: ` Con un niple de ${mm} mm antes, porque los extremos no se unen directo.` };
+  };
+
   /** Aplica una spec recién cargada al store y al grafo */
   const applyLoadedSpec = (loaded: LoadedSpec, origin: string) => {
     const reader = loaded.reader;
@@ -633,7 +699,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           }
         }
 
-        const collisions = detectPipingCollisions(initialGraph);
+        const collisions = detectClashes(initialGraph);
         set({ graph: initialGraph, collidingComponentIds: collisions.collidingComponentIds });
         applyLoadedSpec(loaded, origin);
         if (project) set({ statusMessage: `Proyecto "${project.name}" abierto. ${get().statusMessage}` });
@@ -671,7 +737,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         connectRoutes: [],
         connectIndex: 0,
         activeDirection: last ? last.direction.clone().normalize() : new THREE.Vector3(1, 0, 0),
-        collidingComponentIds: detectPipingCollisions(g).collidingComponentIds,
+        collidingComponentIds: detectClashes(g).collidingComponentIds,
         canUndo: false,
         canRedo: false,
         version: get().version + 1,
@@ -988,7 +1054,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           activeDirection: port.direction.clone().normalize(),
           routeAxis: null,
           nominalDiameter: branchNd,
-          collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+          collidingComponentIds: detectClashes(graph).collidingComponentIds,
           version: get().version + 1,
           statusMessage: oletSpec
             ? `Derivación con ${oletSpec.shortDescription}. Seguí trazando el ramal de ${branchNd}".`
@@ -1011,7 +1077,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         const active = selectedPortId ? graph.ports.get(selectedPortId) : null;
         set({
           nominalDiameter: active ? active.nominalDiameter : get().nominalDiameter,
-          collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+          collidingComponentIds: detectClashes(graph).collidingComponentIds,
           version: get().version + 1,
           statusMessage:
             `Tramo pasado de ${formatSize(res.from)} a ${formatSize(res.to)}: ${res.changed} pieza${res.changed > 1 ? 's' : ''} cambiada${res.changed > 1 ? 's' : ''}; los ejes no se movieron.` +
@@ -1376,7 +1442,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
             let last: Component | null = null;
             const notes: string[] = [];
             for (const step of steps) {
-              last = graph.addReducer(current, step.spec, step.to > step.from);
+              const ends = step.spec.plantEndTypes;
+              const nip = nippleIfNeeded(current, step.to > step.from ? ends?.[1] : ends?.[0]);
+              start.note += nip.note;
+              last = graph.addReducer(nip.port, step.spec, step.to > step.from);
               current = last.ports[1];
               const eccentric = (step.spec.lateralOffset ?? 0) > 0.01;
               notes.push(
@@ -1389,7 +1458,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
               selectedComponentId: last!.id,
               activeDirection: current.direction.clone().normalize(),
               nominalDiameter: nd,
-              collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+              collidingComponentIds: detectClashes(graph).collidingComponentIds,
               version: get().version + 1,
               statusMessage: `${steps.length > 1 ? 'Reducciones' : nd > portNd ? 'Ampliación' : 'Reducción'} ${notes.join(' y ')}.${start.note}${geomWarn(steps[0].spec)}`
             });
@@ -1536,7 +1605,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           return;
         }
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         const activePort = selectedPortId ? graph.ports.get(selectedPortId) : null;
         set({
           activeDirection: activePort ? activePort.direction.clone().normalize() : get().activeDirection,
@@ -1578,7 +1647,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
             : `Excéntrica con el plano hacia ${graph.reducerFlatSide(comp.id) ?? 'el otro lado'}; lo conectado a la salida se corrió.`;
       set({
         activeDirection: active ? active.direction.clone().normalize() : get().activeDirection,
-        collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+        collidingComponentIds: detectClashes(graph).collidingComponentIds,
         version: get().version + 1,
         statusMessage: message + warn
       });
@@ -1597,7 +1666,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
       saveGraphToIndexedDb(graph.serialize());
-      const collisions = detectPipingCollisions(graph);
+      const collisions = detectClashes(graph);
       set({
         collidingComponentIds: collisions.collidingComponentIds,
         version: get().version + 1,
@@ -1699,7 +1768,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         if (!result) return;
 
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         const nextPort =
           result.fitting.type === 'TEE' && result.fitting.ports[2]
             ? result.fitting.ports[2]
@@ -1728,7 +1797,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const importedGraph = batch.graph;
       const openPorts = importedGraph.getOpenPorts();
       const lastPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
-      const collisions = detectPipingCollisions(importedGraph);
+      const collisions = detectClashes(importedGraph);
       const importedLines = new Set(batch.importedFiles.map((f) => f.lineReference));
 
       if (mode === 'integrate') {
@@ -1831,7 +1900,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       saveGraphToIndexedDb(graph.serialize());
       const openPorts = graph.getOpenPorts();
       const nextPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
-      const collisions = detectPipingCollisions(graph);
+      const collisions = detectClashes(graph);
       set({
         selectedComponentId: nextPort ? nextPort.componentId : null,
         selectedPortId: nextPort ? nextPort.id : null,
@@ -1944,7 +2013,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
 
       saveGraphToIndexedDb(graph.serialize());
-      const collisions = detectPipingCollisions(graph);
+      const collisions = detectClashes(graph);
       set({
         selectedPortId: pipe.ports[1].id,
         selectedComponentId: pipe.id,
@@ -2028,7 +2097,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         const pipe = graph.addPipe(startPoint, endPoint, pipeSpec, lengthMm);
         
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         set({
           selectedPortId: pipe.ports[1].id,
           selectedComponentId: pipe.id,
@@ -2063,7 +2132,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         graph.connectPorts(connectingPort.id, pipe.ports[0].id);
 
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         set({
           selectedPortId: pipe.ports[1].id,
           selectedComponentId: pipe.id,
@@ -2125,10 +2194,21 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
 
-      const pNext = vertex.clone().add(uOut.clone().multiplyScalar(lengthMm));
+      let pNext = vertex.clone().add(uOut.clone().multiplyScalar(lengthMm));
 
       try {
         snap();
+
+        if (!canCutPreviousPipe) {
+          const nip = nippleIfNeeded(connectingPort, elbowSpec.plantEndTypes?.[0]);
+          autoNote += nip.note;
+          if (nip.port !== connectingPort) {
+            connectingPort = nip.port;
+            pStart = nip.port.position.clone();
+            vertex = pStart.clone().addScaledVector(uIn, takeOff);
+            pNext = vertex.clone().addScaledVector(uOut, lengthMm);
+          }
+        }
 
         if (canCutPreviousPipe && prevPipeComp) {
           const prevStart = prevPipeComp.centerline[0].clone();
@@ -2156,7 +2236,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           graph.connectPorts(elbow.ports[1].id, pipeOut.ports[0].id);
 
           saveGraphToIndexedDb(graph.serialize());
-          const collisions = detectPipingCollisions(graph);
+          const collisions = detectClashes(graph);
           set({
             selectedPortId: pipeOut.ports[1].id,
             selectedComponentId: pipeOut.id,
@@ -2174,7 +2254,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           graph.connectPorts(elbow.ports[1].id, pipeOut.ports[0].id);
 
           saveGraphToIndexedDb(graph.serialize());
-          const collisions = detectPipingCollisions(graph);
+          const collisions = detectClashes(graph);
           set({
             selectedPortId: pipeOut.ports[1].id,
             selectedComponentId: pipeOut.id,
@@ -2415,7 +2495,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           selectedPortId: next ? next.id : null,
           selectedComponentId: get().selectedComponentId,
           activeDirection: next ? next.direction.clone().normalize() : get().activeDirection,
-          collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+          collidingComponentIds: detectClashes(graph).collidingComponentIds,
           version: get().version + 1,
           canUndo: true,
           statusMessage: successMsg
@@ -2441,7 +2521,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       graph.updatePipeLength(comp.id, newLengthMm, anchor);
       saveGraphToIndexedDb(graph.serialize());
       set({
-        collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+        collidingComponentIds: detectClashes(graph).collidingComponentIds,
         version: get().version + 1,
         statusMessage: `Largo del caño: ${Math.round(newLengthMm)} mm${moving.connectedJointId ? ' (lo conectado a ese extremo se corrió con él)' : ''}.`
       });
@@ -2497,7 +2577,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         const active = get().selectedPortId ? graph.ports.get(get().selectedPortId!) : null;
         set({
           activeDirection: active ? active.direction.clone().normalize() : get().activeDirection,
-          collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+          collidingComponentIds: detectClashes(graph).collidingComponentIds,
           version: get().version + 1,
           statusMessage: `Pieza sustituida por ${name}. ${comp.type === 'ELBOW' ? 'Lo conectado a su salida se acomodó.' : 'El caño que sigue se ajustó al largo nuevo.'}`
         });
@@ -2519,7 +2599,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const n = plan.moveIds.size;
       const st = plan.stretch.length;
       set({
-        collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+        collidingComponentIds: detectClashes(graph).collidingComponentIds,
         version: get().version + 1,
         statusMessage: `Elevación de eje ${Math.round(plan.toZ)} mm (${dz > 0 ? 'subió' : 'bajó'} ${Math.abs(dz)} mm): se ${n === 1 ? 'movió 1 pieza' : `movieron ${n} piezas`}${st ? ` y ${st === 1 ? 'se ajustó 1 caño vertical' : `se ajustaron ${st} caños verticales`}` : ''}.`
       });
@@ -2541,7 +2621,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const ftf = Math.round((comp.parameters.faceToFace ?? 0) * 10) / 10;
       const spec = comp.parameters.specFaceToFace;
       set({
-        collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+        collidingComponentIds: detectClashes(graph).collidingComponentIds,
         version: get().version + 1,
         statusMessage:
           spec !== undefined
@@ -2592,7 +2672,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         selectedComponentId: next ? next.componentId : null,
         selectedPortId: next ? next.id : null,
         activeDirection: next ? next.direction.clone().normalize() : get().activeDirection,
-        collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+        collidingComponentIds: detectClashes(graph).collidingComponentIds,
         version: get().version + 1,
         statusMessage: `${ids.length} pieza${ids.length === 1 ? '' : 's'} borrada${ids.length === 1 ? '' : 's'}.`
       });
@@ -2619,7 +2699,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       set({
         multiSelect: selection,
         selectedPortId: selectedPort && !selectedPort.connectedJointId ? selectedPort.id : null,
-        collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+        collidingComponentIds: detectClashes(graph).collidingComponentIds,
         version: get().version + 1,
         statusMessage: message
       });
@@ -2631,15 +2711,13 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
       const { graph } = get();
-      redoSnapshots.push(graph.serialize());
-
-      const previousState = undoSnapshots.pop()!;
-      graph.deserialize(previousState);
-      saveGraphToIndexedDb(graph.serialize());
+      redoSnapshots.push(historyStep());
+      lastItemEdit = null;
+      applyHistoryStep(undoSnapshots.pop()!);
 
       const openPorts = graph.getOpenPorts();
       const lastPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
-      const collisions = detectPipingCollisions(graph);
+      const collisions = detectClashes(graph);
 
       set({
         selectedPortId: lastPort ? lastPort.id : null,
@@ -2660,15 +2738,13 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
       const { graph } = get();
-      undoSnapshots.push(graph.serialize());
-
-      const nextState = redoSnapshots.pop()!;
-      graph.deserialize(nextState);
-      saveGraphToIndexedDb(graph.serialize());
+      undoSnapshots.push(historyStep());
+      lastItemEdit = null;
+      applyHistoryStep(redoSnapshots.pop()!);
 
       const openPorts = graph.getOpenPorts();
       const lastPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
-      const collisions = detectPipingCollisions(graph);
+      const collisions = detectClashes(graph);
 
       set({
         selectedPortId: lastPort ? lastPort.id : null,
@@ -2742,6 +2818,12 @@ export const usePipingStore = create<PipingState>((set, get) => {
       // Caños y accesorios soldados no se atornillan a una cara: primero la brida de la spec
       let autoNote = '';
       // Familia elegida en la paleta: manda sobre las prioridades de la spec
+      const joinable = (end?: string) => {
+        const res = nippleIfNeeded(port!, end);
+        port = res.port;
+        autoNote += res.note;
+        return res.port;
+      };
       const pick = (p: Port) => ({ ...findOpts(p), familyId: options?.familyId });
       const fail = (message: string) => {
         undoSnapshots.pop();
@@ -2765,7 +2847,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         const newPipe = graph.addPipe(port.position, endPoint, pipeSpec, lengthMm);
         graph.connectPorts(port.id, newPipe.ports[0].id);
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         set({
           selectedPortId: newPipe.ports[1].id,
           selectedComponentId: newPipe.id,
@@ -2784,6 +2866,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           set({ statusMessage: `La spec no tiene codo de ${angle}° en ${formatSize(port.nominalDiameter || nominalDiameter)}.` });
           return;
         }
+        port = joinable(elbowSpec.plantEndTypes?.[0]);
         const takeOff = elbowSpec.takeOff || (elbowSpec.radius ? elbowSpec.radius * Math.tan((angle * Math.PI) / 360) : 76.2);
         const uIn = port.direction.clone().normalize();
         let uOut = activeDirection.clone().normalize();
@@ -2812,7 +2895,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         graph.connectPorts(port.id, elbow.ports[0].id);
 
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         set({
           selectedPortId: elbow.ports[1].id,
           selectedComponentId: elbow.id,
@@ -2837,6 +2920,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           const cls = port.pressureClass || blindSpec.pressureClass;
           const mate = isFaceEnd(port) ? null : specReader.findFlange(nd, specCode, { ...findOpts(port), pressureClass: cls });
           if (!isFaceEnd(port) && !mate) return fail(`La brida ciega va contra una brida y la spec no tiene brida de ${formatSize(nd)}.`);
+          if (mate) port = joinable(pipeEnd(mate));
           const gasket = specReader.findGasket(nd, specCode, { pressureClass: cls });
           const bolts = specReader.findBoltSet(nd, specCode, { pressureClass: cls });
           const res = graph.addBlindFlange(port, blindSpec, { flangeSpec: mate, gasketSpec: gasket, boltSetSpec: bolts });
@@ -2847,14 +2931,15 @@ export const usePipingStore = create<PipingState>((set, get) => {
             selectedPortId: nextPort ? nextPort.id : null,
             selectedComponentId: res.blind.id,
             activeDirection: nextPort ? nextPort.direction.clone().normalize() : get().activeDirection,
-            collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+            collidingComponentIds: detectClashes(graph).collidingComponentIds,
             version: get().version + 1,
-            statusMessage: `${blindSpec.shortDescription}${res.flange ? `, con ${mate?.familyDescription || 'su brida'} y junta` : ' con junta'}. La línea quedó cerrada.`
+            statusMessage: `${blindSpec.shortDescription}${res.flange ? `, con ${mate?.familyDescription || 'su brida'} y junta` : ' con junta'}. La línea quedó cerrada.${autoNote}`
           });
           return;
         }
         const flgSpec = specReader.findFlange(nd, specCode, pick(port));
         if (!flgSpec) return fail(`La spec no tiene brida de ${formatSize(nd)}.`);
+        if (!isFaceEnd(port)) port = joinable(pipeEnd(flgSpec));
         const gasketSpec = specReader.findGasket(nd, specCode, { pressureClass: port.pressureClass || flgSpec.pressureClass });
         const boltSetSpec = specReader.findBoltSet(nd, specCode, { pressureClass: port.pressureClass || flgSpec.pressureClass });
         const flg = graph.addFlange(port, flgSpec, gasketSpec, boltSetSpec);
@@ -2867,14 +2952,14 @@ export const usePipingStore = create<PipingState>((set, get) => {
           pairNote = ` + ${gasketSpec?.shortDescription || 'junta'} + segunda brida`;
         }
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         set({
           selectedPortId: outPort.id,
           selectedComponentId: flg.id,
           activeDirection: outPort.direction.clone().normalize(),
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
-          statusMessage: `${flgSpec.shortDescription}${isFaceEnd(port) ? ` + ${gasketSpec?.shortDescription || 'junta'}` : ''}${pairNote}.${geomWarn(flgSpec)}`
+          statusMessage: `${flgSpec.shortDescription}${isFaceEnd(port) ? ` + ${gasketSpec?.shortDescription || 'junta'}` : ''}${pairNote}.${autoNote}${geomWarn(flgSpec)}`
         });
         return;
       }
@@ -2893,6 +2978,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
               pressureClass: valveSpec.pressureClass
             })
           : null;
+        if (!isFaceEnd(port)) port = joinable(valveIsFlanged ? pipeEnd(mateFlange) : valveSpec.plantEndTypes?.[0]);
+        const nippleNote = autoNote;
         const assembly = graph.addValveAssembly(port, valveSpec, { flangeSpec: mateFlange, gasketSpec, boltSetSpec });
         if (assembly.flanges.length) {
           autoNote = ` Con ${assembly.flanges.length === 2 ? 'sus dos bridas' : 'su brida'} (${mateFlange?.familyDescription || 'brida'}) y juntas.`;
@@ -2901,14 +2988,14 @@ export const usePipingStore = create<PipingState>((set, get) => {
         }
         const vlv = assembly.valve;
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         set({
           selectedPortId: assembly.outPort.id,
           selectedComponentId: vlv.id,
           activeDirection: assembly.outPort.direction.clone().normalize(),
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
-          statusMessage: `${valveSpec.shortDescription}.${autoNote}${geomWarn(valveSpec)}`
+          statusMessage: `${valveSpec.shortDescription}.${nippleNote}${nippleNote === autoNote ? '' : autoNote}${geomWarn(valveSpec)}`
         });
         return;
       }
@@ -2929,9 +3016,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
           branchDir = branchDir.addScaledVector(uIn, -branchDir.dot(uIn)).normalize();
         }
 
+        port = joinable(teeSpec.plantEndTypes?.[0]);
         const tee = graph.addTee(port, branchDir, teeSpec);
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
 
         const targetPort = options?.continueOnBranch ? tee.ports[2] : tee.ports[1];
         set({
@@ -2966,9 +3054,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
             ? found
             : null;
         if (!redSpec) return fail(`La spec no tiene reducción de ${formatSize(nd)}${targetND ? ` a ${formatSize(targetND)}` : ''}.`);
+        port = joinable(targetND > nd ? redSpec.plantEndTypes?.[1] : redSpec.plantEndTypes?.[0]);
         const red = graph.addReducer(port, redSpec, targetND > nd, options?.flat === 'arriba');
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         set({
           selectedPortId: red.ports[1].id,
           selectedComponentId: red.id,
@@ -2992,13 +3081,14 @@ export const usePipingStore = create<PipingState>((set, get) => {
           connectToEndType: port.plantEndType
         });
         if (!cplSpec) return fail(`La spec no tiene cupla de ${formatSize(nd)}.`);
+        port = joinable(cplSpec.plantEndTypes?.[0]);
         const cpl = graph.addCoupling(port, cplSpec);
         saveGraphToIndexedDb(graph.serialize());
         set({
           selectedPortId: cpl.ports[1].id,
           selectedComponentId: cpl.id,
           activeDirection: cpl.ports[1].direction.clone().normalize(),
-          collidingComponentIds: detectPipingCollisions(graph).collidingComponentIds,
+          collidingComponentIds: detectClashes(graph).collidingComponentIds,
           version: get().version + 1,
           statusMessage: `${cplSpec.shortDescription}.${autoNote}${geomWarn(cplSpec)}`
         });
@@ -3011,9 +3101,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
           set({ statusMessage: `La spec no tiene tapa en ${formatSize(port.nominalDiameter || nominalDiameter)}.` });
           return;
         }
+        port = joinable(capSpec.plantEndTypes?.[0]);
         const cap = graph.addCap(port, capSpec);
         saveGraphToIndexedDb(graph.serialize());
-        const collisions = detectPipingCollisions(graph);
+        const collisions = detectClashes(graph);
         const open = graph.getOpenPorts();
         const nextPort = open.length > 0 ? open[open.length - 1] : null;
         set({
@@ -3055,6 +3146,17 @@ export const usePipingStore = create<PipingState>((set, get) => {
     }
   };
 });
+
+// Equipos o estructuras cargados, movidos, borrados o repuestos: se recalculan los choques
+const onObstaclesChanged = (state: { items: readonly unknown[] }, prev: { items: readonly unknown[] }) => {
+  if (state.items === prev.items) return;
+  const { graph } = usePipingStore.getState();
+  // Primer cambio de un proyecto nuevo: guardar el modelo lo crea, y equipos y estructuras entran con él
+  if (!getActiveProjectId() && state.items.length) void saveGraphToIndexedDb(graph.serialize());
+  usePipingStore.setState({ collidingComponentIds: detectClashes(graph).collidingComponentIds });
+};
+useEquipmentStore.subscribe(onObstaclesChanged);
+useStructureStore.subscribe(onObstaclesChanged);
 
 usePipingStore.subscribe((state, prev) => {
   // Si el modelo cambia, el centro de gravedad marcado ya no vale

@@ -442,6 +442,12 @@ export class PipingGraph {
     return component;
   }
 
+  /** Si los dos extremos son conocidos y Plant no tiene ninguna unión para juntarlos (ej. brida SO con codo SW) */
+  public endsIncompatible(a: Pick<Port, 'plantEndType'>, b: Pick<Port, 'plantEndType'>): boolean {
+    if (!a.plantEndType || !b.plantEndType) return false;
+    return !resolveConnection({ endType: a.plantEndType }, { endType: b.plantEndType }, this.connectionRules).rule;
+  }
+
   /**
    * Inserta una contrabrida enfrentada a la boquilla de un equipo, dejando el lado cuello libre
    * para rutear cañería y registrando el vínculo topológico en la cara de la brida.

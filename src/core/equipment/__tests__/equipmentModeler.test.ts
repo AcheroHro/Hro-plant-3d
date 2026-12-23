@@ -200,6 +200,10 @@ describe('Modelador paramétrico de equipos, gestor de boquillas y conexión bid
     const misalignedIssues = validateModel(g, { equipment: useEquipmentStore.getState().items });
     expect(misalignedIssues.some((i) => i.code === 'NOZZLE_MISALIGNED')).toBe(true);
 
+    // Mover el equipo es un paso propio: primero vuelve el equipo y la boquilla queda alineada
+    usePipingStore.getState().undo();
+    expect(validateModel(usePipingStore.getState().graph, { equipment: useEquipmentStore.getState().items }).some((i) => i.code === 'NOZZLE_MISALIGNED')).toBe(false);
+
     // Undo revierte todo el recorrido y la contrabrida destino en un solo paso
     usePipingStore.getState().undo();
     const afterUndo = usePipingStore.getState().graph;

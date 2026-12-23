@@ -402,13 +402,13 @@ export const EQUIPMENT_PRESETS: Record<EquipmentKind, EquipmentPreset> = {
       },
       {
         tag: 'N2',
-        localPos: [850, 0, 480],
+        localPos: [500, 0, 480],
         localDir: [0, 0, -1],
         nominalDiameter: 3,
         pressureClass: '150',
         facing: 'RF',
         projectionMm: 120,
-        placement: { kind: 'radial', axialMm: 850, angleDeg: 180, projectionMm: 120 }
+        placement: { kind: 'radial', axialMm: 500, angleDeg: 180, projectionMm: 120 }
       },
       {
         tag: 'N3',
@@ -476,13 +476,13 @@ export const EQUIPMENT_PRESETS: Record<EquipmentKind, EquipmentPreset> = {
       },
       {
         tag: 'S2',
-        localPos: [1100, 0, 535],
+        localPos: [700, 0, 535],
         localDir: [0, 0, -1],
         nominalDiameter: 4,
         pressureClass: '150',
         facing: 'RF',
         projectionMm: 140,
-        placement: { kind: 'radial', axialMm: 1100, angleDeg: 180, projectionMm: 140 }
+        placement: { kind: 'radial', axialMm: 700, angleDeg: 180, projectionMm: 140 }
       },
       {
         tag: 'T1',

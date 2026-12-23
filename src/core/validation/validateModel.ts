@@ -12,6 +12,7 @@ export interface ModelIssue {
   code:
     | 'COLLISION'
     | 'JOINT_SIZE'
+    | 'JOINT_ENDS'
     | 'JOINT_GAP'
     | 'JOINT_ANGLE'
     | 'FLANGE_REVERSED'
@@ -39,6 +40,8 @@ export interface ModelIssue {
 export interface ValidateOptions {
   /** Piezas que se chocan (ya calculadas por el detector de colisiones) */
   collidingIds?: Iterable<string>;
+  /** Piezas que se chocan con un equipo o estructura, con el tag del obstáculo */
+  obstacleClashes?: ReadonlyMap<string, string>;
   /** Largo de la tira comercial de caño, en mm */
   stockLengthMm?: number;
   /** Desalineación admitida en una unión, en grados (cubre pendientes normales) */
@@ -74,12 +77,25 @@ export function validateModel(graph: PipingGraph, options: ValidateOptions = {})
 
   for (const id of options.collidingIds ?? []) {
     const comp = graph.components.get(id);
-    if (!comp) continue;
+    // Las que chocan con un equipo se avisan aparte, con su nombre
+    if (!comp || options.obstacleClashes?.has(id)) continue;
     issues.push({
       code: 'COLLISION',
       severity: 'error',
       title: `${name(comp)} se choca con otra pieza`,
       detail: 'Dos piezas que no están unidas ocupan el mismo lugar. Mové o acortá una de las dos.',
+      componentIds: [id]
+    });
+  }
+
+  for (const [id, tag] of options.obstacleClashes ?? []) {
+    const comp = graph.components.get(id);
+    if (!comp) continue;
+    issues.push({
+      code: 'COLLISION',
+      severity: 'error',
+      title: `${name(comp)} se choca con ${tag}`,
+      detail: `La pieza pasa por adentro de ${tag}. Movelo o cambiá el recorrido de la línea.`,
       componentIds: [id]
     });
   }
@@ -158,6 +174,18 @@ export function validateModel(graph: PipingGraph, options: ValidateOptions = {})
           componentIds: faceA ? ids : [compB.id, compA.id]
         });
       }
+    } else if (graph.endsIncompatible(a, b)) {
+      // En una pieza importada el extremo se deduce del SKEY del PCF, que no siempre dice los dos lados
+      const guessed = !!compA.parameters.pcf || !!compB.parameters.pcf;
+      issues.push({
+        code: 'JOINT_ENDS',
+        severity: guessed ? 'warning' : 'error',
+        title: `Extremos que no se pueden unir (${a.plantEndType} con ${b.plantEndType})`,
+        detail: guessed
+          ? `${pair}: según el SKEY del PCF, esos extremos no se unen directo. Revisá si entre las dos va un niple.`
+          : `${pair}: Plant no tiene una unión para esos extremos. Poné un niple entre las dos piezas o cambiá una por otra de la spec.`,
+        componentIds: ids
+      });
     }
     const gap = a.position.distanceTo(b.position) - (joint.gapMm ?? 0);
     if (Math.abs(gap) > 1) {

@@ -2,8 +2,10 @@ import React, { useMemo } from 'react';
 import { CircleAlert, CircleCheck, CircleHelp, CircleX, Info, TriangleAlert, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
+import { useStructureStore } from '../store/useStructureStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { countIssues, IssueSeverity, ModelIssue, validateModel } from '../core/validation/validateModel';
+import { obstacleClashes } from '../core/validation/obstacleClash';
 import { knownSpecCodes } from '../core/specs/builtInSpecs';
 import { MobileSheet } from './MobileSheet';
 import { usePhoneLayout, vibrate } from './useIsPhone';
@@ -33,11 +35,18 @@ export const ModelCheck: React.FC = () => {
   const setHelpOpen = useUiConfigStore((s) => s.setHelpOpen);
   const specName = usePipingStore((s) => s.specReader?.specName);
   const equipment = useEquipmentStore((s) => s.items);
+  const structures = useStructureStore((s) => s.items);
 
   const issues = useMemo(
-    () => validateModel(graph, { collidingIds: colliding, knownSpecs: knownSpecCodes(graph.activeSpec, specName), equipment }),
+    () =>
+      validateModel(graph, {
+        collidingIds: colliding,
+        obstacleClashes: obstacleClashes(graph, equipment, structures),
+        knownSpecs: knownSpecCodes(graph.activeSpec, specName),
+        equipment
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph, version, colliding, specName, equipment]
+    [graph, version, colliding, specName, equipment, structures]
   );
   const counts = countIssues(issues);
   const problems = counts.error + counts.warning;

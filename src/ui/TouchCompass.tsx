@@ -1,5 +1,6 @@
 import React from 'react';
 import * as THREE from 'three';
+import { freeEquipmentSpot } from '../core/validation/obstacleClash';
 import { Anchor, Box, Camera, ClipboardCheck, Compass, Eye, EyeOff, Factory, Flame, Focus, Layers, Palette, Pencil, QrCode, RotateCw, Sun, Trash2 } from 'lucide-react';
 import { IconCajaCorte, IconCotas, IconEncuadrar, IconMedir, IconPlanoDxf } from './icons/ActionIcons';
 import { useUiConfigStore, VisualStyle } from '../store/useUiConfigStore';
@@ -354,7 +355,7 @@ export const TouchCompass: React.FC = () => {
                   type="button"
                   title={preset.description}
                   onClick={() => {
-                    const created = useEquipmentStore.getState().addEquipment(kind);
+                    const created = useEquipmentStore.getState().addEquipment(kind, freeEquipmentSpot(kind, store().graph, equipmentItems.length));
                     usePipingStore.setState({
                       statusMessage:
                         kind === 'pipe_rack'

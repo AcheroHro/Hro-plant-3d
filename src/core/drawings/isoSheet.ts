@@ -20,7 +20,7 @@ import { DrawArea, SheetBuilder } from './sheetBuilder';
 
 /**
  * Isométricos de fabricación al estilo AutoCAD Plant 3D / Isogen:
- * - Una hoja con la línea completa y una hoja por spool.
+ * - Un isométrico por número de línea (en las hojas que haga falta) y una hoja por spool.
  * - Paleta Plant 3D (marco/tablas azules, cañería rojo-naranja, cotas con flechas cerradas) o B/N.
  * - Norte rotativo (NE, NO, SE, SO) con rosa de los vientos estilo Plant 3D.
  * - Símbolos por tipo de válvula, bridas, ticks de soldadura, soportes acotados y prismas de desvío 3D.
@@ -83,8 +83,7 @@ const MAX_PIECES: Record<PaperSize, number> = { A1: 42, A2: 30, A3: 20, A4: 12 }
 /**
  * Parte una línea larga en hojas de piezas seguidas. Corta entre spools, nunca adentro de uno.
  */
-export function splitLineParts(graph: PipingGraph, res: SpoolResult, max: number): Set<string>[] {
-  const all = Array.from(graph.components.keys());
+export function splitLineParts(graph: PipingGraph, res: SpoolResult, max: number, all = Array.from(graph.components.keys())): Set<string>[] {
   if (all.length <= max * 1.3) return [new Set(all)];
   const units = new Map<string, string[]>();
   for (const id of all) {
@@ -99,7 +98,7 @@ export function splitLineParts(graph: PipingGraph, res: SpoolResult, max: number
     if (!a || !b) continue;
     const ua = unitOf(a.componentId);
     const ub = unitOf(b.componentId);
-    if (ua !== ub) {
+    if (ua !== ub && adj.has(ua) && adj.has(ub)) {
       adj.get(ua)?.add(ub);
       adj.get(ub)?.add(ua);
     }
@@ -150,24 +149,55 @@ export function splitLineParts(graph: PipingGraph, res: SpoolResult, max: number
   }
 }
 
+const lineOf = (graph: PipingGraph, c: Component) => c.parameters.lineNumber || graph.activeLineNumber;
+
+/** Piezas de cada número de línea, ordenadas por número */
+function piecesByLine(graph: PipingGraph): [string, string[]][] {
+  const byLine = new Map<string, string[]>();
+  for (const c of graph.components.values()) {
+    const line = lineOf(graph, c);
+    (byLine.get(line) ?? byLine.set(line, []).get(line)!).push(c.id);
+  }
+  if (!byLine.size) byLine.set(graph.activeLineNumber, []);
+  return [...byLine].sort(([a], [b]) => a.localeCompare(b, 'es', { numeric: true }));
+}
+
 /** Arma todas las hojas pedidas */
 export function buildIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {}): Sheet[] {
   const res = computeSpools(graph);
+  const lines = piecesByLine(graph);
+  const many = lines.length > 1;
   const scopes: Scope[] = [];
   if (options.includeLine ?? true) {
-    const parts = (options.splitLine ?? true) ? splitLineParts(graph, res, MAX_PIECES[options.paper ?? 'A3']) : [];
-    if (parts.length <= 1) {
-      scopes.push({ name: 'Línea', title: 'ISOMÉTRICO DE LÍNEA', spool: null, ids: null });
-    } else {
-      const sheetOf = new Map<string, string>();
-      parts.forEach((p, i) => p.forEach((id) => sheetOf.set(id, `Hoja ${i + 1}`)));
-      parts.forEach((ids, i) =>
-        scopes.push({ name: `Línea ${i + 1}`, title: `ISOMÉTRICO DE LÍNEA (${i + 1} de ${parts.length})`, spool: null, ids, sheetOf })
-      );
+    const max = MAX_PIECES[options.paper ?? 'A3'];
+    // Como en Plant 3D: un isométrico por número de línea, y cada uno en las hojas que necesite
+    const sheetOf = new Map<string, string>();
+    for (const [line, ids] of lines) {
+      const parts = (options.splitLine ?? true) ? splitLineParts(graph, res, max, ids) : [new Set(ids)];
+      parts.forEach((part, i) => {
+        const count = parts.length > 1 ? ` (${i + 1} de ${parts.length})` : '';
+        const name = many ? line : 'Línea';
+        scopes.push({
+          name: parts.length > 1 ? `${name} ${many ? count.trim() : i + 1}` : name,
+          title: `ISOMÉTRICO DE LÍNEA${many ? ` ${line}` : ''}${count}`,
+          spool: null,
+          ids: many || parts.length > 1 ? part : null,
+          line: many ? line : undefined,
+          sheetOf
+        });
+        part.forEach((id) => sheetOf.set(id, `Hoja ${scopes.length}`));
+      });
     }
   }
   for (const sp of res.spools.filter((s) => !options.spoolIds || options.spoolIds.includes(s.id))) {
-    scopes.push({ name: sp.id.replace(/^.*-(SP\d+)$/, '$1'), title: `SPOOL ${sp.id}`, spool: sp, ids: new Set(sp.componentIds) });
+    scopes.push({
+      // Con varias líneas el SP01 se repite: va el nombre completo
+      name: many ? sp.id : sp.id.replace(/^.*-(SP\d+)$/, '$1'),
+      title: `SPOOL ${sp.id}`,
+      spool: sp,
+      ids: new Set(sp.componentIds),
+      line: many ? sp.lineNumber : undefined
+    });
   }
   const sheets = scopes.map((s) => buildSheet(graph, res, s, options));
   // Numeración de hojas en el rótulo
@@ -212,6 +242,8 @@ interface Scope {
   spool: Spool | null;
   /** Piezas de la parte; null = todas */
   ids: Set<string> | null;
+  /** Número de la línea dibujada, cuando el modelo tiene más de una */
+  line?: string;
   /** Hoja donde sigue cada pieza que no está en esta */
   sheetOf?: Map<string, string>;
 }
@@ -540,7 +572,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
     b.text([tx + qrSize + 6, qy + qrSize - 12.5], 'en Achero y registrar sus soldaduras', 1.9, 'TEXT');
   }
   notes.forEach((n, i) => b.text([tx + 1.8, notesY + (notes.length - i - 1) * 3 + 0.8], fitText(n, 1.8, tableW - 3.6), 1.8, 'TEXT'));
-  titleBlock(b, tx, MARGIN, tableW, tbH, graph, spool, title, options);
+  const lineComps = scope.line ? all.filter((c) => lineOf(graph, c) === scope.line) : all;
+  titleBlock(b, tx, MARGIN, tableW, tbH, graph, lineComps, spool, title, options);
 
   return { name: scope.name, width: W, height: H, prims: b.prims, theme };
 }

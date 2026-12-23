@@ -256,6 +256,18 @@ export async function deleteProject(id: string): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 // Modelo del proyecto activo (lo que llaman las acciones de edición)
 
+type ProjectItems = Pick<ProjectRecord, 'equipment' | 'structures'>;
+
+/** Equipos y estructuras puestos cuando el proyecto todavía no existe: entran en él apenas se crea */
+let itemsWaiting: ProjectItems = {};
+
+/** Guarda los equipos o las estructuras en el proyecto activo */
+export function saveProjectItems(items: ProjectItems): void {
+  const id = getActiveProjectId();
+  if (id) void updateProject(id, items);
+  else itemsWaiting = { ...itemsWaiting, ...items };
+}
+
 let pendingState: SerializedGraphState | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -266,7 +278,10 @@ async function flushState(): Promise<void> {
   if (!state) return;
   const id = getActiveProjectId();
   if (id && (await updateProject(id, { state, specName: state.activeSpec }))) return;
-  await createProject({ name: state.activeLineNumber || 'Proyecto', state });
+  const rec = await createProject({ name: state.activeLineNumber || 'Proyecto', state });
+  const items = itemsWaiting;
+  itemsWaiting = {};
+  if (Object.keys(items).length) await updateProject(rec.id, items);
 }
 
 /** Guarda el modelo en el proyecto activo (agrupa las escrituras seguidas) */

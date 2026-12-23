@@ -267,13 +267,14 @@ export function titleBlock(
   w: number,
   h: number,
   graph: PipingGraph,
+  /** Piezas de las que sale el número de línea, la spec y los diámetros */
+  comps: Component[],
   spool: Spool | null,
   title: string,
   o: Pick<IsoSheetOptions, 'project' | 'drawnBy' | 'date' | 'revision' | 'insulationMm'>,
   scale = 'S/E (N.T.S.)'
 ) {
   b.rect(x, y, w, h, 0.5, 'FRAME');
-  const comps = Array.from(graph.components.values());
   const specs = Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec;
   const nds = Array.from(new Set(comps.map((c) => c.parameters.nominalDiameter)))
     .sort((a, z) => z - a)

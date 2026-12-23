@@ -47,6 +47,27 @@ describe('Isométricos', () => {
     }
   });
 
+  it('con varias líneas sale un isométrico por número de línea, con su propio rótulo', async () => {
+    const spec = await loadSpec('AES-CS150-A53');
+    const g = PcfImporter.importBatch(
+      ['L02', 'L01'].map((n) => ({ name: `${n}.pcf`, content: readFixtureText('pcf/acido', `${n}.pcf`) })),
+      { specReader: spec }
+    ).graph;
+    const nums = [...new Set([...g.components.values()].map((c) => c.parameters.lineNumber))].sort();
+    expect(nums).toHaveLength(2);
+    const sheets = buildIsoSheets(g, { spoolIds: [] });
+    for (const s of sheets) {
+      const mine = nums.filter((n) => s.name.startsWith(n!));
+      expect(mine, s.name).toHaveLength(1);
+      expect(texts(s).some((x) => x.startsWith(`ISOMÉTRICO DE LÍNEA ${mine[0]}`))).toBe(true);
+      expect(texts(s)).toContain(mine[0]);
+      expect(texts(s)).not.toContain('2 líneas');
+    }
+    expect(new Set(sheets.map((s) => s.name)).size).toBe(sheets.length);
+    const spoolNames = buildIsoSheets(g, { includeLine: false }).map((s) => s.name);
+    expect(new Set(spoolNames).size).toBe(spoolNames.length);
+  });
+
   it('las cotas muestran medidas reales: cara a cara de bridas SO en SP01 = 242 mm', async () => {
     const g = await l01();
     const sp01 = buildIsoSheets(g, { includeLine: false, spoolIds: ['SKA-L01-SP01'] })[0];

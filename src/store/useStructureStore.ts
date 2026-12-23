@@ -9,9 +9,11 @@ import {
   makeStructureId,
   nextStructureTag
 } from '../core/structure/structureCatalog';
-import { getActiveProjectId, getProject, updateProject } from '../persistence/indexedDbStorage';
+import { getActiveProjectId, getProject, saveProjectItems } from '../persistence/indexedDbStorage';
 
 export interface StructureSyncHooks {
+  /** Antes de cada cambio que se puede deshacer. Con la misma `key` seguida (varios +100) es un solo paso */
+  onBeforeChange?: (key?: string) => void;
   onSelectStructure?: (id: string | null) => void;
 }
 
@@ -33,6 +35,8 @@ interface StructureState {
   projectId: string | null;
   items: StructuralElement[];
   selectedStructureId: string | null;
+  /** Falta leer los del proyecto: `items` todavía no vale */
+  loading: boolean;
   loadForActiveProject: () => Promise<void>;
   setSelectedStructureId: (id: string | null) => void;
   addStructure: (kind: StructuralKind, overrides?: Partial<StructuralElement>) => StructuralElement;
@@ -45,27 +49,27 @@ interface StructureState {
   toggleVisible: (id: string) => void;
   removeStructure: (id: string) => void;
   clearAll: () => void;
+  /** Los deja como estaban en otro paso del historial; lo que está oculto ahora sigue oculto */
+  restore: (items: StructuralElement[]) => void;
 }
 
-const persist = (items: StructuralElement[]) => {
-  const id = getActiveProjectId();
-  if (id) void updateProject(id, { structures: items });
-};
+const persist = (items: StructuralElement[]) => saveProjectItems({ structures: items });
 
 /** Estructuras metálicas (W/IPE/HEB/UPN), bases H°A° y durmientes (sleepers) por proyecto */
 export const useStructureStore = create<StructureState>((set, get) => ({
   projectId: null,
   items: [],
   selectedStructureId: null,
+  loading: false,
 
   loadForActiveProject: async () => {
     const id = getActiveProjectId();
     if (id === get().projectId) return;
-    set({ projectId: id, items: [], selectedStructureId: null });
+    set({ projectId: id, items: [], selectedStructureId: null, loading: !!id });
     if (!id) return;
     const rec = await getProject(id);
     if (get().projectId === id) {
-      set({ items: Array.isArray(rec?.structures) ? rec.structures : [] });
+      set({ items: Array.isArray(rec?.structures) ? rec.structures : [], loading: false });
     }
   },
 
@@ -92,6 +96,7 @@ export const useStructureStore = create<StructureState>((set, get) => ({
       ...(defaultPos ? { position: defaultPos } : {})
     });
     const next = [...current, created];
+    syncHooks.onBeforeChange?.();
     set({ projectId: getActiveProjectId(), items: next });
     persist(next);
     return created;
@@ -103,6 +108,7 @@ export const useStructureStore = create<StructureState>((set, get) => ({
     const origin: [number, number, number] = opts?.origin ?? [Math.floor(existingFrames / 4) * 5000, 0, 0];
     const created = createPortalFrameElements(current, { ...opts, origin });
     const next = [...current, ...created];
+    syncHooks.onBeforeChange?.();
     set({ projectId: getActiveProjectId(), items: next });
     persist(next);
     return created;
@@ -115,6 +121,7 @@ export const useStructureStore = create<StructureState>((set, get) => ({
     const footing = createFootingUnderColumn(col, current.filter((i) => i.kind === 'footing').length);
     footing.tag = nextStructureTag(current, 'footing');
     const next = [...current, footing];
+    syncHooks.onBeforeChange?.();
     set({ items: next });
     persist(next);
     return footing;
@@ -139,6 +146,7 @@ export const useStructureStore = create<StructureState>((set, get) => ({
       working.push(copy);
       created.push(copy);
     }
+    syncHooks.onBeforeChange?.();
     set({ items: working });
     persist(working);
     return created;
@@ -154,12 +162,14 @@ export const useStructureStore = create<StructureState>((set, get) => ({
   },
 
   updateStructure: (id, patch) => {
+    syncHooks.onBeforeChange?.(`${id}:${Object.keys(patch).join()}`);
     const next = get().items.map((item) => (item.id === id ? { ...item, ...patch } : item));
     set({ items: next });
     persist(next);
   },
 
   rotateStructure: (id, deltaDeg = 90) => {
+    syncHooks.onBeforeChange?.();
     const next = get().items.map((item) =>
       item.id === id ? { ...item, rotationDeg: ((item.rotationDeg + deltaDeg) % 360 + 360) % 360 } : item
     );
@@ -174,6 +184,7 @@ export const useStructureStore = create<StructureState>((set, get) => ({
   },
 
   removeStructure: (id) => {
+    syncHooks.onBeforeChange?.();
     const next = get().items.filter((item) => item.id !== id);
     const sel = get().selectedStructureId === id ? null : get().selectedStructureId;
     set({ items: next, selectedStructureId: sel });
@@ -181,7 +192,16 @@ export const useStructureStore = create<StructureState>((set, get) => ({
   },
 
   clearAll: () => {
+    syncHooks.onBeforeChange?.();
     set({ items: [], selectedStructureId: null });
     persist([]);
+  },
+
+  restore: (items) => {
+    const visible = new Map(get().items.map((i) => [i.id, i.visible]));
+    const next = items.map((i) => ({ ...i, visible: visible.get(i.id) ?? i.visible }));
+    const sel = get().selectedStructureId;
+    set({ items: next, selectedStructureId: next.some((i) => i.id === sel) ? sel : null });
+    persist(next);
   }
 }));

@@ -9,9 +9,11 @@ import {
   createEquipmentFromPreset,
   recomputeEquipmentNozzles
 } from '../core/equipment/equipmentCatalog';
-import { getActiveProjectId, getProject, updateProject } from '../persistence/indexedDbStorage';
+import { getActiveProjectId, getProject, saveProjectItems } from '../persistence/indexedDbStorage';
 
 export interface EquipmentSyncHooks {
+  /** Antes de cada cambio que se puede deshacer. Con la misma `key` seguida (varios +100) es un solo paso */
+  onBeforeChange?: (key?: string) => void;
   onSelectEquipment?: (id: string | null) => void;
   onRenameEquipment?: (equipmentId: string, newEquipmentTag: string, nozzleTags?: Record<string, string>) => void;
 }
@@ -34,6 +36,8 @@ interface EquipmentState {
   projectId: string | null;
   items: EquipmentRecord[];
   selectedEquipmentId: string | null;
+  /** Falta leer los del proyecto: `items` todavía no vale */
+  loading: boolean;
   loadForActiveProject: () => Promise<void>;
   setSelectedEquipmentId: (id: string | null) => void;
   addEquipment: (kind: EquipmentKind, position?: [number, number, number]) => EquipmentRecord;
@@ -46,27 +50,27 @@ interface EquipmentState {
   updateNozzle: (equipmentId: string, nozzleId: string, patch: Partial<EquipmentNozzle>) => void;
   removeNozzle: (equipmentId: string, nozzleId: string) => void;
   clearAll: () => void;
+  /** Los deja como estaban en otro paso del historial; lo que está oculto ahora sigue oculto */
+  restore: (items: EquipmentRecord[]) => void;
 }
 
-const persist = (items: EquipmentRecord[]) => {
-  const id = getActiveProjectId();
-  if (id) void updateProject(id, { equipment: items });
-};
+const persist = (items: EquipmentRecord[]) => saveProjectItems({ equipment: items });
 
 /** Equipos de proceso (tanques, recipientes, bombas, intercambiadores, columnas...) y estructuras (pipe racks) por proyecto */
 export const useEquipmentStore = create<EquipmentState>((set, get) => ({
   projectId: null,
   items: [],
   selectedEquipmentId: null,
+  loading: false,
 
   loadForActiveProject: async () => {
     const id = getActiveProjectId();
     if (id === get().projectId) return;
-    set({ projectId: id, items: [], selectedEquipmentId: null });
+    set({ projectId: id, items: [], selectedEquipmentId: null, loading: !!id });
     if (!id) return;
     const rec = await getProject(id);
     if (get().projectId === id) {
-      set({ items: Array.isArray(rec?.equipment) ? rec.equipment : [] });
+      set({ items: Array.isArray(rec?.equipment) ? rec.equipment : [], loading: false });
     }
   },
 
@@ -82,6 +86,7 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
     const defaultPos: [number, number, number] = position ?? [current.length * 2600, 0, 0];
     const created = createEquipmentFromPreset(kind, sameKindCount, defaultPos, 0);
     const next = [...current, created];
+    syncHooks.onBeforeChange?.();
     set({ projectId: getActiveProjectId(), items: next });
     persist(next);
     return created;
@@ -109,6 +114,7 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
       }))
     };
     const next = [...current, copy];
+    syncHooks.onBeforeChange?.();
     set({ items: next, selectedEquipmentId: copy.id });
     syncHooks.onSelectEquipment?.(copy.id);
     persist(next);
@@ -128,12 +134,14 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
       if (patch.tag !== undefined && patch.tag !== item.tag) renamedTag = patch.tag;
       return resized ? recomputeEquipmentNozzles(updated) : updated;
     });
+    syncHooks.onBeforeChange?.(`${id}:${Object.keys(patch).join()}`);
     set({ items: next });
     if (renamedTag !== null) syncHooks.onRenameEquipment?.(id, renamedTag);
     persist(next);
   },
 
   rotateEquipment: (id, deltaDeg = 90) => {
+    syncHooks.onBeforeChange?.();
     const next = get().items.map((item) =>
       item.id === id ? { ...item, rotationDeg: ((item.rotationDeg + deltaDeg) % 360 + 360) % 360 } : item
     );
@@ -148,6 +156,7 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
   },
 
   removeEquipment: (id) => {
+    syncHooks.onBeforeChange?.();
     const next = get().items.filter((item) => item.id !== id);
     const sel = get().selectedEquipmentId === id ? null : get().selectedEquipmentId;
     set({ items: next, selectedEquipmentId: sel });
@@ -170,6 +179,7 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
       return { ...item, nozzles: [...item.nozzles, merged] };
     });
     if (created) {
+      syncHooks.onBeforeChange?.();
       set({ items: next });
       persist(next);
     }
@@ -205,6 +215,7 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
       });
       return { ...item, nozzles };
     });
+    syncHooks.onBeforeChange?.(`${nozzleId}:${Object.keys(patch).join()}`);
     set({ items: next });
     if (renamed) {
       const r = renamed as { eqTag: string; nozTag: string };
@@ -214,6 +225,7 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
   },
 
   removeNozzle: (equipmentId, nozzleId) => {
+    syncHooks.onBeforeChange?.();
     const next = get().items.map((item) =>
       item.id === equipmentId ? { ...item, nozzles: item.nozzles.filter((n) => n.id !== nozzleId) } : item
     );
@@ -222,7 +234,16 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
   },
 
   clearAll: () => {
+    syncHooks.onBeforeChange?.();
     set({ items: [], selectedEquipmentId: null });
     persist([]);
+  },
+
+  restore: (items) => {
+    const visible = new Map(get().items.map((i) => [i.id, i.visible]));
+    const next = items.map((i) => ({ ...i, visible: visible.get(i.id) ?? i.visible }));
+    const sel = get().selectedEquipmentId;
+    set({ items: next, selectedEquipmentId: next.some((i) => i.id === sel) ? sel : null });
+    persist(next);
   }
 }));

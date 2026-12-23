@@ -6,6 +6,8 @@ export default {
   ],
   theme: {
     extend: {
+      // Tailwind 3 solo trae opacidades de 5 en 5: con otra (bg-x/97) el fondo no se genera y queda transparente
+      opacity: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [i, String(i / 100)])),
       colors: {
         cad: {
           dark: '#12161f',
