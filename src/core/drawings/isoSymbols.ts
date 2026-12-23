@@ -160,7 +160,7 @@ export function drawSkewBox(
     b.line(u, c, 0.16, 'HATCH', true);
     b.line(c, v, 0.16, 'HATCH', true);
     b.line(u, v, 0.15, 'HATCH', true);
-    const steps = Math.max(3, Math.min(8, Math.floor(len(sub(c, u)) / 3)));
+    const steps = Math.max(3, Math.min(16, Math.floor(len(sub(c, u)) / 3)));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       const p1: Pt = [u[0] + (c[0] - u[0]) * t, u[1] + (c[1] - u[1]) * t];
@@ -177,7 +177,7 @@ export function drawSkewBox(
     b.line(u, c, 0.16, 'HATCH', true);
     b.line(c, v, 0.18, 'HATCH', true);
     // Rayado vertical a plomo entre la hipotenusa de planta/horizontal y el caño inclinado
-    const steps = Math.max(3, Math.min(8, Math.floor(len(sub(c, u)) / 3)));
+    const steps = Math.max(3, Math.min(16, Math.floor(len(sub(c, u)) / 3)));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       const p1: Pt = [u[0] + (c[0] - u[0]) * t, u[1] + (c[1] - u[1]) * t];

@@ -9,7 +9,7 @@ import { Component, Port, SerializedGraphState, SupportMark } from '../../types/
 import { drawDimensions } from './isoDimensions';
 import { flatSideLabel, reducerShape } from './reducerShape';
 import { cutDiamond, drawContinuation, drawEquipmentContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
-import { buildLayout } from './isoLayout';
+import { buildLayout, straightRuns } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, midPoint, SkewLegLabel, symSize } from './isoSymbols';
 import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
 import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock } from './isoTables';
@@ -319,12 +319,10 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
 
   // Prisma y triángulos rayados de desvío (Rolling Offsets / Skew 3D) en el fondo antes de la cañería
   const skewLabels: SkewLegLabel[] = [];
-  for (const c of main) {
-    if (c.type === 'PIPE' && c.ports.length >= 2) {
-      const a3 = c.ports[0].position;
-      const b3 = c.ports[1].position;
-      skewLabels.push(...drawSkewBox(b, a3, b3, layout.map(a3), layout.map(b3), PLayout));
-    }
+  for (const run of straightRuns(graph, main)) {
+    // Medido sobre el eje: el corrimiento de una reducción excéntrica no es un desvío
+    const end = run.a.clone().addScaledVector(run.dir, run.b.clone().sub(run.a).dot(run.dir));
+    skewLabels.push(...drawSkewBox(b, run.a, end, layout.map(run.a), layout.map(run.b), PLayout));
   }
 
   // Contexto en gris

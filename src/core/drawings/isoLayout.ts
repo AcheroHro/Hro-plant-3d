@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { PcfImporter } from '../importers/PcfImporter';
-import { Component } from '../../types/piping';
+import { Component, Port } from '../../types/piping';
 import { reducerShape } from './reducerShape';
 
 /**
@@ -82,6 +82,45 @@ function skeleton(graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[]
     default:
       return p.length >= 2 ? [e(p[0], p[1])] : [];
   }
+}
+
+/**
+ * Tramos rectos de cañería, de cambio de dirección a cambio de dirección: van del centro del codo (o
+ * de la tee, si es un ramal) al centro del siguiente, o al extremo libre. Las soldaduras, bridas y
+ * válvulas en línea no los cortan.
+ */
+export function straightRuns(graph: PipingGraph, comps: Component[]): { a: THREE.Vector3; b: THREE.Vector3; dir: THREE.Vector3 }[] {
+  const inScope = new Set(comps.map((c) => c.id));
+  const seen = new Set<string>();
+  /** Sigue derecho desde una boca hasta donde la línea dobla o termina */
+  const follow = (from: Port, dir: THREE.Vector3): THREE.Vector3 => {
+    let port = from;
+    for (;;) {
+      const joint = port.connectedJointId ? graph.joints.get(port.connectedJointId) : undefined;
+      const next = joint && graph.ports.get(joint.portAId === port.id ? joint.portBId : joint.portAId);
+      const comp = next && graph.components.get(next.componentId);
+      if (!next || !comp || seen.has(comp.id)) return port.position;
+      if (comp.type === 'ELBOW' && comp.ports.length >= 2) return PcfImporter.elbowVertex(comp.ports[0], comp.ports[1]);
+      const out = comp.ports.find((p) => p !== next && p.direction.dot(dir) > 0.9995);
+      if (!out) {
+        const centre = comp.type === 'TEE' || comp.type === 'CROSS' ? comp.centerline[1] : comp.type === 'OLET' ? comp.centerline[0] : null;
+        return centre ?? port.position;
+      }
+      if (!inScope.has(comp.id)) return port.position;
+      if (comp.type === 'PIPE') seen.add(comp.id);
+      port = out;
+    }
+  };
+  const runs: { a: THREE.Vector3; b: THREE.Vector3; dir: THREE.Vector3 }[] = [];
+  for (const c of comps) {
+    if (c.type !== 'PIPE' || c.ports.length < 2 || seen.has(c.id)) continue;
+    const dir = c.ports[1].position.clone().sub(c.ports[0].position);
+    if (dir.length() < 0.5) continue;
+    dir.normalize();
+    seen.add(c.id);
+    runs.push({ a: follow(c.ports[0], dir.clone().negate()), b: follow(c.ports[1], dir), dir });
+  }
+  return runs;
 }
 
 export interface IsoLayout {

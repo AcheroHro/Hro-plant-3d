@@ -6,7 +6,8 @@ import { computeSpools } from '../../spools/spoolEngine';
 import { buildIsoSheets } from '../isoSheet';
 import { sheetsToPdf } from '../pdfWriter';
 import { sheetToSvg } from '../svgWriter';
-import { drawnLength } from '../isoLayout';
+import { drawnLength, straightRuns } from '../isoLayout';
+import { usePipingStore } from '../../../store/usePipingStore';
 import { Sheet } from '../sheet';
 import { readFixtureText, loadSpec } from '../../../__tests__/fixtures';
 
@@ -119,6 +120,25 @@ describe('Isométricos', () => {
     expect(text).toContain(`/Count ${sheets.length}`);
     expect(text).toContain('(Regeneraci\xf3n \xe1cido)');
     expect(sheetToSvg(sheets[0])).toContain('<svg');
+  });
+
+  it('codo de 45°: un solo triángulo por tramo recto, desde el centro del codo y sin cortarse en la soldadura', async () => {
+    const S = () => usePipingStore.getState();
+    usePipingStore.setState({ specReader: await loadSpec('RCI1'), specCode: 'RCI1', nominalDiameter: 2 });
+    S().loadGraphState(null);
+    const d = Math.SQRT1_2;
+    for (const [x, y] of [[1, 0], [0, 1], [d, d], [d, d]]) {
+      usePipingStore.setState({ activeDirection: new THREE.Vector3(x, y, 0), numpadValue: '1000', turnAngleDeg: null });
+      S().applyRouting();
+    }
+    const types = [...S().graph.components.values()].map((c) => c.type).sort();
+    expect(types).toEqual(['ELBOW', 'ELBOW', 'PIPE', 'PIPE', 'PIPE', 'PIPE']);
+    const vertex = new THREE.Vector3(1000, 1000, 0);
+    const skew = straightRuns(S().graph, [...S().graph.components.values()]).filter((r) => Math.abs(r.dir.x * r.dir.y) > 0.1);
+    expect(skew).toHaveLength(1);
+    expect(Math.min(skew[0].a.distanceTo(vertex), skew[0].b.distanceTo(vertex))).toBeLessThan(0.5);
+    const labels = texts(buildIsoSheets(S().graph, { spoolIds: [] })[0]).filter((t) => /^d[EN] /.test(t));
+    expect(labels.sort()).toEqual(['dE 1414', 'dN 1414']);
   });
 
   it('estilo Plant 3D: dibuja soportes acotados, triángulos de desvío, Norte rotativo y tema color/mono', async () => {
