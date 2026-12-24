@@ -11,7 +11,7 @@ import { buildLayout, straightRuns } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, instrumentBubble, midPoint, SkewLegLabel, symSize } from './isoSymbols';
 import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
 import { titleBlock, titleStrip } from './isoTables';
-import { collectSheetData, drawSpec, flowTables, IsoTableId, SheetData, sheetTables, specHeight, SPOOL_LINES_H, spoolFacts, TABLE_COLUMNS, TABLE_GAP, TableSpec } from './isoTableSheet';
+import { collectSheetData, drawSpec, IsoTableId, SheetData, sheetList, sheetTables, specHeight, SPOOL_LINES_H, spoolFacts, TABLE_GAP, tablePages, TableSpec } from './isoTableSheet';
 import { add, len, mul, norm, sub } from './paperGeometry';
 import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet } from './sheet';
 import { drawQr, spoolUrl } from './qrSymbol';
@@ -250,23 +250,23 @@ export function planIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {})
   const pages: { scope: number; page: number }[] = [];
   const plans = scopes.map((scope, k) => {
     const data = collectSheetData(graph, res, model.supports, scope);
-    const tablePages = options.separateTables || !sideTables(data, scope, options).fit ? tableLayout(data, scope, options).pages : 0;
-    for (let page = 0; page <= tablePages; page++) pages.push({ scope: k, page });
-    return { data, tablePages };
+    const pageCount = options.separateTables || !sideTables(data, scope, options).fit ? tableLayout(data, scope, options).pages : 0;
+    for (let page = 0; page <= pageCount; page++) pages.push({ scope: k, page });
+    return { data, pageCount };
   });
   const letter = (page: number) => String.fromCharCode(65 + page);
   const drawn = new Map<number, Sheet>();
   return {
-    names: pages.map(({ scope, page }) => (plans[scope].tablePages ? `${scopes[scope].name} ${letter(page)}` : scopes[scope].name)),
+    names: pages.map(({ scope, page }) => (plans[scope].pageCount ? `${scopes[scope].name} ${letter(page)}` : scopes[scope].name)),
     sheet: (i) => {
       let sheet = drawn.get(i);
       if (!sheet) {
         const { scope: k, page } = pages[i];
-        const { data, tablePages } = plans[k];
-        const label = (p: number) => `${k + 1}${tablePages ? letter(p) : ''}`;
-        const others = Array.from({ length: tablePages }, (_, p) => label(p + 1));
+        const { data, pageCount } = plans[k];
+        const label = (p: number) => `${k + 1}${pageCount ? letter(p) : ''}`;
+        const others = Array.from({ length: pageCount }, (_, p) => label(p + 1));
         sheet = page === 0 ? buildSheet(graph, model, scopes[k], data, options, others) : buildTableSheet(graph, model, scopes[k], data, options, page - 1, label(0));
-        sheet.name = tablePages ? `${scopes[k].name} ${letter(page)}` : scopes[k].name;
+        sheet.name = pageCount ? `${scopes[k].name} ${letter(page)}` : scopes[k].name;
         // Numeración de hojas en el rótulo: 3A el dibujo y 3B sus tablas, sin correr el número de las demás
         for (const p of sheet.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = `${label(page)} / ${scopes.length}`;
         drawn.set(i, sheet);
@@ -316,15 +316,8 @@ function sideTables(data: SheetData, scope: Scope, o: IsoSheetOptions): { tables
   return { tables, fit: false, notes: [] };
 }
 
-function tableLayout(data: SheetData, scope: Scope, o: IsoSheetOptions, weight?: GroupWeight) {
-  const paper = PAPER[o.paper ?? 'A3'];
-  const columns = TABLE_COLUMNS[o.paper ?? 'A3'];
-  const gap = 3;
-  const width = (paper.width - 2 * MARGIN - gap * (columns - 1)) / columns;
-  const tables = sheetTables(data, scope.spool, width, o.paper === 'A4', true, o.hiddenTables, weight);
-  const pieces = flowTables(tables, columns, paper.height - 2 * MARGIN - stripHeight(o) - 2);
-  return { tables, pieces, width, gap, pages: pieces.length ? pieces[pieces.length - 1].page + 1 : 0 };
-}
+const tableLayout = (data: SheetData, scope: Scope, o: IsoSheetOptions, weight?: GroupWeight) =>
+  tablePages((width) => sheetTables(data, scope.spool, width, o.paper === 'A4', true, o.hiddenTables, weight), o.paper ?? 'A3', MARGIN, stripHeight(o));
 
 const drawFrame = (b: SheetBuilder, W: number, H: number) => {
   // Marco doble técnico estilo AutoCAD Plant 3D
@@ -355,8 +348,7 @@ function buildTableSheet(graph: PipingGraph, model: ModelData, scope: Scope, dat
   const { width: W, height: H } = PAPER[options.paper ?? 'A3'];
   const b = new SheetBuilder(W, H, { x0: MARGIN, y0: MARGIN, x1: W - MARGIN, y1: H - MARGIN });
   drawFrame(b, W, H);
-  const { tables, pieces, width, gap } = tableLayout(data, scope, options, scope.spool ? model.weights().spools.get(scope.spool.id) : undefined);
-  for (const p of pieces) if (p.page === page) drawSpec(b, MARGIN + p.col * (width + gap), H - MARGIN - p.top, width, tables[p.table], p.from, p.to);
+  tableLayout(data, scope, options, scope.spool ? model.weights().spools.get(scope.spool.id) : undefined).draw(b, page);
   drawStrip(b, graph, scope, data, options, `DIBUJO EN HOJA ${drawing}`, allowanceNote(data, options));
   return { name: scope.name, width: W, height: H, prims: b.prims, theme: options.theme ?? 'plant3d' };
 }
@@ -561,9 +553,7 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, data: Sh
   ];
   const done = (): Sheet => ({ name: scope.name, width: W, height: H, prims: b.prims, theme });
   if (apart) {
-    const last = tableSheets[tableSheets.length - 1];
-    const where = tableSheets.length > 1 ? `TABLAS EN HOJAS ${tableSheets.slice(0, -1).join(', ')} Y ${last}` : last ? `TABLAS EN HOJA ${last}` : 'NOTAS';
-    drawStrip(b, graph, scope, data, options, where, notes);
+    drawStrip(b, graph, scope, data, options, tableSheets.length ? `TABLAS EN ${sheetList(tableSheets)}` : 'NOTAS', notes);
     return done();
   }
 

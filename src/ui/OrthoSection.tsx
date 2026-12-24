@@ -3,6 +3,7 @@ import { Layers, LayoutGrid, Scissors, Search, Trash2 } from 'lucide-react';
 import {
   buildOrthoSheets,
   computeAutoDetailBox,
+  ORTHO_TABLES,
   OrthoDocKind,
   OrthoPipeStyle,
   OrthoView
@@ -92,7 +93,6 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   const [showBop, setShowBop] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [showIsoViewport, setShowIsoViewport] = useState(true);
-  const [showBom, setShowBom] = useState(false);
   const [fixedScale, setFixedScale] = useState<number | null>(null);
   const [drawingNumber, setDrawingNumber] = useState('');
   const [viewNameInput, setViewNameInput] = useState('');
@@ -201,7 +201,9 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
             showBop,
             showGrid,
             showIsoViewport,
-            showBom,
+            showBom: true,
+            separateTables: saved.orthoSeparateTables,
+            hiddenTables: saved.orthoHiddenTables,
             fixedScale,
             viewName: activePreset?.name,
             detailBox,
@@ -229,7 +231,6 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       showBop,
       showGrid,
       showIsoViewport,
-      showBom,
       fixedScale,
       activePreset?.name,
       detailBox,
@@ -313,7 +314,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       docKind,
       paper: saved.paper,
       showGrid,
-      showBom,
+      hiddenTables: [...saved.orthoHiddenTables],
       detailZoom,
       drawingNumber: drawingNumber.trim() || undefined
     });
@@ -330,11 +331,12 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     setPipeStyle(preset.pipeStyle);
     setShowBop(preset.showBop);
     if (preset.showGrid !== undefined) setShowGrid(preset.showGrid);
-    if (preset.showBom !== undefined) setShowBom(preset.showBom);
     if (preset.detailZoom !== undefined) setDetailZoom(preset.detailZoom);
     if (preset.drawingNumber !== undefined) setDrawingNumber(preset.drawingNumber);
     setFixedScale(preset.fixedScale);
-    if (preset.paper && onChangeSaved) onChangeSaved({ ...saved, paper: preset.paper });
+    const others = saved.orthoHiddenTables.filter((t) => t !== 'materials');
+    const tables = preset.hiddenTables ?? (preset.showBom === undefined ? saved.orthoHiddenTables : preset.showBom ? others : [...others, 'materials' as const]);
+    onChangeSaved?.({ ...saved, paper: preset.paper ?? saved.paper, orthoHiddenTables: tables });
     useOrthoViewsStore.getState().setActivePresetId(preset.id);
     if (preset.box) {
       setUseBox(true);
@@ -699,9 +701,6 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
             Vista 3D en lámina
           </button>
         )}
-        <button type="button" onClick={() => setShowBom((x) => !x)} className={chip(showBom)}>
-          Tabla BOM
-        </button>
         {docKind !== 'detail' && (
           <button type="button" onClick={() => setSeparate((x) => !x)} className={chip(separate)}>
             1 hoja por vista
@@ -712,6 +711,41 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
             Recortar Cubo Ortho
           </button>
         )}
+      </div>
+
+      {/* Tablas de la lámina */}
+      <div className="rounded-lg border border-[#343b48] bg-[#1c2028] p-2.5">
+        <span className="block text-[10px] font-bold uppercase text-slate-400 mb-1.5">Tablas a incluir</span>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-slate-300">
+          {ORTHO_TABLES.map(({ id, label }) => {
+            const hidden = saved.orthoHiddenTables;
+            return (
+              <label key={id} className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={!hidden.includes(id)}
+                  disabled={!onChangeSaved}
+                  onChange={(e) => onChangeSaved?.({ ...saved, orthoHiddenTables: e.target.checked ? hidden.filter((t) => t !== id) : [...hidden, id] })}
+                  className="accent-[#0696d7]"
+                />
+                {label}
+              </label>
+            );
+          })}
+        </div>
+        <label
+          className="flex items-center gap-1.5 mt-2 text-[11px] text-slate-300"
+          title="El dibujo queda a todo el ancho (hoja 1A) y las tablas en otra (1B). Sin marcar, eso pasa solo cuando las tablas no entran completas"
+        >
+          <input
+            type="checkbox"
+            checked={saved.orthoSeparateTables}
+            disabled={!onChangeSaved || saved.orthoHiddenTables.length === ORTHO_TABLES.length}
+            onChange={(e) => onChangeSaved?.({ ...saved, orthoSeparateTables: e.target.checked })}
+            className="accent-[#0696d7]"
+          />
+          Tablas siempre en hoja aparte
+        </label>
       </div>
 
       {/* 8. Vistas guardadas / Ortho Cube */}

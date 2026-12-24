@@ -4,6 +4,7 @@ import { useProjectStore } from '../store/useProjectStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { IsoNorth, IsoSheetOptions, IsoSheetSet, piecesByLine, planIsoSheets } from '../core/drawings/isoSheet';
 import { ISO_TABLES, IsoTableId } from '../core/drawings/isoTableSheet';
+import type { OrthoTableId } from '../core/drawings/orthoSheet';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
 import { sheetsToDxf } from '../core/drawings/dxfWriter';
 import { IsoTheme, PaperSize, Sheet } from '../core/drawings/sheet';
@@ -24,10 +25,13 @@ export interface Saved {
   separateTables: boolean;
   /** Tablas que no van en el isométrico */
   hiddenTables: IsoTableId[];
+  /** Lo mismo para las láminas 2D */
+  orthoSeparateTables: boolean;
+  orthoHiddenTables: OrthoTableId[];
 }
 
 export function loadSaved(): Saved {
-  const defaults: Saved = { project: '', revision: '0', drawnBy: '', paper: 'A3', theme: 'plant3d', north: 'NE', separateTables: false, hiddenTables: [] };
+  const defaults: Saved = { project: '', revision: '0', drawnBy: '', paper: 'A3', theme: 'plant3d', north: 'NE', separateTables: false, hiddenTables: [], orthoSeparateTables: false, orthoHiddenTables: ['materials'] };
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) return { ...defaults, ...JSON.parse(raw) };

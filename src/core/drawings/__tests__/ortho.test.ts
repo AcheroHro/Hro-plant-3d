@@ -83,9 +83,12 @@ describe('Planos ortogonales', () => {
     const g = PcfImporter.importBatch(files, { specReader: spec, activeSpec: 'AES-CS150-A53' }).graph;
     for (const paper of ['A3', 'A4'] as const) {
       for (const separate of [false, true]) {
-        const column = paper === 'A4' ? 78 : 110;
-        const sheets = buildOrthoSheets(g, { paper, separate });
+        // En A4 las tablas no entran al costado: van en una hoja aparte, una sola vez aunque haya tres vistas
+        const all = buildOrthoSheets(g, { paper, separate });
+        const sheets = all.filter((s) => !/ [B-Z]$/.test(s.name));
         expect(sheets).toHaveLength(separate ? 3 : 1);
+        expect(all.length - sheets.length).toBe(paper === 'A4' ? 1 : 0);
+        const column = paper === 'A4' ? 0 : 110;
         for (const s of sheets) {
           expect(countOverlaps(s, column).onText).toBe(0);
           for (const p of s.prims) {
@@ -113,11 +116,11 @@ describe('Planos ortogonales', () => {
     const marks = g.liveSupports().map((_, i) => `S${i + 1}`);
     expect(marks.length).toBeGreaterThan(10);
     for (const showBom of [false, true]) {
-      const [s] = buildOrthoSheets(g, { paper: 'A3', showBom });
-      expect(countOverlaps(s, 110).onText).toBe(0);
-      const cells = s.prims.flatMap((p) => (p.k === 'text' && p.layer === 'TABLE_TEXT' ? [p.s] : []));
+      const sheets = buildOrthoSheets(g, { paper: 'A3', showBom });
+      for (const s of sheets) expect(countOverlaps(s, 0).onText, s.name).toBe(0);
+      const cells = sheets.flatMap((s) => s.prims.flatMap((p) => (p.k === 'text' && p.layer === 'TABLE_TEXT' ? [p.s] : [])));
       expect(cells).toEqual(expect.arrayContaining(marks));
-      if (showBom) expect(texts(s)).toContain('MATERIALES (BOM)');
+      if (showBom) expect(sheets.flatMap(texts)).toContain('MATERIALES (BOM)');
     }
   });
 

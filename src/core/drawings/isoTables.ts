@@ -314,23 +314,32 @@ function titleValues(graph: PipingGraph, comps: Component[], spool: Spool | null
   };
 }
 
-/** Rótulo en franja, de lado a lado: para las hojas sin columna de tablas */
-export function titleStrip(b: SheetBuilder, x: number, y: number, w: number, h: number, graph: PipingGraph, comps: Component[], spool: Spool | null, title: string, o: TitleOptions) {
-  const v = titleValues(graph, comps, spool, o);
-  const rowH = h / 3;
-  const row = (k: number, cells: [string, string, number, boolean?][]) => {
+/** Celda de rótulo: título, valor, ancho relativo y si va destacada */
+export type TitleCell = [label: string, value: string, share: number, big?: boolean];
+
+/** Rótulo armado por filas, de arriba abajo */
+export function titleRows(b: SheetBuilder, x: number, y: number, w: number, h: number, rows: TitleCell[][]) {
+  const rowH = h / rows.length;
+  b.rect(x, y, w, h, 0.5, 'FRAME');
+  rows.forEach((cells, i) => {
     const sum = cells.reduce((n, c) => n + c[2], 0);
     let cx = x;
     for (const [label, value, share, big] of cells) {
       const cw = (w * share) / sum;
-      titleCell(b, cx, y + rowH * k, cw, rowH, label, value, big);
+      titleCell(b, cx, y + rowH * (rows.length - 1 - i), cw, rowH, label, value, big);
       cx += cw;
     }
-  };
-  b.rect(x, y, w, h, 0.5, 'FRAME');
-  row(2, [['PROYECTO', o.project || '—', 2, true], ['PLANO', title, 3, true]]);
-  row(1, [['LÍNEA', v.line, 3], ['SPEC', v.specs, 3], ['DIÁMETROS', v.nds, 2], ['AISLACIÓN', v.insul, 2]]);
-  row(0, [['DIBUJÓ', v.drawnBy, 3], ['FECHA', v.date, 2], ['ESCALA', 'S/E (N.T.S.)', 2], ['REVISIÓN', o.revision || '0', 1.3], ['HOJA', '#HOJA#', 1.7]]);
+  });
+}
+
+/** Rótulo en franja, de lado a lado: para las hojas sin columna de tablas */
+export function titleStrip(b: SheetBuilder, x: number, y: number, w: number, h: number, graph: PipingGraph, comps: Component[], spool: Spool | null, title: string, o: TitleOptions) {
+  const v = titleValues(graph, comps, spool, o);
+  titleRows(b, x, y, w, h, [
+    [['PROYECTO', o.project || '—', 2, true], ['PLANO', title, 3, true]],
+    [['LÍNEA', v.line, 3], ['SPEC', v.specs, 3], ['DIÁMETROS', v.nds, 2], ['AISLACIÓN', v.insul, 2]],
+    [['DIBUJÓ', v.drawnBy, 3], ['FECHA', v.date, 2], ['ESCALA', 'S/E (N.T.S.)', 2], ['REVISIÓN', o.revision || '0', 1.3], ['HOJA', '#HOJA#', 1.7]]
+  ]);
 }
 
 export function titleBlock(
