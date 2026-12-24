@@ -1,5 +1,6 @@
 import { SpecCatalogData, SpecPreferences, SPEC_CATALOG_FORMAT_VERSION } from './catalogTypes';
 import { ConnectionRule, DEFAULT_CONNECTION_RULES, parseConnectorsConfig } from './connectionRules';
+import { SUPPORTS_SPEC } from './builtInSpecs';
 import { readPspx } from './pspxReader';
 import { SpecDatabaseReader } from './SpecDatabaseReader';
 import { loadSpecCache, saveSpecCache } from '../../persistence/indexedDbStorage';
@@ -92,6 +93,8 @@ export async function loadBundledSpec(name: string): Promise<LoadedSpec> {
   const buf = await fetchOptional(`/${name}.pspc`);
   if (!buf) throw new Error(`No está la spec integrada ${name}.pspc.`);
   const data = await parseSpecBuffer(buf, `${name}.pspc`);
+  // Se la conoce por el nombre del archivo; adentro algunas de Plant lo traen con espacios
+  data.specName = name;
   const pspx = await fetchOptional(`/${name}.pspx`);
   let prefs: SpecPreferences | undefined;
   if (pspx) {
@@ -104,6 +107,23 @@ export async function loadBundledSpec(name: string): Promise<LoadedSpec> {
   data.preferences = prefs;
   await saveSpecCache({ data, savedAt: Date.now() });
   return finish(data, undefined, []);
+}
+
+let supportNames: Promise<string[]> | null = null;
+
+/** Nombres de los soportes de la spec de soportes de Plant 3D integrada (vacío si no se pudo leer) */
+export function loadSupportNames(): Promise<string[]> {
+  supportNames ??= (async () => {
+    const buf = await fetchOptional(`/${SUPPORTS_SPEC}.pspc`);
+    if (!buf) throw new Error(`No está ${SUPPORTS_SPEC}.pspc.`);
+    const { parts } = await parseSpecBuffer(buf, `${SUPPORTS_SPEC}.pspc`);
+    return [...new Set(parts.map((p) => p.familyDesc))].sort((a, b) => a.localeCompare(b));
+  })().catch(() => {
+    // Se vuelve a intentar la próxima vez
+    supportNames = null;
+    return [];
+  });
+  return supportNames;
 }
 
 /** Última spec usada, guardada en IndexedDB (funciona sin conexión) */

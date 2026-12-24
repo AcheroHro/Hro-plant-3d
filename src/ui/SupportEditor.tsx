@@ -6,6 +6,7 @@ import { useStructureStore } from '../store/useStructureStore';
 import { elbowLegCount, supportFrame } from '../core/graph/supportFrame';
 import { findStructuralSupportTarget, templateOf } from '../core/supports/supportEdit';
 import { SHAPE_LIST, shapeOf, SUPPORT_SHAPES, supportDims } from '../core/supports/supportTypes';
+import { loadSupportNames } from '../core/specs/specLoader';
 import { SupportIcon } from './icons/SupportIcons';
 import { supportDimensions } from '../core/graph/supportDimensions';
 import { usePhoneLayout, vibrate } from './useIsPhone';
@@ -60,6 +61,7 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
   const [tag, setTag] = useState('');
   const [height, setHeight] = useState('');
   const [other, setOther] = useState('');
+  const [plantNames, setPlantNames] = useState<string[]>([]);
   const equipment = useEquipmentStore((s) => s.items);
   const structures = useStructureStore((s) => s.items);
   const [more, setMore] = useState(false);
@@ -401,7 +403,12 @@ export const SupportEditor: React.FC<{ docked?: boolean }> = ({ docked = false }
             )}
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-400">Nombre en la spec de soportes de Plant 3D</span>
-              <input value={other} onChange={(e) => setOther(e.target.value)} onBlur={() => other !== (mark.plantType ?? '') && update({ plantType: other })} onKeyDown={blurOnEnter} className={field} />
+              <input list="plant-support-names" onFocus={() => void loadSupportNames().then(setPlantNames)} value={other} onChange={(e) => setOther(e.target.value)} onBlur={() => other !== (mark.plantType ?? '') && update({ plantType: other })} onKeyDown={blurOnEnter} className={field} />
+              <datalist id="plant-support-names">
+                {plantNames.map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
             </label>
             <p className="text-xs text-slate-400">Son medidas típicas para dibujarlo, no las de un estándar ni un cálculo de carga.</p>
           </div>

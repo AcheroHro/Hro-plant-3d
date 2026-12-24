@@ -769,9 +769,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       try {
         const loaded = await loadBundledSpec(targetSpecName);
         applyLoadedSpec(loaded, 'activada');
-      } catch {
-        const demo = await SpecDatabaseReader.createDefault(targetSpecName);
-        applyLoadedSpec({ reader: demo, rules: get().graph.connectionRules, notes: demo.warnings }, 'demo');
+      } catch (err) {
+        // Nunca un catálogo demo con el nombre de la spec pedida: las medidas no serían las suyas
+        console.error('Error abriendo spec integrada:', err);
+        set({ statusMessage: `No se pudo abrir ${targetSpecName}: ${(err as Error).message} Sigue activa ${get().specCode}.` });
       }
     },
 
