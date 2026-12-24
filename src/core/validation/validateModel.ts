@@ -144,10 +144,11 @@ export function validateModel(graph: PipingGraph, options: ValidateOptions = {})
         componentIds: ids
       });
     }
+    // Los instrumentos siempre salen de su propia spec.
     // Spec distinta a cada lado: Plant lo marca al validar. A propósito, va en una unión bridada
     const specA = (compA.specCode || '').toUpperCase();
     const specB = (compB.specCode || '').toUpperCase();
-    if (specA && specB && specA !== specB && !FASTENER.has(compA.type) && !FASTENER.has(compB.type)) {
+    if (specA && specB && specA !== specB && !FASTENER.has(compA.type) && !FASTENER.has(compB.type) && compA.type !== 'INSTRUMENT' && compB.type !== 'INSTRUMENT') {
       const flanged = joint.type === 'FLANGED';
       issues.push({
         code: 'JOINT_SPEC',

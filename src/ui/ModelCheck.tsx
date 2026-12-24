@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import { CircleAlert, CircleCheck, CircleHelp, CircleX, Info, TriangleAlert, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
@@ -22,6 +22,9 @@ const countText = (n: number, s: IssueSeverity) => `${n} ${n === 1 ? SEVERITY[s]
  * Revisión del modelo: un botón sobre el visor con la cantidad de problemas y, al tocarlo, la lista.
  * Tocar un aviso elige la pieza y lleva la cámara a ella. Al lado va el botón de ayuda.
  */
+/** Avisos que se muestran por tanda */
+const PAGE = 60;
+
 export const ModelCheck: React.FC = () => {
   const layout = usePhoneLayout();
   const graph = usePipingStore((s) => s.graph);
@@ -30,6 +33,7 @@ export const ModelCheck: React.FC = () => {
   const selectedId = usePipingStore((s) => s.selectedComponentId);
   const selectedSupportId = usePipingStore((s) => s.selectedSupportId);
   const multiMode = usePipingStore((s) => s.multiMode || s.supportPlacing !== null);
+  const [shown, setShown] = useState(PAGE);
   const issuesOpen = useUiConfigStore((s) => s.issuesOpen);
   const setIssuesOpen = useUiConfigStore((s) => s.setIssuesOpen);
   const setHelpOpen = useUiConfigStore((s) => s.setHelpOpen);
@@ -37,6 +41,8 @@ export const ModelCheck: React.FC = () => {
   const equipment = useEquipmentStore((s) => s.items);
   const structures = useStructureStore((s) => s.items);
 
+  // Primero se ve el cambio en pantalla; la revisión del modelo entero viene atrás
+  const checked = useDeferredValue(version);
   const issues = useMemo(
     () =>
       validateModel(graph, {
@@ -46,7 +52,7 @@ export const ModelCheck: React.FC = () => {
         equipment
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph, version, colliding, specName, equipment, structures]
+    [graph, checked, colliding, specName, equipment, structures]
   );
   const counts = countIssues(issues);
   const problems = counts.error + counts.warning;
@@ -97,7 +103,8 @@ export const ModelCheck: React.FC = () => {
     );
   };
 
-  const list = (
+  // Con un PCF grande hay cientos de avisos: se arman solo con la ventana abierta y de a tandas
+  const list = issuesOpen && (
     <>
       <p className="text-[11px] text-slate-300 leading-snug">
         {empty
@@ -107,7 +114,16 @@ export const ModelCheck: React.FC = () => {
             : 'Tocá un aviso para ver la pieza en el modelo.'}
       </p>
       {!empty && issues.length === 0 && <p className="text-xs text-emerald-300 font-bold">Modelo sin avisos.</p>}
-      <ul className="space-y-1.5">{issues.map(row)}</ul>
+      <ul className="space-y-1.5">{issues.slice(0, shown).map(row)}</ul>
+      {issues.length > shown && (
+        <button
+          type="button"
+          onClick={() => setShown(shown + PAGE)}
+          className="w-full h-11 rounded-lg bg-[#1d222c] border border-[#2f3644] text-xs font-bold text-sky-300 active:bg-[#2b3240]"
+        >
+          Ver más (quedan {issues.length - shown})
+        </button>
+      )}
     </>
   );
 

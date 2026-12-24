@@ -208,11 +208,27 @@ export class PipingGraph {
       plantJoint: resolved.plantJoint
     };
 
+    this.inheritLine(portA, portB);
     this.joints.set(joint.id, joint);
     portA.connectedJointId = joint.id;
     portB.connectedJointId = joint.id;
 
     return joint;
+  }
+
+  /** Una pieza recién puesta, sin número propio, es de la línea que continúa (no de la línea activa) */
+  private inheritLine(portA: Port, portB: Port) {
+    const a = this.components.get(portA.componentId);
+    const b = this.components.get(portB.componentId);
+    if (!a || !b) return;
+    for (const [from, to] of [
+      [a, b],
+      [b, a]
+    ]) {
+      if (from.parameters.lineNumber && !to.parameters.lineNumber && to.ports.every((p) => !p.connectedJointId)) {
+        to.parameters.lineNumber = from.parameters.lineNumber;
+      }
+    }
   }
 
   /**
@@ -592,7 +608,7 @@ export class PipingGraph {
 
     const component: Component = {
       id: compId,
-      type: 'VALVE',
+      type: valveSpec.partType === 'INSTRUMENT' ? 'INSTRUMENT' : 'VALVE',
       specCode: valveSpec.specCode,
       catalogId: String(valveSpec.pnpid),
       ports: [port1, port2],
@@ -880,7 +896,7 @@ export class PipingGraph {
       return comp;
     }
 
-    if (comp.type === 'VALVE') {
+    if (comp.type === 'VALVE' || (comp.type === 'INSTRUMENT' && comp.parameters.visual?.instrument === 'meter')) {
       // El volante o la palanca giran alrededor del caño; las bocas no se mueven
       const next = (((comp.parameters.stemAngle ?? 0) + angleDeg) % 360 + 360) % 360;
       comp.parameters.stemAngle = next < 0.01 ? undefined : next;
@@ -1315,7 +1331,14 @@ export class PipingGraph {
 
   private isOnPipe(point: THREE.Vector3, pipe: Component): boolean {
     if (pipe.type !== 'PIPE' || pipe.ports.length < 2) return false;
-    return this.distanceToPipeAxis(point, pipe) <= pipe.parameters.outerDiameter / 2 + 2;
+    const reach = pipe.parameters.outerDiameter / 2 + 2;
+    // Descarte rápido: se prueba cada olet contra cada caño, y casi todos están lejos
+    const a = pipe.ports[0].position;
+    const b = pipe.ports[1].position;
+    if (point.x < Math.min(a.x, b.x) - reach || point.x > Math.max(a.x, b.x) + reach) return false;
+    if (point.y < Math.min(a.y, b.y) - reach || point.y > Math.max(a.y, b.y) + reach) return false;
+    if (point.z < Math.min(a.z, b.z) - reach || point.z > Math.max(a.z, b.z) + reach) return false;
+    return this.distanceToPipeAxis(point, pipe) <= reach;
   }
 
   /** Olets e injertos apoyados sobre un caño */
@@ -1642,7 +1665,7 @@ export class PipingGraph {
    * Parte un caño existente en dos niples e inserta un accesorio en línea, descontando los
    * largos reales y reconectando las uniones (como AutoCAD Plant 3D):
    * - TEE: una tee de la spec;
-   * - VALVE: la válvula; si es bridada y el caño no, entran las dos bridas con sus juntas (AutoFlange);
+   * - VALVE o INSTRUMENT: la válvula o el instrumento; si es bridada y el caño no, entran las dos bridas con sus juntas (AutoFlange);
    * - FLANGE: una unión bridada (par de bridas con junta).
    */
   public splitPipeWithFitting(
@@ -1669,7 +1692,7 @@ export class PipingGraph {
     const gap = options?.gasketSpec?.gasketThicknessMm ?? 0;
     const flangeSpan = options?.flangeSpec?.faceToFace ?? 0;
     const valveIsFlanged =
-      fittingSpec.partType === 'VALVE' &&
+      (fittingSpec.partType === 'VALVE' || fittingSpec.partType === 'INSTRUMENT') &&
       (fittingSpec.plantEndTypes ? isFaceEnd({ plantEndType: fittingSpec.plantEndTypes[0], endType: fittingSpec.endType }) : false);
     const needsFlanges = (valveIsFlanged || fittingSpec.partType === 'FLANGE') && !!options?.flangeSpec;
 
@@ -1718,7 +1741,7 @@ export class PipingGraph {
         (Math.abs(uRun.z) < 0.8 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0));
       fitting = this.addTee(pipe1.ports[1], bDir, fittingSpec);
       outPort = fitting.ports[1];
-    } else if (fittingSpec.partType === 'VALVE') {
+    } else if (fittingSpec.partType === 'VALVE' || fittingSpec.partType === 'INSTRUMENT') {
       const assembly = this.addValveAssembly(pipe1.ports[1], fittingSpec, {
         flangeSpec: needsFlanges ? options!.flangeSpec : null,
         gasketSpec: options?.gasketSpec,
@@ -1866,6 +1889,65 @@ export class PipingGraph {
     this.addComponent(blind);
     this.connectPorts(face.id, port1.id, undefined, { gapMm: gap });
     return { blind, flange };
+  }
+
+  /**
+   * Instrumento de una boca (manómetro, transmisor) en la punta de la línea. El bridado va contra una
+   * cara, con junta y bulones: si la boca es de caño entra antes la brida de la spec.
+   */
+  public addEndInstrument(
+    port: Port,
+    spec: SpecFitting,
+    options: { flangeSpec?: SpecFitting | null; gasketSpec?: SpecFitting | null; boltSetSpec?: SpecFitting | null } = {}
+  ): { instrument: Component; flange: Component | null } {
+    const { flangeSpec, gasketSpec, boltSetSpec } = options;
+    const flanged = isFaceEnd({ plantEndType: spec.plantEndTypes?.[0], endType: spec.endType });
+    let flange: Component | null = null;
+    let from = port;
+    if (flanged && !isFaceEnd(port)) {
+      if (!flangeSpec) throw new Error('El instrumento es bridado y la spec no tiene brida para esta boca.');
+      flange = this.addFlange(port, flangeSpec, gasketSpec, boltSetSpec);
+      from = flange.ports[1];
+    }
+    const compId = this.generateId('ins');
+    const gap = flanged ? gasketSpec?.gasketThicknessMm ?? 0 : 0;
+    const dir = from.direction.clone().normalize();
+    const p1 = from.position.clone().addScaledVector(dir, gap);
+    const length = spec.faceToFace || 150;
+    const port1 = this.portFromSpec(compId, 1, p1, dir.clone().negate(), spec, 0);
+    const boltCount = boltSetSpec?.boltCount || spec.boltHoles || 4;
+    const instrument: Component = {
+      id: compId,
+      type: 'INSTRUMENT',
+      specCode: spec.specCode,
+      catalogId: String(spec.pnpid),
+      ports: [port1],
+      centerline: [p1.clone(), p1.clone().addScaledVector(dir, length)],
+      parameters: {
+        nominalDiameter: spec.nominalDiameter,
+        outerDiameter: spec.outerDiameter,
+        wallThickness: spec.wallThickness,
+        schedule: spec.schedule,
+        faceToFace: length,
+        description: spec.shortDescription,
+        ...(flanged
+          ? {
+              boltCircle: spec.boltCircle,
+              boltHoles: boltCount,
+              gasketDescription: gasketSpec?.shortDescription,
+              gasketThicknessMm: gasketSpec?.gasketThicknessMm,
+              boltSetDescription: boltSetSpec?.shortDescription,
+              boltSize: boltSetSpec?.boltSize || '1/2"',
+              boltCount,
+              boltLengthMm: boltSetSpec?.boltLengthMm
+            }
+          : {}),
+        ...this.specParameters(spec)
+      }
+    };
+    this.addComponent(instrument);
+    this.connectPorts(from.id, port1.id, undefined, { gapMm: gap });
+    return { instrument, flange };
   }
 
   /** Cupla de la spec en un puerto abierto: une dos caños en línea (socket o rosca) */

@@ -68,6 +68,8 @@ function skeleton(graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[]
     case 'OLET':
       return c.centerline[0] && p[0] ? [e(c.centerline[0], p[0])] : [];
     case 'CAP':
+    case 'INSTRUMENT':
+      if (p.length >= 2) return [e(p[0], p[1])];
       return c.centerline[1] && p[0] ? [e(p[0], c.centerline[1])] : [];
     case 'FLANGE':
       return p.length >= 2 ? [e(p[0], p[1], isCompactFlange(c) ? 16 : undefined)] : [];
@@ -129,9 +131,10 @@ export interface IsoLayout {
   nodes: THREE.Vector3[];
 }
 
-export function buildLayout(graph: PipingGraph, comps: Component[]): IsoLayout {
+/** `branches`: olets de otras líneas soldados a caños de esta hoja; también parten el caño */
+export function buildLayout(graph: PipingGraph, comps: Component[], branches: Component[] = []): IsoLayout {
   const ids = new Set(comps.map((c) => c.id));
-  const oletCentres = comps.filter((c) => c.type === 'OLET' && c.centerline[0]).map((c) => c.centerline[0]);
+  const oletCentres = [...new Set([...comps, ...branches])].filter((c) => c.type === 'OLET' && c.centerline[0]).map((c) => c.centerline[0]);
   const edges: Edge[] = [];
   for (const c of comps) edges.push(...skeleton(graph, c, oletCentres));
   for (const j of graph.joints.values()) {

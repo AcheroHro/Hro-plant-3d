@@ -3,7 +3,7 @@ import { PipingGraph } from '../graph/PipingGraph';
 import { PcfImporter } from '../importers/PcfImporter';
 import { Component, Joint, PcfSourceLine } from '../../types/piping';
 import { plantEndToPcf } from '../specs/units';
-import { computeSpools } from '../spools/spoolEngine';
+import { computeSpools, SpoolResult } from '../spools/spoolEngine';
 import { supportFrame } from '../graph/supportFrame';
 import {
   PCF_EOL,
@@ -85,6 +85,7 @@ export class PcfExporter {
       if (!ids) groups.set(line, (ids = new Set()));
       ids.add(comp.id);
     }
+    const spools = options.target === 'isogen' ? computeSpools(graph) : undefined;
     const used = new Set<string>();
     return [...groups.entries()].map(([lineNumber, ids]) => {
       let fileName = pcfFileName(lineNumber);
@@ -98,12 +99,12 @@ export class PcfExporter {
           const t = graph.components.get(id)?.type;
           return t !== 'GASKET' && t !== 'BOLT_SET';
         }).length,
-        content: PcfExporter.exportToPcf(graph, { ...options, pipelineReference: lineNumber, componentIds: ids })
+        content: PcfExporter.exportToPcf(graph, { ...options, pipelineReference: lineNumber, componentIds: ids }, spools)
       };
     });
   }
 
-  public static exportToPcf(graph: PipingGraph, options: PcfExportOptions = {}): string {
+  public static exportToPcf(graph: PipingGraph, options: PcfExportOptions = {}, knownSpools?: SpoolResult): string {
     const target = options.target ?? 'plant';
     const isogen = target === 'isogen';
     const pipelineRef = options.pipelineReference || graph.activeLineNumber || 'LINE-101';
@@ -118,7 +119,7 @@ export class PcfExporter {
 
     // Isogen: cada pieza de taller lleva su spool; las de montaje, ERECTION-ITEM.
     // Las soldaduras llevan el mismo número que en la app (SW-001, FW-001, FFW-001)
-    const spools = isogen ? computeSpools(graph) : null;
+    const spools = isogen ? (knownSpools ?? computeSpools(graph)) : null;
     const spoolOf = spools?.spoolOf ?? null;
     const weldNo = new Map((spools?.welds ?? []).filter((w) => w.jointId).map((w) => [w.jointId!, w.number]));
 
@@ -291,7 +292,8 @@ export class PcfExporter {
       return `${IND}END-POINT ${point(pos)} ${formatBore(port.nominalDiameter, boreUnits)}${token}`;
     };
     const blindFlange = comp.type === 'FLANGE' && p.length === 1;
-    const out = [blindFlange ? 'FLANGE-BLIND' : blockTypeForComponent(comp.type, eccentric)];
+    const dial = comp.type === 'INSTRUMENT' && p.length === 1;
+    const out = [blindFlange ? 'FLANGE-BLIND' : dial ? 'INSTRUMENT-DIAL' : blockTypeForComponent(comp.type, eccentric)];
 
     switch (comp.type) {
       case 'PIPE':
@@ -334,6 +336,7 @@ export class PcfExporter {
           break;
         }
         p.forEach((port) => out.push(end(port)));
+        if (dial && comp.centerline[1]) out.push(`${IND}CENTRE-POINT ${point(comp.centerline[1])}`);
         if (eccentric && p.length >= 2) {
           // FLAT-DIRECTION: lado donde quedan alineadas las generatrices (hacia donde se corre el extremo chico)
           const axis = p[1].direction.clone().normalize();

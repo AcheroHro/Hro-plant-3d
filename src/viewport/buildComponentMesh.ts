@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Component } from '../types/piping';
+import { instrumentCylinders } from '../core/graph/instrumentShape';
 import { isFaceEnd } from '../core/graph/PipingGraph';
 import { valveKindFrom } from '../core/specs/valveKind';
 import { createPipeGeometry } from './geometries/pipeGeometry';
@@ -77,7 +78,7 @@ export function valveStemDirection(axis: THREE.Vector3, stemAngleDeg = 0): THREE
 /** Espesor de la pieza contra una cara bridada, para el largo de los espárragos */
 export function faceThicknessOf(comp: Component): number {
   const vis = comp.parameters.visual;
-  if (comp.type === 'VALVE') {
+  if (comp.type === 'VALVE' || (comp.type === 'INSTRUMENT' && comp.ports.length >= 2)) {
     const shape = valveShapeOf(comp);
     const span = comp.ports.length >= 2 ? comp.ports[0].position.distanceTo(comp.ports[1].position) : comp.parameters.faceToFace || 0;
     if (shape.ends === 'wafer') return span / 2;
@@ -276,6 +277,20 @@ export function buildComponentObject(comp: Component, ctx: BuildContext): THREE.
     top.position.copy(center.clone().addScaledVector(dir, reach - collar / 2));
     top.quaternion.setFromUnitVectors(Y, dir);
     group.add(cone, top);
+    return group;
+  }
+
+  if (comp.type === 'INSTRUMENT' && comp.parameters.visual?.instrument) {
+    const group = new THREE.Group();
+    const axis = comp.ports[0].direction.clone().negate();
+    for (const c of instrumentCylinders(comp, valveStemDirection(axis, comp.parameters.stemAngle))) {
+      const len = c.a.distanceTo(c.b);
+      if (len < 0.01) continue;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(c.r, c.r, len, 24), pick(c.head ? materials.flange : materials.valve));
+      m.position.copy(c.a).lerp(c.b, 0.5);
+      m.quaternion.setFromUnitVectors(Y, c.b.clone().sub(c.a).normalize());
+      group.add(m);
+    }
     return group;
   }
 

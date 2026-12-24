@@ -111,6 +111,8 @@ export const BomModal: React.FC = () => {
         return { label: 'BRIDA', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
       case 'VALVE':
         return { label: 'VÁLVULA', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
+      case 'INSTRUMENT':
+        return { label: 'INSTRUMENTO', cls: 'bg-teal-500/20 text-teal-300 border-teal-500/40' };
       case 'REDUCER':
         return { label: 'REDUCCIÓN', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
       case 'CAP':

@@ -1,3 +1,4 @@
+import { instrumentTag } from '../specs/instrumentKind';
 import * as THREE from 'three';
 import { reducerShape } from './reducerShape';
 import type { PipingGraph } from '../graph/PipingGraph';
@@ -24,6 +25,17 @@ export function midPoint(c: Component): THREE.Vector3 | null {
 
 /** Tamaño de símbolo en papel según el diámetro */
 export const symSize = (nd: number) => Math.min(4.6, Math.max(1.9, 1.5 + 0.44 * nd));
+
+/** Círculo de un instrumento en papel: sobre el caño si va en línea, en la punta si tiene una sola boca */
+export function instrumentBubble(c: Component, P: (v: THREE.Vector3) => Pt): { at: Pt; r: number } {
+  const s = symSize(c.parameters.nominalDiameter);
+  const r = s * 1.15;
+  const [a, e] = c.ports.map((p) => P(p.position));
+  if (e) return { at: mul(add(a, e), 0.5), r };
+  const tip = c.centerline[1] ? P(c.centerline[1]) : add(a, [0, s * 2]);
+  const along = sub(tip, a);
+  return { at: add(a, mul(norm(along), Math.max(len(along), r * 1.6))), r };
+}
 
 /** Dibuja una punta de flecha cerrada rellena apuntando hacia `tip` desde dirección `dir` */
 export function filledArrow(b: SheetBuilder, tip: Pt, dir: Pt, length: number, halfWidth: number, layer: Layer) {
@@ -455,11 +467,17 @@ export function drawComponent(b: SheetBuilder, graph: PipingGraph, c: Component,
       return;
     }
     case 'INSTRUMENT': {
-      if (ports.length < 2) return;
-      b.line(ports[0], ports[1], pipeW, layer);
-      const mid = mul(add(ports[0], ports[1]), 0.5);
-      b.circle(mid, s * 1.15, symW * 1.1, symLayer);
-      b.line([mid[0] - s * 1.15, mid[1]], [mid[0] + s * 1.15, mid[1]], symW * 0.7, symLayer);
+      if (!ports.length) return;
+      // Círculo con las letras ISA; el caño llega hasta el borde
+      const { at, r } = instrumentBubble(c, P);
+      for (const p of ports) {
+        const d = sub(p, at);
+        if (len(d) > r) b.line(p, add(at, mul(norm(d), r)), pipeW, layer);
+      }
+      b.circle(at, r, symW * 1.1, symLayer);
+      const tag = instrumentTag(c.parameters.description);
+      if (tag) b.text([at[0], at[1] - r * 0.36], tag, r * 0.95, symLayer, { align: 'c', bold: true });
+      else b.line([at[0] - r, at[1]], [at[0] + r, at[1]], symW * 0.7, symLayer);
       return;
     }
     case 'CAP': {
@@ -517,6 +535,8 @@ export function drawSupport(
     b.line([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], 0.35, 'SUPPORT');
     b.line([p[0] - r, p[1] + r], [p[0] + r, p[1] - r], 0.35, 'SUPPORT');
     b.line(add(p, mul(side, r * 1.1)), add(p, mul(side, -r * 1.1)), 0.35, 'SUPPORT');
+    // No tiene pie dibujado: los rótulos señalan el borde del símbolo, no un punto suelto
+    return add(p, mul(away2, r));
   } else if (mark.kind === 'GUIA') {
     // Guía: doble barra paralela al caño + pie
     b.line(p, tip, 0.3, 'SUPPORT');
@@ -524,10 +544,9 @@ export function drawSupport(
     b.line(add(g1, mul(axis2, -2)), add(g1, mul(axis2, 2)), 0.35, 'SUPPORT');
     b.line(add(tip, mul(side, -2)), add(tip, mul(side, 2)), 0.35, 'SUPPORT');
   } else if (mark.kind === 'COLGANTE') {
-    // Colgante: varilla hacia arriba + barra de techo
-    const top = add(p, [0, 5.5]);
-    b.line(p, top, 0.3, 'SUPPORT');
-    b.line([top[0] - 2.2, top[1]], [top[0] + 2.2, top[1]], 0.4, 'SUPPORT');
+    // Colgante: varilla hacia la estructura (arriba, o de costado en un caño vertical) + barra
+    b.line(p, tip, 0.3, 'SUPPORT');
+    b.line(add(tip, mul(side, -2.2)), add(tip, mul(side, 2.2)), 0.4, 'SUPPORT');
   } else {
     // Apoyo clásico: flecha tocando el caño + base zapata
     b.line(p, tip, 0.3, 'SUPPORT');

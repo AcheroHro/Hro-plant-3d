@@ -23,6 +23,7 @@ const TOUCH: HelpGroup[] = [
   {
     title: 'Trazar',
     rows: [
+      ['La medida es de centro a centro', 'Como en Plant: escribís la distancia entre los centros de codos, tes, derivaciones y válvulas, y al caño se le descuenta solo lo que ocupan. Las bridas se miden hasta la cara y las reducciones entran completas en la medida.'],
       ['Tocar una boca libre', 'La línea sigue desde ahí, aparece el compás y la barra de abajo pasa a trazar.'],
       ['Tocar el fondo', 'Suelta la pieza y la boca: el compás se apaga hasta que elijas otra boca.'],
       ['Flechas sobre la boca o fila X Y Z', 'Eligen hacia dónde va el caño. Si cambia de rumbo, el codo se pone solo.'],
@@ -37,7 +38,8 @@ const TOUCH: HelpGroup[] = [
     rows: [
       ['Poner pieza (en la barra de abajo)', 'Con una boca elegida, muestra lo que la spec tiene en ese diámetro y lo pone en la boca.'],
       ['Mantener apretado un botón con flecha', 'Abre las variantes de la spec: otra familia, otra medida, plano abajo o arriba.'],
-      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.']
+      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.'],
+      ['Instrumentos', 'Caudalímetros en línea, con sus bridas; manómetros y transmisores en una boca de 3/8" a 1". Se ofrecen los que se pueden unir a la boca, con cualquier spec. En el menú del caño, Derivación arma un manómetro completo de un toque.']
     ]
   },
   {
@@ -91,6 +93,7 @@ const MOUSE: HelpGroup[] = [
   {
     title: 'Trazar',
     rows: [
+      ['La medida es de centro a centro', 'Como en Plant: escribís la distancia entre los centros de codos, tes, derivaciones y válvulas, y al caño se le descuenta solo lo que ocupan. Las bridas se miden hasta la cara y las reducciones entran completas en la medida.'],
       ['Clic en una boca libre', 'La línea sigue desde ahí y aparece el compás.'],
       ['Clic en el fondo', 'Suelta la pieza y la boca: el compás se apaga hasta que elijas otra boca.'],
       ['Flechas sobre la boca o fila X Y Z', 'Eligen hacia dónde va el caño. Si cambia de rumbo, el codo se pone solo.'],
@@ -105,7 +108,8 @@ const MOUSE: HelpGroup[] = [
     rows: [
       ['Clic en un botón de Piezas', 'Pone en la boca activa la pieza que la spec tiene en ese diámetro.'],
       ['Clic derecho en un botón con flecha', 'Abre las variantes de la spec: otra familia, otra medida, plano abajo o arriba.'],
-      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.']
+      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.'],
+      ['Instrumentos', 'Caudalímetros en línea, con sus bridas; manómetros y transmisores en una boca de 3/8" a 1". Se ofrecen los que se pueden unir a la boca, con cualquier spec. En el menú del caño, Derivación arma un manómetro completo de un toque.']
     ]
   },
   {

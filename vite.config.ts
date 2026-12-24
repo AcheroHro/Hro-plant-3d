@@ -1,6 +1,7 @@
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
 /**
@@ -23,10 +24,14 @@ function serviceWorker(): Plugin {
             .filter((f) => /\.(jpg|jpeg|png|webp)$/.test(f))
             .map((f) => `/textures/${f}`)
         : [];
-      const urls = ['/', '/index.html', ...pub.map((f) => `/${f}`), ...textures, ...built.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
+      const urls = ['/', '/index.html', ...pub.filter((f) => !/\.(pspc|pspx)$/.test(f)).map((f) => `/${f}`), ...textures, ...built.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
+      // Las specs pesan mucho y casi no cambian: van aparte, con su hash, para no bajarlas en cada versión
+      const isSpec = (f: string) => /\.(pspc|pspx)$/.test(f);
+      const specs = pub.filter(isSpec).map((f) => `/${f}?v=${createHash('sha256').update(readFileSync(resolve(pubDir, f))).digest('hex').slice(0, 12)}`);
       const version = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
       const source = readFileSync(resolve(__dirname, 'pwa/sw.js'), 'utf8')
         .replace('__VERSION__', version)
+        .replace('__SPECS__', JSON.stringify(specs, null, 1))
         .replace('__PRECACHE__', JSON.stringify([...new Set(urls)], null, 1));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
       this.emitFile({ type: 'asset', fileName: 'version.txt', source: version });

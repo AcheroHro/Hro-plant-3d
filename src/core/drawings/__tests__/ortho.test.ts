@@ -7,6 +7,7 @@ import { listFixtures, loadSpec, readFixtureText } from '../../../__tests__/fixt
 import { buildOrthoSheets, convexHull, pickScale } from '../orthoSheet';
 import { clipSegment, cylinder, elbowVertex, pipingBodies } from '../orthoSolids';
 import { Sheet } from '../sheet';
+import { valveRows, VALVE_TITLE } from '../isoTables';
 import { countOverlaps } from './overlapAudit';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -95,7 +96,29 @@ describe('Planos ortogonales', () => {
       }
     }
     const tags = texts(buildOrthoSheets(g)[0]);
+    // En A3 entran todas las válvulas en su tabla
+    expect(tags).toContain(VALVE_TITLE);
+    expect(tags.filter((t) => t.startsWith('VALV'))).toHaveLength(valveRows([...g.components.values()]).length);
     for (const c of g.components.values()) if (c.type === 'PIPE') expect(tags.some((t) => t.startsWith(`${c.parameters.lineNumber} ·`))).toBe(true);
+  });
+
+  it('en A3 la tabla ubica todos los soportes del skid, también con lista de materiales', async () => {
+    const spec = await loadSpec('AES-CS150-A53');
+    const files = listFixtures('pcf/acido', '.pcf').map((name) => ({ name, content: readFixtureText('pcf/acido', name) }));
+    const g = PcfImporter.importBatch(files, { specReader: spec, activeSpec: 'AES-CS150-A53' }).graph;
+    for (const c of [...g.components.values()]) {
+      const mm = c.type === 'PIPE' ? c.ports[0].position.distanceTo(c.ports[1].position) : 0;
+      if (mm > 500) g.addSupport(c.id, mm / 2, 'APOYO');
+    }
+    const marks = g.liveSupports().map((_, i) => `S${i + 1}`);
+    expect(marks.length).toBeGreaterThan(10);
+    for (const showBom of [false, true]) {
+      const [s] = buildOrthoSheets(g, { paper: 'A3', showBom });
+      expect(countOverlaps(s, 110).onText).toBe(0);
+      const cells = s.prims.flatMap((p) => (p.k === 'text' && p.layer === 'TABLE_TEXT' ? [p.s] : []));
+      expect(cells).toEqual(expect.arrayContaining(marks));
+      if (showBom) expect(texts(s)).toContain('MATERIALES (BOM)');
+    }
   });
 
   it('geometría: vértice del codo, contorno convexo y recorte de un segmento', async () => {

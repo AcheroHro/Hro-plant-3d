@@ -330,7 +330,7 @@ const PieceDock: React.FC<{
   };
 
   const flipKind = graph.flipKind(comp.id);
-  const canRotate = comp.type === 'ELBOW' || comp.type === 'TEE' || (comp.type === 'VALVE' && comp.parameters.visual?.actuator !== 'none');
+  const canRotate = comp.type === 'ELBOW' || comp.type === 'TEE' || (comp.type === 'VALVE' && comp.parameters.visual?.actuator !== 'none') || comp.parameters.visual?.instrument === 'meter';
   const datos: DockAction = { label: 'Datos', Icon: IconDatos, onClick: () => setMobilePanel('propiedades', false) };
   const mas: DockAction = { label: 'Más', Icon: IconMasOpciones, onClick: () => openMenu() };
   const borrar: DockAction = { label: 'Borrar', Icon: IconBorrar, onClick: () => store().deleteSelectedComponent(), tone: 'text-rose-300' };
@@ -349,7 +349,7 @@ const PieceDock: React.FC<{
       ]
     : [
         ...(canRotate
-          ? [{ label: comp.type === 'VALVE' ? 'Girar volante' : 'Girar 90°', Icon: IconGirarEje, onClick: () => store().rotateSelectedComponent(90) }]
+          ? [{ label: comp.type === 'VALVE' ? 'Girar volante' : comp.type === 'INSTRUMENT' ? 'Girar cabezal' : 'Girar 90°', Icon: IconGirarEje, onClick: () => store().rotateSelectedComponent(90) }]
           : []),
         ...(flipKind
           ? [{ label: flipKind === 'flange' ? 'Dar vuelta' : flipKind === 'valve' ? 'Invertir' : 'Plano', Icon: IconDarVuelta, onClick: () => store().flipSelectedComponent() }]

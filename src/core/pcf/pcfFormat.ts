@@ -23,16 +23,24 @@ export interface PcfLine {
 export interface PcfBlock {
   type: string;
   lines: PcfLine[];
+  /** Línea (PIPELINE-REFERENCE) a la que pertenece: índice en `PcfDocument.sections` */
+  section: number;
 }
 
-export interface PcfDocument {
+/** Tramo del archivo que corresponde a un PIPELINE-REFERENCE, con su propia cabecera */
+export interface PcfSection {
   header: string[];
-  blocks: PcfBlock[];
-  materials: Map<string, string>;
   boreUnits: 'INCH' | 'MM';
   coordUnits: 'MM' | 'INCH';
   pipelineReference?: string;
   headerSpec?: string;
+}
+
+export interface PcfDocument {
+  /** Una por línea: un mismo PCF puede traer varias */
+  sections: PcfSection[];
+  blocks: PcfBlock[];
+  materials: Map<string, string>;
 }
 
 /** Palabras sin sangría que pertenecen a la cabecera y no abren un bloque */
@@ -45,23 +53,37 @@ function toLine(raw: string): PcfLine {
   return { raw: raw.replace(/\s+$/, ''), key, value: trimmed.slice(tokens[0].length).trim(), tokens };
 }
 
+/** Cabecera de archivo: abre una línea nueva aunque venga después de las piezas o de MATERIALS */
+const OPENS_SECTION = /^(ISOGEN-FILES|UNITS-[A-Z-]+|PIPELINE-REFERENCE)$/;
+
 export function parsePcf(text: string): PcfDocument {
-  const doc: PcfDocument = {
-    header: [],
-    blocks: [],
-    materials: new Map(),
-    boreUnits: 'INCH',
-    coordUnits: 'MM'
-  };
+  let section: PcfSection = { header: [], boreUnits: 'INCH', coordUnits: 'MM' };
+  const doc: PcfDocument = { sections: [section], blocks: [], materials: new Map() };
   let cur: PcfBlock | null = null;
   let inHeader = true;
   let inMaterials = false;
   let materialCode: string | null = null;
 
-  for (const rawLine of text.replace(/^﻿/, '').split(/\r?\n/)) {
+  for (const rawLine of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     if (!rawLine.trim()) continue;
     const line = toLine(rawLine);
     const indented = /^\s/.test(rawLine);
+
+    // Varias líneas en un archivo: cada PIPELINE-REFERENCE (o cabecera pegada) empieza otra
+    if (!indented && !inHeader && OPENS_SECTION.test(line.key)) {
+      // Si no repite las unidades, valen las de la línea anterior
+      const units = section.header.filter((h) => /^(ISOGEN-FILES|UNITS-)/i.test(h));
+      section = {
+        header: line.key === 'PIPELINE-REFERENCE' ? units : [],
+        boreUnits: section.boreUnits,
+        coordUnits: section.coordUnits
+      };
+      doc.sections.push(section);
+      inHeader = true;
+      inMaterials = false;
+      materialCode = null;
+      cur = null;
+    }
 
     if (inMaterials) {
       if (!indented && line.key === 'ITEM-CODE') materialCode = line.value;
@@ -72,25 +94,26 @@ export function parsePcf(text: string): PcfDocument {
     if (!indented) {
       if (line.key === 'MATERIALS') {
         inMaterials = true;
+        inHeader = false;
         cur = null;
         continue;
       }
       if (inHeader && HEADER_KEYS.test(line.key)) {
-        doc.header.push(line.raw);
-        if (line.key === 'UNITS-BORE') doc.boreUnits = line.value.toUpperCase().startsWith('M') ? 'MM' : 'INCH';
-        if (line.key === 'UNITS-CO-ORDS') doc.coordUnits = line.value.toUpperCase().startsWith('I') ? 'INCH' : 'MM';
-        if (line.key === 'PIPELINE-REFERENCE') doc.pipelineReference = line.value;
+        section.header.push(line.raw);
+        if (line.key === 'UNITS-BORE') section.boreUnits = line.value.toUpperCase().startsWith('M') ? 'MM' : 'INCH';
+        if (line.key === 'UNITS-CO-ORDS') section.coordUnits = line.value.toUpperCase().startsWith('I') ? 'INCH' : 'MM';
+        if (line.key === 'PIPELINE-REFERENCE') section.pipelineReference = line.value;
         continue;
       }
       inHeader = false;
-      cur = { type: line.key, lines: [] };
+      cur = { type: line.key, lines: [], section: doc.sections.length - 1 };
       doc.blocks.push(cur);
       continue;
     }
 
     if (inHeader || !cur) {
-      doc.header.push(line.raw);
-      if (line.key === 'PIPING-SPEC' && line.value) doc.headerSpec = line.tokens[1];
+      section.header.push(line.raw);
+      if (line.key === 'PIPING-SPEC' && line.value) section.headerSpec = line.tokens[1];
       continue;
     }
     cur.lines.push(line);
@@ -159,6 +182,11 @@ export function endsFromSkey(skey: string | undefined, type: ComponentType): { f
       return { face: 'FL', body: k.startsWith('FLBL') || k.startsWith('FB') ? undefined : body };
     }
     return { face: 'FL' };
+  }
+  if (type === 'OLET') {
+    // En los olets el tipo va adelante: SOLO / SKSW sockolet, THOL / THSC thredolet, WOLO / WTBW weldolet
+    if (/^(SO|SK)/.test(k)) return { body: 'SW' };
+    if (/^TH/.test(k)) return { body: 'THDF' };
   }
   return { body: map[tail] };
 }

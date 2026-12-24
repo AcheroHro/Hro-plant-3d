@@ -1,3 +1,4 @@
+import { instrumentCylinders } from '../graph/instrumentShape';
 import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { isFaceEnd } from '../graph/PipingGraph';
@@ -174,6 +175,12 @@ function componentSolids(graph: PipingGraph, c: Component): THREE.Vector3[][] {
     case 'VALVE':
       if (ps.length >= 2) return valveSolids(c);
       break;
+    case 'INSTRUMENT': {
+      if (!ps.length) break;
+      const parts = instrumentCylinders(c, valveStemDirection(ps[0].direction.clone().negate(), c.parameters.stemAngle));
+      if (parts.length) return parts.map((k) => cylinder(k.a, k.b, k.r));
+      break;
+    }
     case 'REDUCER': {
       // Las dos caras van a escuadra con el caño, también en la excéntrica
       const shape = reducerShape(graph, c);

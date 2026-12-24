@@ -113,7 +113,8 @@ function tableColumns(db: Database, table: string): Set<string> {
 /** true si la base tiene el esquema de piezas de Plant 3D */
 export function isPlantPartsDatabase(db: Database): boolean {
   const tables = new Set(queryRows(db, "SELECT name FROM sqlite_master WHERE type='table'").map((r) => String(r.name)));
-  return tables.has('EngineeringItems') && tables.has('PartPort') && tables.has('Port');
+  // La spec de soportes no trae tablas de bocas: cada soporte tiene una sola, en la misma pieza
+  return tables.has('EngineeringItems') && ((tables.has('PartPort') && tables.has('Port')) || tables.has('Support'));
 }
 
 function readPort(r: Row, fallbackName: string): CatalogPort {

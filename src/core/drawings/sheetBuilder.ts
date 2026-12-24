@@ -1,5 +1,5 @@
 import { Layer, Prim, Pt } from './sheet';
-import { Obb, add, len, mul, norm, obb, obbCorners, obbOverlap, segmentInObb, segmentsCross, sub } from './paperGeometry';
+import { Obb, add, len, mul, norm, obb, obbCorners, obbOverlap, segmentHitsObb, segmentsCross, sub } from './paperGeometry';
 
 export interface DrawArea {
   x0: number;
@@ -39,7 +39,7 @@ const TEXT_ON_TEXT = 2000;
 const LINE_ON_TEXT = 140;
 
 /** Lado de cada zona del índice de obstáculos, en mm de papel */
-const CELL = 6;
+const CELL = 3;
 
 interface Obstacle {
   a: Pt;
@@ -47,6 +47,17 @@ interface Obstacle {
   layer: Layer;
   /** Última búsqueda que ya lo contó */
   seen: number;
+}
+
+/** Molestia desde la que un rótulo opcional ya no se lee */
+const CROWDED = 1000;
+
+export interface Placed {
+  c: Pt;
+  edge: Pt;
+  leader: boolean;
+  /** Punto de la pieza al que señala */
+  from: Pt;
 }
 
 export interface PlaceOptions {
@@ -64,6 +75,8 @@ export interface PlaceOptions {
 export class SheetBuilder {
   prims: Prim[] = [];
   boxes: Obb[] = [];
+  /** Rótulos que no entraron sin tapar otra cosa: la hoja lo avisa en sus notas */
+  omitted = 0;
   private cells = new Map<number, Obstacle[]>();
   private query = 0;
   constructor(public width: number, public height: number, public area: DrawArea) {}
@@ -131,40 +144,53 @@ export class SheetBuilder {
     }
   }
 
-  /** Obstáculos cerca de un rectángulo, sin repetir */
-  private near(x0: number, y0: number, x1: number, y1: number, visit: (o: Obstacle) => void) {
+  /** Obstáculos cerca de un rectángulo, sin repetir. Corta cuando `visit` devuelve `true` */
+  private near(x0: number, y0: number, x1: number, y1: number, visit: (o: Obstacle) => boolean) {
     const stamp = ++this.query;
     // Una zona de margen: el anotado por muestras puede saltear una esquina
     for (let cx = Math.floor(x0 / CELL) - 1; cx <= Math.floor(x1 / CELL) + 1; cx++) {
       for (let cy = Math.floor(y0 / CELL) - 1; cy <= Math.floor(y1 / CELL) + 1; cy++) {
-        for (const o of this.cells.get(cx * 4096 + cy) ?? []) {
+        const cell = this.cells.get(cx * 4096 + cy);
+        if (!cell) continue;
+        for (const o of cell) {
           if (o.seen === stamp) continue;
           o.seen = stamp;
           if (Math.max(o.a[0], o.b[0]) < x0 || Math.min(o.a[0], o.b[0]) > x1 || Math.max(o.a[1], o.b[1]) < y0 || Math.min(o.a[1], o.b[1]) > y1) continue;
-          visit(o);
+          if (visit(o)) return;
         }
       }
     }
   }
 
-  /** Cuánto molesta un texto en ese lugar (0 = libre; infinito = fuera del área de dibujo) */
-  textCost(box: Obb): number {
+  /**
+   * Cuánto molesta un texto en ese lugar (0 = libre; infinito = fuera del área de dibujo).
+   * Deja de contar al llegar a `limit`: un lugar que ya perdió no necesita la cuenta exacta.
+   */
+  textCost(box: Obb, limit = Infinity): number {
     if (!this.inArea(box)) return Infinity;
     let cost = 0;
-    for (const other of this.boxes) if (obbOverlap(other, box)) cost += TEXT_ON_TEXT;
+    for (const other of this.boxes) {
+      if (obbOverlap(other, box)) cost += TEXT_ON_TEXT;
+      if (cost >= limit) return cost;
+    }
     const r = Math.hypot(box.hw, box.hh);
     this.near(box.c[0] - r, box.c[1] - r, box.c[0] + r, box.c[1] + r, (o) => {
-      if (segmentInObb(o.a, o.b, box) > 0) cost += TEXT_OVER[o.layer]!;
+      if (segmentHitsObb(o.a, o.b, box)) cost += TEXT_OVER[o.layer]!;
+      return cost >= limit;
     });
     return cost;
   }
 
-  /** Cuánto molesta una línea a-b: textos que tapa y dibujo que cruza */
-  lineCost(a: Pt, b: Pt, factor = 1): number {
+  /** Cuánto molesta una línea a-b: textos que tapa y dibujo que cruza. Corta al llegar a `limit` */
+  lineCost(a: Pt, b: Pt, factor = 1, limit = Infinity): number {
     let cost = 0;
-    for (const box of this.boxes) if (segmentInObb(a, b, box) > 0) cost += LINE_ON_TEXT;
+    for (const box of this.boxes) {
+      if (segmentHitsObb(a, b, box)) cost += LINE_ON_TEXT;
+      if (cost >= limit) return cost;
+    }
     this.near(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), (o) => {
       if (segmentsCross(a, b, o.a, o.b)) cost += LINE_OVER[o.layer]! * factor;
+      return cost >= limit;
     });
     return cost;
   }
@@ -174,13 +200,22 @@ export class SheetBuilder {
    * prueba en círculos cada vez más grandes y se queda con el que menos molesta. Siempre ubica
    * la etiqueta (nunca la omite) y reserva su lugar.
    */
-  place(at: Pt, hw: number, hh: number, opts: PlaceOptions = {}): { c: Pt; edge: Pt; leader: boolean; from: Pt } {
+  place(at: Pt, hw: number, hh: number, opts: PlaceOptions = {}): Placed {
+    return this.search(at, hw, hh, opts, Infinity)!;
+  }
+
+  /** Como `place`, pero devuelve `null` si el mejor lugar molesta `maxCost` o más: un rótulo repetido en tablas se puede omitir */
+  placeIfFits(at: Pt, hw: number, hh: number, opts: PlaceOptions = {}, maxCost = CROWDED): Placed | null {
+    return this.search(at, hw, hh, opts, maxCost);
+  }
+
+  private search(at: Pt, hw: number, hh: number, opts: PlaceOptions, maxCost: number): Placed | null {
     const gaps = opts.gaps ?? [2, 4, 7, 10, 14, 19, 25, 32, 40];
     const leaderFrom = opts.leaderFrom ?? 3;
     const prefer = opts.prefer ?? [];
     const angles = [...prefer, ...Array.from({ length: 24 }, (_, i) => i * 15).filter((a) => !prefer.includes(a))];
     const edgeOf = (c: Pt, p: Pt): Pt => [Math.max(c[0] - hw, Math.min(c[0] + hw, p[0])), Math.max(c[1] - hh, Math.min(c[1] + hh, p[1]))];
-    type Spot = { c: Pt; edge: Pt; leader: boolean; from: Pt; cost: number };
+    type Spot = Placed & { cost: number };
     let best: Spot | undefined;
     const tries = gaps.flatMap((gap) => [at, ...(opts.anchors ?? [])].map((p, k) => ({ gap, p, base: gap * 1.2 + k * 1.5 })));
     for (const { gap, p, base } of tries) {
@@ -191,21 +226,23 @@ export class SheetBuilder {
         const reach = Math.min(hw / Math.max(Math.abs(u[0]), 1e-6), hh / Math.max(Math.abs(u[1]), 1e-6));
         const c = add(p, mul(u, reach + gap));
         let cost = base + (prefer.length && i >= prefer.length ? 1.5 : 0);
-        if (best && cost >= best.cost) continue;
-        cost += this.textCost(obb(c, hw + 0.35, hh + 0.35));
-        if (best && cost >= best.cost) continue;
+        const limit = best ? best.cost : maxCost;
+        if (cost >= limit) continue;
+        cost += this.textCost(obb(c, hw + 0.35, hh + 0.35), limit - cost);
+        if (cost >= limit) continue;
         const edge = edgeOf(c, p);
         const leader = gap >= leaderFrom;
         if (leader) {
           // La guía sale de la pieza: ahí no cuenta cruzarla
           const d = norm(sub(edge, p));
           const start = add(p, mul(d, Math.min(1.5, len(sub(edge, p)) / 2)));
-          cost += this.lineCost(start, edge);
+          cost += this.lineCost(start, edge, 1, limit - cost);
         }
-        if (!best || cost < best.cost) best = { c, edge, leader, from: p, cost };
+        if (cost < limit) best = { c, edge, leader, from: p, cost };
       }
     }
     if (!best) {
+      if (maxCost !== Infinity) return null;
       // Punto pegado al marco: adentro del área, lo más cerca posible
       const { x0, y0, x1, y1 } = this.area;
       const c: Pt = [Math.max(x0 + hw, Math.min(x1 - hw, at[0])), Math.max(y0 + hh, Math.min(y1 - hh, at[1]))];

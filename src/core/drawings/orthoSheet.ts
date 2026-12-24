@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { EquipmentRecord } from '../equipment/equipmentCatalog';
 import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCatalog';
-import { SupportKind } from '../../types/piping';
+import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
+import type { ComponentType, SupportKind, SupportMark } from '../../types/piping';
 import { drawDimLine } from './isoDimensions';
 import { lineTags } from './orthoLabels';
-import { buildBom, fmtNd, table } from './isoTables';
-import { Body, ClipBox, elbowVertex, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
+import { dimPoints } from './dimPoints';
+import { buildBom, fmtNd, table, VALVE_TITLE, valveRows } from './isoTables';
+import { Body, ClipBox, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
 import { Obb, add, obb, obbOverlap } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
@@ -451,7 +453,7 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   if (plan) {
     const planAt = mapOf(plan);
     const nx = hasIsoQuad ? Math.min(xA + size(colA) * k + 11, xB - PAD.left - 2) : area.x1 - 9;
-    const ny = hasIsoQuad ? planAt(plan.ext.u0, plan.ext.v1)[1] - 4 : area.y0 + 12;
+    const ny = hasIsoQuad ? planAt(plan.ext.u0, plan.ext.v1)[1] - 6.5 : area.y0 + 12;
     drawPlanNorth(b, [Math.max(area.x0 + 9, Math.min(area.x1 - 8, nx)), Math.max(area.y0 + 11, Math.min(area.y1 - 12, ny))]);
   }
 
@@ -630,6 +632,7 @@ function drawRightColumn(
     });
 
   const rawNotes = [
+...(b.omitted ? [`${b.omitted} rótulos de línea omitidos: no entran a esta escala. Recortá la zona.`] : []),
     ...cutNotes,
     ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
     ...(cutNotes.length || o.box ? ['Equipos y accesorios no se cortan: se dibujan enteros.'] : []),
@@ -638,7 +641,7 @@ function drawRightColumn(
       : o.pipeStyle === 'mixed'
         ? ['Mixto: <=2" unifilar, >2" doble línea.']
         : []),
-    o.showBop ? 'Cotas en mm. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm. Elevaciones y cotas al eje de cañería.',
+    o.showBop ? 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones al eje.',
     'Proyección primer diedro (ISO-E).'
   ];
 
@@ -734,13 +737,60 @@ function drawRightColumn(
     );
   }
 
+  const valves = valveRows([...graph.components.values()].filter((c) => shown.has(c.id)));
+  const labels = supportLabels(graph);
+  const seen = new Set(views.flatMap((v) => viewSupports(graph, v).map((m) => m.id)));
+  const sups = [...labels.keys()].filter((m) => seen.has(m.id));
+  if (sups.length && y - notesTopY > 18) {
+    // La única tabla con E y N de cada soporte: usa todo el lugar, menos el de las primeras filas de las de abajo
+    const forValves = valves.length ? Math.min(valves.length, 4) + 4 : 0;
+    const free = Math.floor((y - 1.8 - notesTopY) / 3.9) - 3 - forValves - (o.showBom ? 8 : 0);
+    y = table(
+      b,
+      tx,
+      y - 1.8,
+      rightW,
+      SUPPORT_TITLE,
+      [
+        { h: 'Marca', w: small ? 15 : 20, align: 'l' },
+        { h: 'Tipo', w: rightW - (small ? 54 : 68), align: 'l' },
+        { h: 'E', w: small ? 13 : 16, align: 'r' },
+        { h: 'N', w: small ? 13 : 16, align: 'r' },
+        { h: 'EL', w: small ? 13 : 16, align: 'r' }
+      ],
+      sups.map((m) => [labels.get(m)!, SUPPORT_SHAPES[shapeOf(m)].name, ...m.position.toArray().map((n) => String(Math.round(n) || 0))]),
+      Math.max(1, free),
+      'usar un papel más grande'
+    );
+  }
+
+  if (valves.length && y - notesTopY > 18) {
+    y = table(
+      b,
+      tx,
+      y - 1.8,
+      rightW,
+      VALVE_TITLE,
+      [
+        { h: 'Cant', w: 11, align: 'r' },
+        { h: 'ND', w: 13, align: 'c' },
+        { h: 'Largo mm', w: 18, align: 'r' },
+        { h: 'Descripción', w: rightW - 42, align: 'l' }
+      ],
+      valves.map((r) => [String(r.qty), r.nd, r.length, r.description]),
+      // Usa el lugar libre de la columna; con lista de materiales, le deja el suyo
+      Math.max(1, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3 - (o.showBom ? 8 : 0)),
+      'ver los isométricos'
+    );
+  }
+
   if (o.showBom && y - notesTopY > 20) {
     const comps = Array.from(graph.components.values()).filter((c) => shown.has(c.id));
-    const sups = graph.liveSupports().filter((m) => {
+    const bomSupports = graph.liveSupports().filter((m) => {
       const h = graph.supportHost(m);
       return !!h && shown.has(h.id);
     });
-    const bom = buildBom(graph, comps, sups, (a, z) => shown.has(a) || shown.has(z));
+    const bom = buildBom(graph, comps, bomSupports, (a, z) => shown.has(a) || shown.has(z));
     if (bom.length) {
       const maxBom = Math.max(1, Math.min(small ? 6 : 16, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
       y = table(
@@ -1145,13 +1195,7 @@ function drawView(
   drawCutMarks(b, view, all, at, o);
 
   // 5) Símbolos 2D diferenciados por tipo de soporte
-  for (const m of graph.liveSupports()) {
-    const host = graph.supportHost(m);
-    if (!host || !view.bodies.some((x) => x.id === host.id)) continue;
-    const [x, y] = P(m.position);
-    if (x < corner0[0] - 0.1 || x > corner1[0] + 0.1 || y < corner0[1] - 0.1 || y > corner1[1] + 0.1) continue;
-    drawSupportSymbol2D(b, m.kind, [x, y]);
-  }
+  for (const m of viewSupports(graph, view)) drawSupportSymbol2D(b, m.kind, P(m.position));
 
   // 6) Título principal (size 2.9), medallón, subtítulo ESC. 1:XX y barra gráfica
   const label = meta.titleOverride ?? viewTitle(view.view, o);
@@ -1395,19 +1439,56 @@ interface KeyPoint {
   rank: number;
 }
 
-/** Puntos que se acotan: equipos, cambios de dirección, derivaciones y puntas de línea */
+/** Soportes que se ven en la vista: los de sus caños, dentro de la ventana */
+function viewSupports(graph: PipingGraph, view: View): SupportMark[] {
+  const { u, v } = PROJ[view.view];
+  const { u0, u1, v0, v1 } = view.ext;
+  const ids = new Set(view.bodies.map((x) => x.id));
+  return graph.liveSupports().filter((m) => {
+    const host = graph.supportHost(m);
+    const [x, y] = [u(m.position), v(m.position)];
+    return !!host && ids.has(host.id) && x >= u0 - 1 && x <= u1 + 1 && y >= v0 - 1 && y <= v1 + 1;
+  });
+}
+
+export const SUPPORT_TITLE = 'SOPORTES (coordenadas al eje del caño)';
+
+/** Marca de cada soporte en las vistas 2D: su tag o, si no tiene, S1, S2… de oeste a este. Es la misma en todas las vistas */
+function supportLabels(graph: PipingGraph): Map<SupportMark, string> {
+  const marks = graph.liveSupports().sort((a, z) => {
+    const [p, q] = [a.position, z.position];
+    return Math.round(p.x - q.x) || Math.round(p.y - q.y) || p.z - q.z;
+  });
+  const used = new Set(marks.map((m) => m.tag?.trim()));
+  let n = 0;
+  return new Map(
+    marks.map((m) => {
+      const tag = m.tag?.trim();
+      if (tag) return [m, tag];
+      do n++;
+      while (used.has(`S${n}`));
+      return [m, `S${n}`];
+    })
+  );
+}
+
+/** Orden en que se conservan las cotas cuando no entran todas en el papel */
+const DIM_RANK: Partial<Record<ComponentType, number>> = { ELBOW: 1, TEE: 2, CROSS: 2, OLET: 3, VALVE: 5, INSTRUMENT: 6, COUPLING: 7, REDUCER: 7, FLANGE: 7, CAP: 2 };
+/** Los soportes van antes que las válvulas: la planta es la que dice dónde van */
+const SUPPORT_RANK = 4;
+
+/** Puntos que se acotan: equipos, piezas y soportes, con el mismo criterio que el isométrico, y puntas de línea */
 function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[]): KeyPoint[] {
   const ids = new Set(view.bodies.map((x) => x.id));
   const out: KeyPoint[] = [];
   for (const e of equipment) if (ids.has(e.id)) out.push({ p: new THREE.Vector3(...e.position), rank: 0 });
   for (const c of graph.components.values()) {
     if (!ids.has(c.id)) continue;
-    if (c.type === 'ELBOW' && c.ports.length >= 2) out.push({ p: elbowVertex(c), rank: 1 });
-    else if ((c.type === 'TEE' || c.type === 'CROSS') && c.ports.length >= 2) {
-      out.push({ p: c.ports[0].position.clone().lerp(c.ports[1].position, 0.5), rank: 2 });
-    } else if (c.type === 'OLET' && c.centerline.length) out.push({ p: c.centerline[0], rank: 3 });
+    const rank = DIM_RANK[c.type];
+    if (rank !== undefined) for (const p of dimPoints(graph, c, (id) => ids.has(id))) out.push({ p, rank });
     for (const q of c.ports) if (!q.connectedJointId) out.push({ p: q.position, rank: 2 });
   }
+  for (const m of viewSupports(graph, view)) out.push({ p: m.position, rank: SUPPORT_RANK });
   return out;
 }
 
@@ -1568,9 +1649,15 @@ function drawViewLabels(
   o: OrthoOptions,
   tagged: (text: string) => boolean
 ) {
-  const label = (p: Pt, text: string, size: number) => {
+  const label = (p: Pt, text: string, size: number, optional = false) => {
     const hw = textWidth(text, size, true) / 2 + 0.6;
-    const { c, edge, leader } = b.place(p, hw, size / 2 + 0.4, { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5 });
+    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5 };
+    const spot = optional ? b.placeIfFits(p, hw, size / 2 + 0.4, opts) : b.place(p, hw, size / 2 + 0.4, opts);
+    if (!spot) {
+      b.omitted++;
+      return;
+    }
+    const { c, edge, leader } = spot;
     if (leader) {
       b.line(edge, p, 0.14, 'TEXT');
       b.circle(p, 0.4, 0.1, 'TEXT', true);
@@ -1617,7 +1704,20 @@ function drawViewLabels(
   }
 
   for (const { key, text, at } of lineTags(graph, view.bodies, P, { showBop: o.showBop })) {
-    if (tagged(key)) label(at, text, 2.2);
+    if (tagged(key)) label(at, text, 2.2, true);
+  }
+
+  // Marca de cada soporte; si en esta vista no hay lugar, sus coordenadas están en la tabla
+  const marks = supportLabels(graph);
+  const size = 1.8;
+  for (const m of viewSupports(graph, view)) {
+    const text = marks.get(m);
+    if (!text) continue;
+    const p = P(m.position);
+    const spot = b.placeIfFits(p, textWidth(text, size, true) / 2 + 0.4, size / 2 + 0.3, { gaps: [2.4, 3.5, 5, 7, 10, 14], leaderFrom: 3, prefer: [-60, -120, 60, 120] });
+    if (!spot) continue;
+    if (spot.leader) b.line(spot.edge, p, 0.12, 'SUPPORT');
+    b.text([spot.c[0], spot.c[1] - size * 0.36], text, size, 'SUPPORT', { align: 'c', bold: true });
   }
 }
 

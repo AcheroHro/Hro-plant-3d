@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Layers, LayoutGrid, Scissors, Search, Trash2 } from 'lucide-react';
 import {
   buildOrthoSheets,
@@ -10,7 +10,7 @@ import {
 import type { ClipBox } from '../core/drawings/orthoSolids';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
 import { sheetsToDxf } from '../core/drawings/dxfWriter';
-import { PaperSize } from '../core/drawings/sheet';
+import { PaperSize, Sheet } from '../core/drawings/sheet';
 import { useEquipmentStore } from '../store/useEquipmentStore';
 import { useStructureStore } from '../store/useStructureStore';
 import { useOrthoViewsStore, SavedOrthoView } from '../store/useOrthoViewsStore';
@@ -183,8 +183,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKind, detailFocus, sectionBox, selectedComponentId, selectedEquipmentId, selectedStructureId, graph, version, equipment, structures, ids]);
 
-  const sheets = useMemo(
-    () =>
+  const drawSheets = useCallback(
+    (): Sheet[] =>
       isExpanded
         ? buildOrthoSheets(graph, {
             ...saved,
@@ -238,12 +238,34 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     ]
   );
 
+  // La lámina se arma después de pintar el panel: con una planta entera tarda segundos y, si no,
+  // el toque que abre "Planos" parece no haber hecho nada
+  const [drawn, setDrawn] = useState<{ from: () => Sheet[]; sheets: Sheet[] } | null>(null);
+  const drawing = isExpanded && drawn?.from !== drawSheets;
+  useEffect(() => {
+    if (!isExpanded) return;
+    const timer = setTimeout(() => {
+      try {
+        setDrawn({ from: drawSheets, sheets: drawSheets() });
+      } catch (error) {
+        // Fuera del dibujado de React el error se perdería y quedaría "Armando…" para siempre
+        setDrawn(() => {
+          throw error;
+        });
+      }
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [isExpanded, drawSheets]);
+  const sheets = useMemo(() => (isExpanded ? (drawn?.sheets ?? []) : []), [isExpanded, drawn]);
+
   const prefix = docKind === 'plan' ? 'PLANTA' : docKind === 'section' ? 'CORTE' : docKind === 'detail' ? 'DETALLE' : 'ORTO';
   const title = `${prefix}_${fileBase}`;
   const safeBase = title.replace(/[^a-zA-Z0-9_-]/g, '_');
   const pdfFileName = `${safeBase}.pdf`;
   const dxfFileName = `${safeBase}.dxf`;
 
+  const sheetNames = useMemo(() => sheets.map((s) => s.name), [sheets]);
+  const sheetAt = useCallback((i: number) => sheets[i], [sheets]);
   const pdf = () => sheetsToPdf(sheets, { title, author: saved.drawnBy || 'Achero Plant 3D' });
   const downloadPdf = () => {
     downloadBytes(pdfFileName, pdf(), 'application/pdf');
@@ -256,6 +278,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       statusMessage: `Plano 2D AutoCAD DXF exportado: ${dxfFileName} (${sheets.length} lámina${sheets.length === 1 ? '' : 's'}, líneas ocultas recortadas).`
     });
   };
+  const stillDrawing = () => usePipingStore.setState({ statusMessage: 'Esperá a que termine de armarse la lámina.' });
   const share = async () => {
     if (!(await shareBytes(pdfFileName, pdf(), 'application/pdf', title))) downloadPdf();
   };
@@ -335,7 +358,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
             Tipo de plano ortogonal (Paper Space)
           </span>
           <span className="text-[10px] font-mono text-emerald-300">
-            {sheets.length} lámina{sheets.length === 1 ? '' : 's'}
+            {drawing ? 'Armando…' : `${sheets.length} lámina${sheets.length === 1 ? '' : 's'}`}
           </span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -365,7 +388,11 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
 
       {/* 2. Vista previa interactiva de Espacio Papel */}
       {sheets.length ? (
-        <SheetPreview sheets={sheets} onPdf={downloadPdf} onDxf={downloadDxf} />
+        <SheetPreview names={sheetNames} sheet={sheetAt} onPdf={drawing ? stillDrawing : downloadPdf} onDxf={drawing ? stillDrawing : downloadDxf} />
+      ) : drawing ? (
+        <div role="status" className="rounded-lg border border-[#343b48] bg-[#12161f] p-6 text-center text-xs text-slate-300">
+          Armando la lámina…
+        </div>
       ) : (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-center text-xs text-amber-200">
           No queda geometría visible para dibujar: elegí al menos una vista o quitá el recorte de corte.
@@ -377,7 +404,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
         <button
           type="button"
           onClick={downloadPdf}
-          disabled={!sheets.length}
+          disabled={drawing || !sheets.length}
           className="flex-1 min-w-[160px] h-11 rounded-lg bg-[#0696d7] hover:bg-[#0582ba] text-white font-extrabold text-xs disabled:opacity-50 shadow"
         >
           ⬇ DESCARGAR PDF (PAPER SPACE)
@@ -385,7 +412,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
         <button
           type="button"
           onClick={downloadDxf}
-          disabled={!sheets.length}
+          disabled={drawing || !sheets.length}
           className="flex-1 min-w-[150px] h-11 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs disabled:opacity-50 shadow"
         >
           ⬇ DESCARGAR .DXF (AUTOCAD)
@@ -393,7 +420,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
         <button
           type="button"
           onClick={share}
-          disabled={!sheets.length}
+          disabled={drawing || !sheets.length}
           className="h-11 px-3.5 rounded-lg bg-[#181a20] border border-[#434959] text-slate-200 font-bold text-xs disabled:opacity-50"
         >
           Compartir

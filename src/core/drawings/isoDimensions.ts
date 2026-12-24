@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
-import { isFaceEnd } from '../graph/PipingGraph';
-import { PcfImporter } from '../importers/PcfImporter';
+import { fittingCenter } from '../graph/fittingCenter';
 import { Component, ComponentType, SupportMark } from '../../types/piping';
 import { Obb, add, len, mul, norm, obb, obbOverlap, perp, segmentInObb, sub } from './paperGeometry';
 import { Pt, textWidth } from './sheet';
 import { SheetBuilder } from './sheetBuilder';
-import { filledArrow } from './isoSymbols';
+import { dimPoints } from './dimPoints';
+import { filledArrow, instrumentBubble } from './isoSymbols';
 import { reducerShape } from './reducerShape';
 
 /**
@@ -14,31 +14,6 @@ import { reducerShape } from './reducerShape';
  * por afuera; las líneas de referencia salen por otro eje isométrico, como en Plant 3D. El lado y
  * la distancia se eligen mirando lo que ya está dibujado. Ninguna cota se omite.
  */
-
-/** Puntos de cota de una pieza: centros de accesorios, caras de bridas, extremos de válvulas */
-function dimPoints(graph: PipingGraph, c: Component): THREE.Vector3[] {
-  switch (c.type) {
-    case 'ELBOW':
-      return c.ports.length >= 2 ? [PcfImporter.elbowVertex(c.ports[0], c.ports[1])] : [];
-    case 'TEE':
-    case 'CROSS':
-      return c.centerline[1] ? [c.centerline[1]] : [];
-    case 'OLET':
-      return [c.centerline[0], c.ports[0]?.position].filter(Boolean) as THREE.Vector3[];
-    case 'FLANGE':
-      return c.ports.filter((p) => isFaceEnd(p) || !p.connectedJointId).map((p) => p.position);
-    case 'PIPE': {
-      return c.ports
-        .filter((p) => {
-          if (!p.connectedJointId) return true;
-          return !!graph.joints.get(p.connectedJointId)?.fieldWeld;
-        })
-        .map((p) => p.position);
-    }
-    default:
-      return c.ports.map((p) => p.position);
-  }
-}
 
 /** Piezas que van en línea recta (sus dos bocas sobre el mismo eje) */
 const INLINE = new Set<ComponentType>(['PIPE', 'VALVE', 'FLANGE', 'REDUCER', 'COUPLING', 'INSTRUMENT', 'CAP', 'MISC']);
@@ -48,6 +23,8 @@ export function drawDimensions(
   graph: PipingGraph,
   comps: Component[],
   supports: SupportMark[],
+  /** Derivaciones que salen de cada caño, también las de otra línea: hay que saber dónde perforar */
+  oletsOf: Map<string, Component[]>,
   P: (v: THREE.Vector3) => Pt,
   iso: (v: THREE.Vector3) => Pt
 ) {
@@ -99,8 +76,10 @@ export function drawDimensions(
     }
   }
 
+  const sheetIds = new Set(comps.map((c) => c.id));
+  const onSheet = (id: string) => sheetIds.has(id);
   const chains = legs.map((leg) => {
-    const pts: THREE.Vector3[] = [];
+    const pts: { p: THREE.Vector3; clear: number }[] = [];
     const candidates = new Set<Component>();
     for (const id of leg.ids) {
       const c = graph.components.get(id)!;
@@ -112,18 +91,28 @@ export function drawDimensions(
         if (oc && !INLINE.has(oc.type)) candidates.add(oc);
       }
     }
-    for (const c of comps) if (c.type === 'OLET') candidates.add(c);
-    for (const c of candidates) for (const p of dimPoints(graph, c)) if (onLeg(leg, p)) pts.push(p);
+    for (const id of leg.ids) for (const o of oletsOf.get(id) ?? []) candidates.add(o);
+    for (const c of candidates) {
+      // La referencia sale del borde del círculo de un instrumento, sin tachar sus letras
+      const center = c.type === 'INSTRUMENT' ? fittingCenter(c) : null;
+      for (const p of dimPoints(graph, c, onSheet)) {
+        if (onLeg(leg, p)) pts.push({ p, clear: center && center.distanceTo(p) < 0.5 ? instrumentBubble(c, P).r + 0.5 : REF_GAP });
+      }
+    }
     // Incluir posiciones de soportes sobre el tramo
     for (const sup of supports) {
       const host = graph.supportHost(sup);
-      if (host && leg.ids.has(host.id) && onLeg(leg, sup.position)) pts.push(sup.position);
+      if (host && leg.ids.has(host.id) && onLeg(leg, sup.position)) pts.push({ p: sup.position, clear: REF_GAP });
     }
     const sorted = pts
-      .map((p) => ({ p, t: p.clone().sub(leg.o).dot(leg.d) }))
+      .map(({ p, clear }) => ({ p, clear, t: p.clone().sub(leg.o).dot(leg.d) }))
       .sort((a, z) => a.t - z.t);
-    const uniq: { p: THREE.Vector3; t: number }[] = [];
-    for (const q of sorted) if (!uniq.length || q.t - uniq[uniq.length - 1].t > 0.5) uniq.push(q);
+    const uniq: { p: THREE.Vector3; t: number; clear: number }[] = [];
+    for (const q of sorted) {
+      const prev = uniq[uniq.length - 1];
+      if (!prev || q.t - prev.t > 0.5) uniq.push(q);
+      else prev.clear = Math.max(prev.clear, q.clear);
+    }
 
     return { leg, uniq, paper: uniq.map((q) => P(q.p)) };
   });
@@ -131,7 +120,7 @@ export function drawDimensions(
   chains
     .filter((c) => c.uniq.length >= 2)
     .sort((x, y) => len(sub(y.paper[y.paper.length - 1], y.paper[0])) - len(sub(x.paper[x.paper.length - 1], x.paper[0])))
-    .forEach(({ leg, uniq, paper }) => dimensionChain(b, leg.d, paper, uniq.map((q) => q.t), iso));
+    .forEach(({ leg, uniq, paper }) => dimensionChain(b, leg.d, paper, uniq.map((q) => q.t), uniq.map((q) => q.clear), iso));
 }
 
 interface DimText {
@@ -142,9 +131,11 @@ interface DimText {
 }
 
 const TOTAL_GAP = 6.5;
+/** Aire entre la pieza y el arranque de la línea de referencia */
+const REF_GAP = 1.2;
 
 /** Cadena de cotas de un tramo: parciales alineadas y total por afuera */
-function dimensionChain(b: SheetBuilder, axis: THREE.Vector3, pts: Pt[], t: number[], iso: (v: THREE.Vector3) => Pt) {
+function dimensionChain(b: SheetBuilder, axis: THREE.Vector3, pts: Pt[], t: number[], clear: number[], iso: (v: THREE.Vector3) => Pt) {
   const a = pts[0];
   const z = pts[pts.length - 1];
   if (len(sub(z, a)) < 0.4) return;
@@ -228,7 +219,7 @@ function dimensionChain(b: SheetBuilder, axis: THREE.Vector3, pts: Pt[], t: numb
   const offTotal = off + (hasTotal ? totalGap(texts.slice(0, -1), a, s, out, u) : 0);
   pts.forEach((p, i) => {
     const far = hasTotal && (i === 0 || i === pts.length - 1) ? offTotal : off;
-    b.line(add(p, mul(u, 1.2)), add(p, mul(u, far + 1.3)), 0.13, 'DIM');
+    b.line(add(p, mul(u, clear[i])), add(p, mul(u, far + 1.3)), 0.13, 'DIM');
   });
   for (let i = 0; i + 1 < pts.length; i++) drawDimLine(b, add(pts[i], s), add(pts[i + 1], s), u, 0.17);
   if (hasTotal) drawDimLine(b, add(a, mul(u, offTotal)), add(z, mul(u, offTotal)), u, 0.2);

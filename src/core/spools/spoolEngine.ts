@@ -152,9 +152,13 @@ function weldType(joint: Joint, graph: PipingGraph): SpoolWeld['type'] {
 }
 
 /** Orden de recorrido de la línea desde su primer extremo libre (para numerar como en el iso) */
-function walkOrder(graph: PipingGraph): Map<string, number> {
+function walkOrder(graph: PipingGraph, oletHeaders: Map<string, Component>): Map<string, number> {
   const order = new Map<string, number>();
   const comps = Array.from(graph.components.values());
+  const oletsOf = new Map<string, Component[]>();
+  for (const [oletId, header] of oletHeaders) {
+    (oletsOf.get(header.id) ?? oletsOf.set(header.id, []).get(header.id)!).push(graph.components.get(oletId)!);
+  }
   const starts = [
     ...comps.filter((c) => c.ports.some((p) => !p.connectedJointId)),
     ...comps
@@ -175,13 +179,10 @@ function walkOrder(graph: PipingGraph): Map<string, number> {
         }
       }
       // Los olets siguen al caño en el que están
-      if (comp.type === 'PIPE') {
-        for (const o of comps) {
-          if (o.type === 'OLET' && !order.has(o.id) && oletHeader(graph, o) === comp) {
-            order.set(o.id, order.size);
-            queue.push(o);
-          }
-        }
+      for (const o of oletsOf.get(comp.id) ?? []) {
+        if (order.has(o.id)) continue;
+        order.set(o.id, order.size);
+        queue.push(o);
       }
     }
   }
@@ -194,7 +195,13 @@ export function lineOf(graph: PipingGraph, comp: Component): string {
 
 /** Arma los spools, las soldaduras y los materiales de montaje del modelo */
 export function computeSpools(graph: PipingGraph): SpoolResult {
-  const order = walkOrder(graph);
+  // Cada olet busca su caño una sola vez: con miles de piezas es lo más caro de armar los spools
+  const oletHeaders = new Map<string, Component>();
+  for (const c of graph.components.values()) {
+    const header = c.type === 'OLET' ? oletHeader(graph, c) : null;
+    if (header) oletHeaders.set(c.id, header);
+  }
+  const order = walkOrder(graph, oletHeaders);
   const byOrder = (a: string, b: string) => (order.get(a) ?? 0) - (order.get(b) ?? 0);
   const members = Array.from(graph.components.values()).filter((c) => isSpoolMember(graph, c));
   const memberIds = new Set(members.map((c) => c.id));
@@ -208,15 +215,7 @@ export function computeSpools(graph: PipingGraph): SpoolResult {
     const b = graph.ports.get(joint.portBId);
     if (a && b && memberIds.has(a.componentId) && memberIds.has(b.componentId)) uf.union(a.componentId, b.componentId);
   }
-  const oletHeaders = new Map<string, Component>();
-  for (const c of members) {
-    if (c.type !== 'OLET') continue;
-    const header = oletHeader(graph, c);
-    if (header) {
-      oletHeaders.set(c.id, header);
-      uf.union(header.id, c.id);
-    }
-  }
+  for (const [oletId, header] of oletHeaders) uf.union(header.id, oletId);
 
   // Grupos ordenados por recorrido y numerados por línea
   const groups = new Map<string, string[]>();

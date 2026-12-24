@@ -137,11 +137,42 @@ function clipSegmentAgainstMask(a: Pt, b: Pt, mask: MaskPoly): { segs: [Pt, Pt][
   return { segs, clipped: true };
 }
 
-function clipSegmentAgainstMasks(a: Pt, b: Pt, primIdx: number, masks: MaskPoly[]): { segs: [Pt, Pt][]; clipped: boolean } {
+/** Lado de cada zona del índice de máscaras, en mm de papel */
+const MASK_CELL = 5;
+
+/** Máscaras anotadas por zona de la hoja: cada trazo se compara solo con las que tiene cerca */
+class MaskIndex {
+  private cells = new Map<string, MaskPoly[]>();
+  size = 0;
+
+  private each(x0: number, y0: number, x1: number, y1: number, visit: (key: string) => void) {
+    for (let cx = Math.floor(x0 / MASK_CELL); cx <= Math.floor(x1 / MASK_CELL); cx++) {
+      for (let cy = Math.floor(y0 / MASK_CELL); cy <= Math.floor(y1 / MASK_CELL); cy++) visit(`${cx},${cy}`);
+    }
+  }
+  add(mask: MaskPoly) {
+    this.size++;
+    this.each(mask.minX, mask.minY, mask.maxX, mask.maxY, (key) => {
+      const cell = this.cells.get(key);
+      if (cell) cell.push(mask);
+      else this.cells.set(key, [mask]);
+    });
+  }
+  /** Máscaras dibujadas después de `primIdx` que pueden tapar el tramo a-b, en orden de dibujo */
+  over(a: Pt, b: Pt, primIdx: number): MaskPoly[] {
+    const found = new Set<MaskPoly>();
+    this.each(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), (key) => {
+      for (const m of this.cells.get(key) ?? []) if (m.idx > primIdx && aabbOverlap(a, b, m)) found.add(m);
+    });
+    return [...found].sort((x, y) => x.idx - y.idx);
+  }
+}
+
+function clipSegmentAgainstMasks(a: Pt, b: Pt, primIdx: number, masks: MaskIndex): { segs: [Pt, Pt][]; clipped: boolean } {
   let current: [Pt, Pt][] = [[a, b]];
   let anyClipped = false;
-  for (const mask of masks) {
-    if (mask.idx <= primIdx || !current.length) continue;
+  for (const mask of masks.over(a, b, primIdx)) {
+    if (!current.length) break;
     const next: [Pt, Pt][] = [];
     for (const [pa, pb] of current) {
       const res = clipSegmentAgainstMask(pa, pb, mask);
@@ -243,7 +274,7 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
   let xOff = 0;
   for (const sheet of sheets) {
     // Índice de polígonos de máscara para eliminación real de líneas ocultas 2D
-    const masks: MaskPoly[] = [];
+    const masks = new MaskIndex();
     sheet.prims.forEach((p, idx) => {
       if (p.k === 'poly' && p.layer === 'MASK' && p.fill && p.pts.length >= 3) {
         let minX = Infinity;
@@ -256,7 +287,7 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
           if (px > maxX) maxX = px;
           if (py > maxY) maxY = py;
         }
-        masks.push({ idx, pts: p.pts, minX, minY, maxX, maxY });
+        masks.add({ idx, pts: p.pts, minX, minY, maxX, maxY });
       }
     });
 
@@ -264,7 +295,7 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
       if (p.layer === 'MASK' || p.k === 'image') return;
 
       if (p.k === 'line') {
-        if (MODEL_LAYERS.has(p.layer) && masks.length) {
+        if (MODEL_LAYERS.has(p.layer) && masks.size) {
           const { segs } = clipSegmentAgainstMasks(p.a, p.b, primIdx, masks);
           for (const [sa, sb] of segs) emitLine(p.layer, sa, sb, xOff, p.dash);
         } else {
@@ -273,7 +304,7 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
       } else if (p.k === 'poly') {
         if (p.pts.length < 2) return;
         const closed = p.closed || !!p.fill;
-        if (MODEL_LAYERS.has(p.layer) && masks.length) {
+        if (MODEL_LAYERS.has(p.layer) && masks.size) {
           const edgeCount = closed ? p.pts.length : p.pts.length - 1;
           const visibleEdges: [Pt, Pt][] = [];
           let anyClipped = false;

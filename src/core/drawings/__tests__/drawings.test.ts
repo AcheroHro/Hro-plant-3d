@@ -127,8 +127,9 @@ describe('Isométricos', () => {
     usePipingStore.setState({ specReader: await loadSpec('RCI1'), specCode: 'RCI1', nominalDiameter: 2 });
     S().loadGraphState(null);
     const d = Math.SQRT1_2;
-    for (const [x, y] of [[1, 0], [0, 1], [d, d], [d, d]]) {
-      usePipingStore.setState({ activeDirection: new THREE.Vector3(x, y, 0), numpadValue: '1000', turnAngleDeg: null });
+    // El último tramo no entra en la misma barra: va otro caño, con su soldadura en línea
+    for (const [x, y, mm] of [[1, 0, 1000], [0, 1, 1000], [d, d, 1000], [d, d, 5500]]) {
+      usePipingStore.setState({ activeDirection: new THREE.Vector3(x, y, 0), numpadValue: String(mm), turnAngleDeg: null });
       S().applyRouting();
     }
     const types = [...S().graph.components.values()].map((c) => c.type).sort();
@@ -138,7 +139,7 @@ describe('Isométricos', () => {
     expect(skew).toHaveLength(1);
     expect(Math.min(skew[0].a.distanceTo(vertex), skew[0].b.distanceTo(vertex))).toBeLessThan(0.5);
     const labels = texts(buildIsoSheets(S().graph, { spoolIds: [] })[0]).filter((t) => /^d[EN] /.test(t));
-    expect(labels.sort()).toEqual(['dE 1414', 'dN 1414']);
+    expect(labels.sort()).toEqual(['dE 4596', 'dN 4596']);
   });
 
   it('estilo Plant 3D: dibuja soportes acotados, triángulos de desvío, Norte rotativo y tema color/mono', async () => {

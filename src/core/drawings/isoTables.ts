@@ -1,4 +1,5 @@
 import { isFaceEnd, type PipingGraph } from '../graph/PipingGraph';
+import { fittingCenter } from '../graph/fittingCenter';
 import { SUPPORT_SHAPES } from '../supports/supportTypes';
 import { Spool } from '../spools/spoolEngine';
 import { Component, ComponentType, SupportKind, SupportMark } from '../../types/piping';
@@ -70,6 +71,35 @@ export interface BomRow {
   componentIds: string[];
   supportIds: string[];
 }
+export interface ValveRow {
+  componentId: string;
+  qty: number;
+  nd: string;
+  length: string;
+  description: string;
+}
+
+/** Largo de cada válvula entre extremos (en un PCF importado, el que trae el archivo): las cotas van al centro y no lo muestran */
+export function valveRows(comps: Component[]): ValveRow[] {
+  const rows = new Map<string, ValveRow>();
+  for (const c of comps) {
+    const center = c.type === 'VALVE' ? fittingCenter(c) : null;
+    if (!center) continue;
+    const [a, z] = c.ports.map((p) => p.position);
+    const [toA, toZ, whole] = [center.distanceTo(a), center.distanceTo(z), a.distanceTo(z)];
+    // En una válvula angular van las dos medidas, del cruce de ejes a cada cara
+    const length = toA + toZ - whole < 0.5 ? String(Math.round(whole)) : `${Math.round(toA)} x ${Math.round(toZ)}`;
+    const nd = fmtNd(c.parameters.nominalDiameter);
+    const description = c.parameters.description || `${TYPE_LABEL.VALVE} ${nd}`;
+    const key = `${nd}|${length}|${description}`;
+    const row = rows.get(key);
+    if (row) row.qty++;
+    else rows.set(key, { componentId: c.id, qty: 1, nd, length, description });
+  }
+  return [...rows.values()];
+}
+export const VALVE_TITLE = 'VÁLVULAS (largo entre extremos)';
+
 /** Extrae el schedule o rating (SCH/CLASS) de un componente para el BOM */
 function schClassOf(c: Component): string {
   const p = c.parameters;
@@ -223,8 +253,8 @@ interface Col {
   align: 'l' | 'c' | 'r';
 }
 
-/** Tabla estilo Plant 3D con encabezado y bordes azules/técnicos */
-export function table(b: SheetBuilder, x: number, yTop: number, width: number, title: string, cols: Col[], rows: string[][], maxRows: number): number {
+/** Tabla estilo Plant 3D con encabezado y bordes azules/técnicos. `rest`: dónde ver las filas que no entran */
+export function table(b: SheetBuilder, x: number, yTop: number, width: number, title: string, cols: Col[], rows: string[][], maxRows: number, rest = ''): number {
   let y = yTop;
   b.rect(x, y - ROW - 1, width, ROW + 1, 0.35, 'TABLE');
   b.text([x + width / 2, y - ROW + 0.15], title, 2.35, 'TABLE', { align: 'c', bold: true });
@@ -246,7 +276,7 @@ export function table(b: SheetBuilder, x: number, yTop: number, width: number, t
   drawRow(cols.map((c) => c.h), true);
   shown.forEach((r) => drawRow(r, false));
   if (rows.length > maxRows) {
-    b.text([x + 1, y - ROW + 1.05], `+${rows.length - maxRows} filas más: ver hoja de cada spool o CSV`, FONT, 'TABLE_TEXT');
+    b.text([x + 1, y - ROW + 1.05], `+${rows.length - maxRows} fila${rows.length - maxRows === 1 ? '' : 's'} más${rest ? `: ${rest}` : ''}`, FONT, 'TABLE_TEXT');
     b.line([x, y - ROW], [x + width, y - ROW], 0.12, 'TABLE');
     y -= ROW;
   }

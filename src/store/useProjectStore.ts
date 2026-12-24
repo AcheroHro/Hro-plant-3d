@@ -34,7 +34,7 @@ import { currentComparison, provideWeldLog, useRevisionStore } from './useRevisi
 export interface PendingPcfImport {
   files: IncomingFile[];
   suggestedName: string;
-  lines: { fileName: string; lineRef: string }[];
+  lines: { fileName: string; lineRef: string; lineRefs: string[] }[];
 }
 
 /**
@@ -288,7 +288,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   confirmPendingPcfImport: async (mode, customProjectName) => {
     const pending = get().pendingPcfImport;
     if (!pending) return;
-    set({ pendingPcfImport: null });
+    // El diálogo queda a la vista (en "Cargando") hasta que el modelo está listo
+    const done = () => set({ pendingPcfImport: null });
 
     await flushPendingSave();
     const pipe = usePipingStore.getState();
@@ -308,9 +309,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           connectionRules: pipe.graph.connectionRules
         });
       } catch (err) {
+        done();
         status(`No se pudo importar el PCF: ${(err as Error).message}`);
         return;
       }
+      done();
       if (previewBatch.totalComponentsAdded === 0) {
         status(
           pending.files.length === 1
@@ -337,6 +340,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const oldBaseline = get().baseline;
     const oldSource = get().sourceName;
     const batch = pipe.importPcfBatch(batchFiles, 'integrate');
+    done();
     if (!batch) return;
 
     await flushPendingSave();

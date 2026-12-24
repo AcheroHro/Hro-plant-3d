@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from './Modal';
 import { ChevronDown, X } from 'lucide-react';
 import { usePipingStore } from '../store/usePipingStore';
@@ -25,6 +25,9 @@ export const PieceGrid: React.FC<PieceGridProps> = ({ variant, onInserted, showR
   const specReader = usePipingStore((s) => s.specReader);
   const nominalDiameter = usePipingStore((s) => s.nominalDiameter);
   const insertFitting = usePipingStore((s) => s.insertFitting);
+  const instruments = usePipingStore((s) => s.instrumentReaders);
+  const loadInstruments = usePipingStore((s) => s.loadInstruments);
+  useEffect(() => void loadInstruments(), [loadInstruments]);
   const graph = usePipingStore((s) => s.graph);
   const selectedPortId = usePipingStore((s) => s.selectedPortId);
   const version = usePipingStore((s) => s.version);
@@ -40,10 +43,10 @@ export const PieceGrid: React.FC<PieceGridProps> = ({ variant, onInserted, showR
   const nd = activePort?.nominalDiameter || nominalDiameter;
 
   const items = useMemo(
-    () => (specReader ? buildPaletteItems(specReader, nd, activePort) : []),
+    () => (specReader ? buildPaletteItems(specReader, nd, activePort, instruments) : []),
     // version: cambian las familias fijadas o la spec
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [specReader, nd, activePort?.plantEndType, activePort?.pressureClass, version]
+    [specReader, instruments, nd, activePort?.plantEndType, activePort?.pressureClass, version]
   );
   const recents = useMemo(
     () =>
@@ -219,7 +222,7 @@ export const PieceGrid: React.FC<PieceGridProps> = ({ variant, onInserted, showR
       })}
       <p className="text-[11px] text-slate-400 leading-snug">
         Son las piezas que la spec tiene en {specReader.catalog.sizeLabel(nd)}. Los botones con flecha guardan más variantes: mantenelos
-        apretados.
+        apretados. Los manómetros y transmisores van en bocas de 3/8&quot; a 1&quot;: en una línea más grande, tocá el caño y sacá una derivación.
       </p>
       {variantsSheet}
     </div>

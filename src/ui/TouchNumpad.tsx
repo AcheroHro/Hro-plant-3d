@@ -75,7 +75,10 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
 
   const handleApply = () => {
     vibrate(25);
+    const before = usePipingStore.getState().version;
     applyRouting();
+    // En el teléfono la barra sigue en modo trazar: sin esto hay que tocar "Seguir" en cada tramo
+    if (phone && usePipingStore.getState().version !== before) usePipingStore.setState({ selectedComponentId: null });
   };
 
   const pickPortNotice = (
@@ -182,9 +185,12 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
           }}
           className={`${tall} min-w-0 w-full max-w-[6.5rem] px-1.5 rounded bg-[#1b1f26] border border-[#38bdf8]/60 text-base sm:text-lg font-mono font-black text-[#38bdf8] focus:outline-none focus:border-[#38bdf8]`}
           placeholder="1000"
-          aria-label="Largo del tramo en milímetros"
+          aria-label="Largo del tramo en milímetros, de centro a centro"
         />
-        <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">mm</span>
+        <span className="text-[10px] leading-tight font-mono font-bold text-slate-400 shrink-0" title="De centro a centro, o a la cara de la brida: al caño se le descuentan las piezas">
+          mm
+          <br />a eje
+        </span>
       </div>
       {[
         { n: 100, label: '+100' },

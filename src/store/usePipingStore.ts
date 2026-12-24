@@ -10,10 +10,14 @@ import {
   LoadedSpec,
   loadBundledSpec,
   loadCachedSpec,
+  loadInstrumentSpecs,
   loadPreferredFamilies,
   loadSpecFromFiles,
   savePreferredFamilies
 } from '../core/specs/specLoader';
+import { advanceAlong, fittingCenter, legReference } from '../core/graph/fittingCenter';
+import { DEFAULT_SPEC } from '../core/specs/builtInSpecs';
+import { instrumentProblem, instrumentSources, mountableInstruments } from '../core/specs/instruments';
 import { saveGraphToIndexedDb, loadActiveProject, getActiveProjectId, ProjectRecord } from '../persistence/indexedDbStorage';
 import { detectPipingCollisions } from '../viewport/collision/collisionDetector';
 import { obstacleClashes } from '../core/validation/obstacleClash';
@@ -30,6 +34,11 @@ import { EquipmentRecord, equipmentWorldBounds } from '../core/equipment/equipme
 import { StructuralElement, structureWorldBounds } from '../core/structure/structureCatalog';
 import { registerEquipmentSync, useEquipmentStore } from './useEquipmentStore';
 import { registerStructureSync, useStructureStore } from './useStructureStore';
+
+/** Barra comercial: al seguir derecho, el caño se estira hasta este largo antes de agregar otro */
+const STOCK_PIPE_MM = 6000;
+/** Un caño más corto no se puede cortar */
+const MIN_PIPE_MM = 10;
 
 /** Choques entre caños y contra equipos y estructuras */
 function detectClashes(graph: PipingGraph): { collidingComponentIds: Set<string> } {
@@ -144,6 +153,9 @@ export interface PipingState {
   preferredFamilies: Record<string, string>;
   /** Avisos de la última carga de spec */
   specNotes: string[];
+  /** Specs de instrumentos integradas: se ofrecen con cualquier spec de cañería */
+  instrumentReaders: SpecDatabaseReader[];
+  loadInstruments: () => Promise<void>;
   /** Colorear el modelo por spool */
   spoolView: boolean;
   isSpoolsOpen: boolean;
@@ -271,8 +283,8 @@ export interface PipingState {
   flipSelectedComponent: () => void;
   /** Cambia el diámetro de todo el tramo de la pieza elegida, sin mover los ejes */
   changeRunDiameter: (newNd: number) => void;
-  /** Purga (hacia abajo) o venteo (hacia arriba) de un toque: olet + niple + válvula + niple + tapa */
-  addDrainOrVent: (componentId: string, offsetMm: number, kind: 'purga' | 'venteo') => void;
+  /** Purga (hacia abajo), venteo o manómetro (hacia arriba) de un toque: olet + niple + válvula + cierre o manómetro */
+  addDrainOrVent: (componentId: string, offsetMm: number, kind: 'purga' | 'venteo' | 'manometro') => void;
   /** Largo hasta alinear: esperando que se toque la boca o la pieza de referencia */
   alignPicking: boolean;
   startAlignPicking: () => void;
@@ -291,14 +303,15 @@ export interface PipingState {
     metadata: { nippleTag?: string; lineNumber?: string; description?: string }
   ) => void;
   splitSelectedPipeWithFitting: (
-    fittingType: 'TEE' | 'VALVE' | 'FLANGE',
+    fittingType: 'TEE' | 'VALVE' | 'FLANGE' | 'INSTRUMENT',
     offsetMm?: number,
     branchDir?: THREE.Vector3
   ) => void;
   deleteSelectedComponent: () => void;
   setNumpadValue: (val: string) => void;
   setSnappedPortId: (portId: string | null) => void;
-  applyRouting: () => void;
+  /** Traza el tramo escrito. La medida es de centro a centro; con 'boca' se cuenta desde la boca (recorridos ya calculados) */
+  applyRouting: (from?: 'centro' | 'boca') => void;
   /** Inicia un tramo de cañería directamente desde una boquilla de equipo */
   startFromNozzle: (position: THREE.Vector3, direction: THREE.Vector3, nominalDiameter: number, label: string, nozzleInfo?: NozzleConnectionInfo) => void;
   insertFitting: (
@@ -314,6 +327,8 @@ export interface PipingState {
       blind?: boolean;
       /** Familia de la spec elegida en la paleta */
       familyId?: string;
+      /** Instrumento: spec de donde sale, si no es la activa */
+      fromSpec?: string;
       eccentric?: boolean;
       /** Reducción excéntrica: lado de la generatriz recta */
       flat?: 'abajo' | 'arriba';
@@ -446,10 +461,11 @@ export const usePipingStore = create<PipingState>((set, get) => {
     connectExecuting = true;
     try {
       for (const leg of legs) {
-        const before = get().selectedPortId;
+        // La versión cambia solo si el tramo se trazó (la boca activa puede ser la misma si el caño se estiró)
+        const before = get().version;
         set({ activeDirection: leg.dir.clone(), numpadValue: String(Math.round(leg.length * 100) / 100) });
-        get().applyRouting();
-        if (get().selectedPortId === before) {
+        get().applyRouting('boca');
+        if (get().version === before) {
           const why = get().statusMessage;
           if (undoSnapshots.length > undoBefore) {
             undoSnapshots.length = undoBefore + 1;
@@ -532,6 +548,54 @@ export const usePipingStore = create<PipingState>((set, get) => {
     return { port: added.ports[1], note: ` + ${flg.familyDescription || 'brida'} automática con junta.` };
   };
 
+  /**
+   * Largo que le queda a un caño si el centro de un accesorio va en su punta libre (la medida es de
+   * centro a centro). null si no se puede acortar: no es un caño, no alcanza o hay una derivación ahí.
+   */
+  const trimmedLength = (port: Port, takeOff: number): { net: number } | { net: null; pipeMm: number; olet: boolean } => {
+    const { graph } = get();
+    const pipe = graph.components.get(port.componentId);
+    const far = pipe?.type === 'PIPE' ? pipe.ports.find((p) => p.id !== port.id) : undefined;
+    if (!pipe || !far) return { net: null, pipeMm: 0, olet: false };
+    const pipeMm = far.position.distanceTo(port.position);
+    if (pipeMm - takeOff <= MIN_PIPE_MM) return { net: null, pipeMm, olet: false };
+    // Una derivación apoyada en la punta quedaría en el aire
+    const olet = graph.oletsOn(pipe).some((o) => o.centerline[0].distanceTo(port.position) < takeOff + (o.parameters.reducedOuterDiameter ?? 0) / 2);
+    return olet ? { net: null, pipeMm, olet } : { net: pipeMm - takeOff };
+  };
+
+  /** Acorta el caño de la boca para que el centro del accesorio que se va a poner quede en la punta */
+  const centerOnTip = (port: Port, takeOff: number): string => {
+    const { graph } = get();
+    const pipe = graph.components.get(port.componentId);
+    const fit = trimmedLength(port, takeOff);
+    if (!pipe || pipe.type !== 'PIPE') return '';
+    if (fit.net === null) {
+      return ` El caño queda en ${Math.round(fit.pipeMm)} mm: ${fit.olet ? 'tiene una derivación en la punta' : 'es muy corto para descontarle el accesorio'}.`;
+    }
+    graph.updatePipeLength(pipe.id, fit.net, port.id === pipe.ports[0].id ? 'end' : 'start');
+    return ` El caño quedó en ${Math.round(fit.net)} mm: se le descontaron ${Math.round(takeOff)} mm hasta el centro.`;
+  };
+
+  /**
+   * Corre la pieza recién puesta en la punta de un caño, acortándolo, para que `ref` (el centro de una
+   * válvula, la cara de una brida, el final de una reducción) quede donde estaba la punta.
+   */
+  const seatOnTip = (tip: Port, tipAt: THREE.Vector3, ref: THREE.Vector3 | null | undefined, what: string): string => {
+    const { graph } = get();
+    const pipe = graph.components.get(tip.componentId);
+    // Los armados automáticos (purga, venteo, manómetro) piden los niples ya cortados
+    if (connectExecuting || !ref || pipe?.type !== 'PIPE') return '';
+    const advance = ref.clone().sub(tipAt).dot(tip.direction.clone().normalize());
+    if (advance < 0.01) return '';
+    const fit = trimmedLength(tip, advance);
+    if (fit.net === null) {
+      return ` El caño queda en ${Math.round(fit.pipeMm)} mm: ${fit.olet ? 'tiene una derivación en la punta' : 'es muy corto para descontarle la pieza'}.`;
+    }
+    graph.updatePipeLength(pipe.id, fit.net, tip.id === pipe.ports[0].id ? 'end' : 'start');
+    return ` El caño quedó en ${Math.round(fit.net)} mm: se le descontaron ${Math.round(advance)} mm hasta ${what}.`;
+  };
+
   /** Extremo del lado caño de una pieza de spec (en una brida, el que no es la cara) */
   const pipeEnd = (spec?: SpecFitting | null) => spec?.plantEndTypes?.find((e) => !isFaceEnd({ plantEndType: e, endType: spec.endType }));
 
@@ -555,6 +619,15 @@ export const usePipingStore = create<PipingState>((set, get) => {
     const nipple = graph.addPipe(port.position, port.position.clone().addScaledVector(port.direction, mm), pipe, mm);
     graph.connectPorts(port.id, nipple.ports[0].id);
     return { port: nipple.ports[1], note: ` Con un niple de ${mm} mm antes, porque los extremos no se unen directo.` };
+  };
+
+  /** Instrumento en línea para intercalar en un caño: el que ofrece primero la paleta */
+  const inlineInstrument = (nd: number): SpecFitting | null => {
+    const { specReader, instrumentReaders, graph } = get();
+    if (!specReader) return null;
+    const list = mountableInstruments(specReader, instrumentReaders, nd, { plantEndType: 'PL' }, graph.connectionRules).filter((o) => o.inline);
+    const best = list.find((o) => o.kind === 'flow') ?? list[0];
+    return best ? best.reader.catalog.toFitting(best.part) : null;
   };
 
   /** Aplica una spec recién cargada al store y al grafo */
@@ -634,6 +707,13 @@ export const usePipingStore = create<PipingState>((set, get) => {
     cameraViewPreset: null,
     preferredFamilies: {},
     specNotes: [],
+    instrumentReaders: [],
+
+    loadInstruments: async () => {
+      if (get().instrumentReaders.length) return;
+      const readers = await loadInstrumentSpecs();
+      if (readers.length) set({ instrumentReaders: readers });
+    },
 
     initialize: async () => {
       let project: ProjectRecord | null = null;
@@ -648,7 +728,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         let origin = 'restaurada';
         if (!loaded) {
           try {
-            loaded = await loadBundledSpec('RCI1');
+            loaded = await loadBundledSpec(DEFAULT_SPEC);
             origin = 'integrada';
           } catch {
             loaded = null;
@@ -765,9 +845,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       try {
         const loaded = await loadBundledSpec(targetSpecName);
         applyLoadedSpec(loaded, 'activada');
-      } catch {
-        const demo = await SpecDatabaseReader.createDefault(targetSpecName);
-        applyLoadedSpec({ reader: demo, rules: get().graph.connectionRules, notes: demo.warnings }, 'demo');
+      } catch (err) {
+        // Nunca un catálogo demo con el nombre de la spec pedida: las medidas no serían las suyas
+        console.error('Error abriendo spec integrada:', err);
+        set({ statusMessage: `No se pudo abrir ${targetSpecName}: ${(err as Error).message} Sigue activa ${get().specCode}.` });
       }
     },
 
@@ -1012,9 +1093,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         const elbow = elbowForTurn(port.nominalDiameter, bend, port);
         const prev = graph.components.get(port.componentId);
         if (!('error' in elbow)) {
-          const prevLen = prev?.type === 'PIPE' ? prev.ports[0].position.distanceTo(prev.ports[1].position) : 0;
-          const canCut = prevLen >= elbow.takeOff + Math.max(50, 2 * port.outerDiameter);
-          if (!canCut) fromZ += port.direction.z * elbow.takeOff;
+          if (prev?.type !== 'PIPE' || trimmedLength(port, elbow.takeOff).net === null) fromZ += port.direction.z * elbow.takeOff;
         }
       }
       const delta = targetCl - fromZ;
@@ -1029,7 +1108,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       set({
         activeDirection: dir,
         routeAxis: { axis: dir.clone(), result: dir.clone() },
-        numpadValue: String(Math.round(Math.abs(delta) * 10) / 10),
+        numpadValue: String(Math.round((Math.abs(delta) + advanceAlong(graph, port, dir)) * 10) / 10),
         statusMessage: `Elevación: ${up ? 'subí' : 'bajá'} ${Math.round(Math.abs(delta))} mm para dejar ${name} en ${Math.round(target)} mm. Tocá TRAZAR.`
       });
     },
@@ -1095,7 +1174,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const { graph, specReader } = get();
       const pipe = graph.components.get(componentId);
       if (!specReader || !pipe || pipe.type !== 'PIPE' || pipe.ports.length < 2) return;
-      const label = kind === 'purga' ? 'Purga' : 'Venteo';
+      const label = kind === 'purga' ? 'Purga' : kind === 'venteo' ? 'Venteo' : 'Manómetro';
       const headerNd = pipe.parameters.nominalDiameter;
       const sizes = specReader.getAvailableNominalDiameters().filter((n) => n < headerNd - 1e-6);
       const hasOlet = (n: number) => !!specReader.findFitting({ partType: 'OLET', nominalDiameter: headerNd, reducedNominalDiameter: n });
@@ -1157,7 +1236,12 @@ export const usePipingStore = create<PipingState>((set, get) => {
         // Cierre: brida ciega si quedó una cara, o niple con tapa
         const out = get().selectedPortId ? get().graph.ports.get(get().selectedPortId!) : null;
         let closed: string;
-        if (out && isFaceEnd(out)) {
+        if (kind === 'manometro') {
+          const gauge = out && mountableInstruments(specReader, get().instrumentReaders, branchNd, out, get().graph.connectionRules).find((o) => o.kind === 'pressure' && !o.inline);
+          if (!gauge) return rollback(`No hay un manómetro de ${formatSize(branchNd)} que se una a la válvula.`);
+          if (!step(() => get().insertFitting('INSTRUMENT', { familyId: gauge.part.familyId, fromSpec: gauge.reader.specName }))) return rollback(get().statusMessage);
+          closed = 'manómetro';
+        } else if (out && isFaceEnd(out)) {
           closed = step(() => get().insertFitting('FLANGE', { blind: true })) ? 'brida ciega' : '';
         } else {
           closed = nipple(75) && step(() => get().insertFitting('CAP')) ? 'niple con tapa' : '';
@@ -1211,7 +1295,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
       set({
         alignPicking: false,
-        numpadValue: String(Math.round(dist * 10) / 10),
+        numpadValue: String(Math.round((dist + advanceAlong(graph, port, dir)) * 10) / 10),
         statusMessage: `Alinear: ${Math.round(dist)} mm en ${along} para quedar alineado con la referencia. Tocá TRAZAR.`
       });
     },
@@ -1612,8 +1696,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
           statusMessage:
-            updated.type === 'VALVE'
-              ? `Volante girado ${angleDeg}°: ahora queda a ${Math.round(updated.parameters.stemAngle ?? 0)}° de la vertical.`
+            updated.type === 'VALVE' || updated.type === 'INSTRUMENT'
+              ? `${updated.type === 'VALVE' ? 'Volante' : 'Cabezal'} girado ${angleDeg}°: ahora queda a ${Math.round(updated.parameters.stemAngle ?? 0)}° de la vertical.`
               : `${updated.type === 'TEE' ? 'Ramal de te' : 'Codo'} girado ${angleDeg}° alrededor del caño.`
         });
       } catch (e: unknown) {
@@ -1744,10 +1828,17 @@ export const usePipingStore = create<PipingState>((set, get) => {
           ? specReader.findTee(nd, specCode)
           : fittingType === 'VALVE'
           ? specReader.findValve(nd, specCode)
+          : fittingType === 'INSTRUMENT'
+          ? inlineInstrument(nd)
           : specReader.findFlange(nd, specCode);
 
       if (!pipeSpec || !fitSpec) {
-        set({ statusMessage: `La spec no tiene ${pieceNameLower(fittingType)} de ${formatSize(nd)}.` });
+        set({
+          statusMessage:
+            fittingType === 'INSTRUMENT'
+              ? `No hay un instrumento en línea de ${formatSize(nd)} que se pueda bridar con ${specCode}.`
+              : `La spec no tiene ${pieceNameLower(fittingType)} de ${formatSize(nd)}.`
+        });
         return;
       }
 
@@ -1798,7 +1889,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const openPorts = importedGraph.getOpenPorts();
       const lastPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
       const collisions = detectClashes(importedGraph);
-      const importedLines = new Set(batch.importedFiles.map((f) => f.lineReference));
+      const importedLines = new Set(batch.importedFiles.flatMap((f) => f.lineReferences));
 
       if (mode === 'integrate') {
         if (batch.totalComponentsAdded > 0) pushUndoSnapshot();
@@ -1815,7 +1906,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
 
       const fileCount = batch.importedFiles.length;
-      const lineList = batch.importedFiles.map((f) => f.lineReference).filter(Boolean);
+      const lineList = [...importedLines].filter(Boolean);
       const lineSummary =
         lineList.length === 1
           ? `línea ${lineList[0]}`
@@ -1917,10 +2008,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const seq = (get().cameraViewPreset?.seq || 0) + 1;
       switch (preset) {
         case 'TOP':
-          set({ cameraViewPreset: { azimuth: 0, polar: 0.02, seq } });
+          set({ cameraViewPreset: { azimuth: Math.PI, polar: 0.02, seq } });
           break;
         case 'FRONT':
-          set({ cameraViewPreset: { azimuth: 0, polar: Math.PI / 2 - 0.02, seq } });
+          set({ cameraViewPreset: { azimuth: Math.PI, polar: Math.PI / 2 - 0.02, seq } });
           break;
         case 'RIGHT':
           set({ cameraViewPreset: { azimuth: Math.PI / 2, polar: Math.PI / 2 - 0.02, seq } });
@@ -2026,7 +2117,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       });
     },
 
-    applyRouting: () => {
+    applyRouting: (from = 'centro') => {
       const {
         graph,
         specReader,
@@ -2051,7 +2142,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
 
-      // Regla de niple mínimo: no permitir tramos rectos menores a max(50 mm, 2 * OD)
+      // Niple recomendado: por debajo de max(50 mm, 2 * OD) se avisa
       const minNipple = Math.max(50, 2 * pipeSpec.outerDiameter);
 
       // Sin boca activa (se tocó el fondo) no se elige una por el usuario
@@ -2072,6 +2163,16 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
 
       const dir = activeDirection.clone().normalize();
+      // De centro a centro: siguiendo derecho desde un accesorio, el largo se cuenta desde su centro
+      const legStart = connectingPort?.position.clone();
+      const legFrom = connectingPort ? legReference(graph, connectingPort)?.name ?? 'la boca' : 'la boca';
+      const advance = connectingPort && from === 'centro' ? advanceAlong(graph, connectingPort, dir) : 0;
+      if (advance > 0 && lengthMm - advance <= MIN_PIPE_MM) {
+        set({
+          statusMessage: `${Math.round(lengthMm)} mm no alcanza: de ${legFrom} a la boca ya hay ${Math.round(advance)} mm.`
+        });
+        return;
+      }
 
       // Saliendo de una cara de brida: primero la brida de la spec (AutoFlange de Plant)
       let snapshotTaken = false;
@@ -2114,7 +2215,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const prevComponent = graph.components.get(connectingPort.componentId);
 
       const dot = incomingDirection.dot(dir);
-      const isStraight = dot > 0.99;
+      // Hasta 5° la unión absorbe el quiebre (pendientes); con más hace falta un codo
+      const isStraight = dot > Math.cos(THREE.MathUtils.degToRad(5));
       const isOpposed = dot < -0.99;
 
       if (isOpposed) {
@@ -2125,10 +2227,37 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
 
       if (isStraight) {
-        // Continuación recta
+        // Continuación recta: el mismo caño se estira mientras entre en una barra, sin inventar una soldadura
+        if (prevComponent?.type === 'PIPE' && prevComponent.catalogId === String(pipeSpec.pnpid) && prevComponent.specCode === pipeSpec.specCode && dot > 0.99999) {
+          const total = prevComponent.ports[0].position.distanceTo(prevComponent.ports[1].position) + lengthMm;
+          if (total <= STOCK_PIPE_MM) {
+            snap();
+            graph.updatePipeLength(prevComponent.id, total, connectingPort.id === prevComponent.ports[0].id ? 'end' : 'start');
+            saveGraphToIndexedDb(graph.serialize());
+            set({
+              selectedPortId: connectingPort.id,
+              selectedComponentId: prevComponent.id,
+              collidingComponentIds: detectClashes(graph).collidingComponentIds,
+              version: get().version + 1,
+              statusMessage: `Caño estirado ${Math.round(lengthMm)} mm: ahora mide ${Math.round(total)} mm.`
+            });
+            return;
+          }
+        }
+        // Lo que ya ocupan el accesorio y, si entró, la brida automática
+        const used = legStart ? advance + Math.max(0, startPoint.clone().sub(legStart).dot(dir)) : 0;
+        const net = lengthMm - used;
+        if (net <= MIN_PIPE_MM) {
+          if (snapshotTaken) {
+            get().undo();
+            redoSnapshots.pop();
+          }
+          set({ canRedo: redoSnapshots.length > 0, statusMessage: `${Math.round(lengthMm)} mm no alcanza: hasta donde empieza el caño ya hay ${Math.round(used)} mm.` });
+          return;
+        }
         snap();
-        const endPoint = startPoint.clone().add(dir.clone().multiplyScalar(lengthMm));
-        const pipe = graph.addPipe(startPoint, endPoint, pipeSpec, lengthMm);
+        const endPoint = startPoint.clone().add(dir.clone().multiplyScalar(net));
+        const pipe = graph.addPipe(startPoint, endPoint, pipeSpec, net);
         graph.connectPorts(connectingPort.id, pipe.ports[0].id);
 
         saveGraphToIndexedDb(graph.serialize());
@@ -2138,7 +2267,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
           selectedComponentId: pipe.id,
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
-          statusMessage: `Caño de ${lengthMm} mm agregado.${autoNote}`
+          statusMessage:
+            used > 0.5
+              ? `Caño de ${Math.round(net)} mm: ${Math.round(lengthMm)} mm desde ${legFrom}, menos ${Math.round(used)} mm de avance.${autoNote}`
+              : `Caño de ${lengthMm} mm agregado.${autoNote}`
         });
         return;
       }
@@ -2171,15 +2303,26 @@ export const usePipingStore = create<PipingState>((set, get) => {
       let pStart = startPoint.clone();
       let vertex = startPoint.clone();
       let canCutPreviousPipe = false;
-      let prevPipeComp = prevComponent;
+      const prevPipeComp = prevComponent;
 
-      if (prevPipeComp && prevPipeComp.type === 'PIPE' && prevPipeComp.centerline.length >= 2) {
-        const prevGross = prevPipeComp.parameters.grossLength || prevPipeComp.centerline[0].distanceTo(prevPipeComp.centerline[1]);
-        if (prevGross >= takeOff + minNipple) {
-          canCutPreviousPipe = true;
-          vertex = startPoint.clone();
-          pStart = prevPipeComp.centerline[0].clone();
+      // El caño anterior se acorta para que el vértice quede en su punta. La boca activa puede ser
+      // cualquiera de las dos: el extremo que queda quieto es el otro
+      const farPort = prevPipeComp?.type === 'PIPE' ? prevPipeComp.ports.find((p) => p.id !== connectingPort!.id) : undefined;
+      const prevLength = farPort ? farPort.position.distanceTo(startPoint) : 0;
+      const fit = trimmedLength(connectingPort, takeOff);
+      if (farPort && fit.net !== null) {
+        canCutPreviousPipe = true;
+        pStart = farPort.position.clone();
+        if (fit.net < minNipple) autoNote += ` ⚠ Niple de ${Math.round(fit.net)} mm: corto para soldar.`;
+      } else if (farPort && fit.net === null) {
+        if (!fit.olet && !snapshotTaken) {
+          // Correr el codo hacia adelante cambiaría la medida de centro a centro del tramo anterior
+          set({
+            statusMessage: `El caño anterior mide ${Math.round(prevLength)} mm y el codo ocupa ${Math.round(takeOff)} mm hasta su centro: alargalo a más de ${Math.ceil(takeOff + MIN_PIPE_MM)} mm.`
+          });
+          return;
         }
+        if (fit.olet) autoNote += ` El codo va después del caño, que tiene una derivación en la punta: ese tramo queda ${Math.round(takeOff)} mm más largo.`;
       }
 
       if (!canCutPreviousPipe) {
@@ -2187,9 +2330,9 @@ export const usePipingStore = create<PipingState>((set, get) => {
         pStart = startPoint.clone();
       }
 
-      if (lengthMm < takeOff) {
+      if (lengthMm - takeOff <= MIN_PIPE_MM) {
         set({
-          statusMessage: `El tramo de ${lengthMm} mm es más corto que el codo (${Math.round(takeOff)} mm de centro a cara).`
+          statusMessage: `${Math.round(lengthMm)} mm no alcanza: el codo ocupa ${Math.round(takeOff)} mm desde su centro.`
         });
         return;
       }
@@ -2211,25 +2354,11 @@ export const usePipingStore = create<PipingState>((set, get) => {
         }
 
         if (canCutPreviousPipe && prevPipeComp) {
-          const prevStart = prevPipeComp.centerline[0].clone();
-          const cutPoint1 = vertex.clone().sub(uIn.clone().multiplyScalar(takeOff));
-          const netIncoming = prevStart.distanceTo(cutPoint1);
-
-          // El caño se rehace más corto: conserva la unión que tenía aguas arriba
-          const upJointId = prevPipeComp.ports[0].connectedJointId;
-          const upJoint = upJointId ? graph.joints.get(upJointId) : undefined;
-          const upPortId = upJoint ? (upJoint.portAId === prevPipeComp.ports[0].id ? upJoint.portBId : upJoint.portAId) : null;
-
-          graph.removeComponent(prevPipeComp.id);
-          const newPrevPipe = graph.addPipe(prevStart, cutPoint1, pipeSpec, netIncoming);
-          if (upJoint && upPortId) {
-            const rejoined = graph.connectPorts(upPortId, newPrevPipe.ports[0].id, upJoint.type, { gapMm: upJoint.gapMm });
-            Object.assign(rejoined, { ...upJoint, id: rejoined.id, portAId: rejoined.portAId, portBId: rejoined.portBId });
-          }
-
-          const placement = calculateElbowPlacement(prevStart, vertex, pNext, takeOff, elbowSpec.radius);
+          const netIncoming = prevLength - takeOff;
+          const placement = calculateElbowPlacement(pStart, vertex, pNext, takeOff, elbowSpec.radius);
+          graph.updatePipeLength(prevPipeComp.id, netIncoming, connectingPort.id === prevPipeComp.ports[0].id ? 'end' : 'start');
           const elbow = addElbow(placement);
-          graph.connectPorts(newPrevPipe.ports[1].id, elbow.ports[0].id);
+          graph.connectPorts(connectingPort.id, elbow.ports[0].id);
 
           const netOutgoing = placement.netLengthOutgoing;
           const pipeOut = graph.addPipe(placement.cutPoint2, pNext, pipeSpec, netOutgoing);
@@ -2242,7 +2371,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
             selectedComponentId: pipeOut.id,
             collidingComponentIds: collisions.collidingComponentIds,
             version: get().version + 1,
-            statusMessage: `${elbowSpec.shortDescription}: el caño anterior quedó en ${Math.round(netIncoming)} mm y el nuevo en ${Math.round(netOutgoing)} mm.${geomWarn(elbowSpec)}`
+            statusMessage: `${elbowSpec.shortDescription}: el caño anterior quedó en ${Math.round(netIncoming)} mm y el nuevo en ${Math.round(netOutgoing)} mm.${autoNote}${geomWarn(elbowSpec)}`
           });
         } else {
           const placement = calculateElbowPlacement(pStart, vertex, pNext, takeOff, elbowSpec.radius);
@@ -2446,10 +2575,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       try {
         set({ nominalDiameter: start.nominalDiameter });
         for (const leg of route.legs) {
-          const before = get().selectedPortId;
+          const before = get().version;
           set({ activeDirection: leg.dir.clone(), numpadValue: String(Math.round(leg.length * 100) / 100) });
-          get().applyRouting();
-          if (get().selectedPortId === before) return rollback(get().statusMessage);
+          get().applyRouting('boca');
+          if (get().version === before) return rollback(get().statusMessage);
         }
         const lastId = get().selectedPortId;
         let successMsg = `Bocas conectadas con ${route.legs.length} tramo${route.legs.length > 1 ? 's' : ''} y ${route.bends} codo${route.bends === 1 ? '' : 's'} (${Math.round(route.totalLength)} mm de eje a eje).`;
@@ -2830,6 +2959,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
         set({ canUndo: undoSnapshots.length > 0, statusMessage: message });
       };
 
+      // Punta del caño donde va la pieza: bridas, válvulas y reducciones se descuentan de ese largo
+      const tip = port;
+      const tipAt = port.position.clone();
+      const fromPiece = { at: port.position.clone(), advance: advanceAlong(graph, port, port.direction) };
       if (type === 'PIPE' || type === 'ELBOW' || type === 'TEE' || type === 'REDUCER' || type === 'CAP' || type === 'COUPLING') {
         const res = flangeOffFaceIfNeeded(port);
         port = res.port;
@@ -2843,8 +2976,16 @@ export const usePipingStore = create<PipingState>((set, get) => {
           set({ statusMessage: `La spec no tiene caño de ${formatSize(nominalDiameter)}.` });
           return;
         }
-        const endPoint = port.position.clone().add(port.direction.clone().multiplyScalar(lengthMm));
-        const newPipe = graph.addPipe(port.position, endPoint, pipeSpec, lengthMm);
+        // Igual que al trazar: desde el centro del accesorio. Los armados automáticos piden el niple ya cortado
+        const net = lengthMm - (connectExecuting ? 0 : fromPiece.advance + port.position.clone().sub(fromPiece.at).dot(port.direction));
+        if (net <= MIN_PIPE_MM) {
+          get().undo();
+          redoSnapshots.pop();
+          set({ canRedo: redoSnapshots.length > 0, statusMessage: `${Math.round(lengthMm)} mm no alcanza: la pieza anterior ya ocupa ${Math.round(lengthMm - net)} mm.` });
+          return;
+        }
+        const endPoint = port.position.clone().add(port.direction.clone().multiplyScalar(net));
+        const newPipe = graph.addPipe(port.position, endPoint, pipeSpec, net);
         graph.connectPorts(port.id, newPipe.ports[0].id);
         saveGraphToIndexedDb(graph.serialize());
         const collisions = detectClashes(graph);
@@ -2854,7 +2995,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           activeDirection: newPipe.ports[1].direction.clone().normalize(),
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
-          statusMessage: `Caño de ${lengthMm} mm agregado.${autoNote}`
+          statusMessage: `Caño de ${Math.round(net)} mm agregado${net < lengthMm - 0.5 ? `: ${Math.round(lengthMm)} mm menos lo que ocupa la pieza anterior` : ''}.${autoNote}`
         });
         return;
       }
@@ -2866,8 +3007,9 @@ export const usePipingStore = create<PipingState>((set, get) => {
           set({ statusMessage: `La spec no tiene codo de ${angle}° en ${formatSize(port.nominalDiameter || nominalDiameter)}.` });
           return;
         }
-        port = joinable(elbowSpec.plantEndTypes?.[0]);
         const takeOff = elbowSpec.takeOff || (elbowSpec.radius ? elbowSpec.radius * Math.tan((angle * Math.PI) / 360) : 76.2);
+        autoNote += centerOnTip(port, takeOff);
+        port = joinable(elbowSpec.plantEndTypes?.[0]);
         const uIn = port.direction.clone().normalize();
         let uOut = activeDirection.clone().normalize();
 
@@ -2902,7 +3044,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           activeDirection: uOut.clone().normalize(),
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
-          statusMessage: `${elbowSpec.shortDescription}. Para orientar la salida, mantené apretado el codo y elegí Girar 90°.${autoNote}${geomWarn(elbowSpec)}`
+          statusMessage: `${elbowSpec.shortDescription}.${autoNote} Para orientar la salida, mantené apretado el codo y elegí Girar 90°.${geomWarn(elbowSpec)}`
         });
         return;
       }
@@ -2924,6 +3066,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           const gasket = specReader.findGasket(nd, specCode, { pressureClass: cls });
           const bolts = specReader.findBoltSet(nd, specCode, { pressureClass: cls });
           const res = graph.addBlindFlange(port, blindSpec, { flangeSpec: mate, gasketSpec: gasket, boltSetSpec: bolts });
+          autoNote += seatOnTip(tip, tipAt, res.flange?.ports[1].position, 'la cara de la brida');
           saveGraphToIndexedDb(graph.serialize());
           const open = graph.getOpenPorts();
           const nextPort = open.length > 0 ? open[open.length - 1] : null;
@@ -2951,6 +3094,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           outPort = graph.addFlange(outPort, flgSpec, gasketSpec, boltSetSpec).ports[1];
           pairNote = ` + ${gasketSpec?.shortDescription || 'junta'} + segunda brida`;
         }
+        autoNote += seatOnTip(tip, tipAt, flg.ports.find((p) => isFaceEnd(p))?.position, 'la cara de la brida');
         saveGraphToIndexedDb(graph.serialize());
         const collisions = detectClashes(graph);
         set({
@@ -2964,9 +3108,53 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
 
-      if (type === 'VALVE') {
+      let instrumentSpec: SpecFitting | null = null;
+      if (type === 'INSTRUMENT') {
         const nd = port.nominalDiameter || nominalDiameter;
-        const valveSpec = specReader.findValve(nd, specCode, pick(port));
+        const source = instrumentSources(specReader, get().instrumentReaders).find((r) => r.specName === (options?.fromSpec ?? specReader.specName));
+        const part = source?.catalog
+          .partsOf('INSTRUMENT')
+          .find((p) => (p.familyId || p.familyDesc) === options?.familyId && p.ports[0] && Math.abs(p.ports[0].nominalDiameter - nd) < 1e-3);
+        if (!source || !part) return fail(`Ese instrumento no viene en ${formatSize(nd)}.`);
+        const problem = instrumentProblem(part, specReader, nd, port, graph.connectionRules);
+        if (problem) return fail(`${part.familyDesc}: ${problem}`);
+        instrumentSpec = source.catalog.toFitting(part);
+
+        if (part.ports.length === 1) {
+          const cls = instrumentSpec.pressureClass;
+          const flanged = isFaceEnd({ plantEndType: instrumentSpec.plantEndTypes?.[0], endType: instrumentSpec.endType });
+          const mate = flanged && !isFaceEnd(port) ? specReader.findFlange(nd, specCode, { ...findOpts(port), pressureClass: cls }) : null;
+          if (!flanged && isFaceEnd(port)) {
+            const res = flangeOffFaceIfNeeded(port);
+            port = res.port;
+            autoNote = res.note;
+          }
+          if (!flanged || mate) port = joinable(mate ? pipeEnd(mate) : instrumentSpec.plantEndTypes?.[0]);
+          const { instrument, flange } = graph.addEndInstrument(port, instrumentSpec, {
+            flangeSpec: mate,
+            gasketSpec: flanged ? specReader.findGasket(nd, specCode, { pressureClass: cls }) : null,
+            boltSetSpec: flanged ? specReader.findBoltSet(nd, specCode, { pressureClass: cls }) : null
+          });
+          autoNote += seatOnTip(tip, tipAt, flange?.ports[1].position, 'la cara de la brida');
+          saveGraphToIndexedDb(graph.serialize());
+          const open = graph.getOpenPorts();
+          const nextPort = open.length > 0 ? open[open.length - 1] : null;
+          set({
+            selectedPortId: nextPort ? nextPort.id : null,
+            selectedComponentId: instrument.id,
+            activeDirection: nextPort ? nextPort.direction.clone().normalize() : get().activeDirection,
+            collidingComponentIds: detectClashes(graph).collidingComponentIds,
+            version: get().version + 1,
+            statusMessage: `${instrumentSpec.shortDescription}${flange ? ', con su brida y junta' : flanged ? ', con junta' : ''}. La punta quedó cerrada.${autoNote}`
+          });
+          return;
+        }
+      }
+
+      // Un instrumento en línea se monta como una válvula: con sus bridas y juntas
+      if (type === 'VALVE' || instrumentSpec) {
+        const nd = port.nominalDiameter || nominalDiameter;
+        const valveSpec = instrumentSpec ?? specReader.findValve(nd, specCode, pick(port));
         if (!valveSpec) return fail(`La spec no tiene válvula de ${formatSize(nd)}.`);
         const gasketSpec = specReader.findGasket(nd, specCode, { pressureClass: valveSpec.pressureClass });
         const boltSetSpec = specReader.findBoltSet(nd, specCode, { pressureClass: valveSpec.pressureClass });
@@ -2984,9 +3172,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
         if (assembly.flanges.length) {
           autoNote = ` Con ${assembly.flanges.length === 2 ? 'sus dos bridas' : 'su brida'} (${mateFlange?.familyDescription || 'brida'}) y juntas.`;
         } else if (valveIsFlanged) {
-          autoNote = ' ⚠ La spec no tiene brida para esta válvula: quedó sin bridas.';
+          autoNote = ' ⚠ La spec no tiene brida para esta pieza: quedó sin bridas.';
         }
         const vlv = assembly.valve;
+        const seatNote = seatOnTip(tip, tipAt, fittingCenter(vlv), instrumentSpec ? 'el centro del instrumento' : 'el centro de la válvula');
         saveGraphToIndexedDb(graph.serialize());
         const collisions = detectClashes(graph);
         set({
@@ -2995,7 +3184,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           activeDirection: assembly.outPort.direction.clone().normalize(),
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
-          statusMessage: `${valveSpec.shortDescription}.${nippleNote}${nippleNote === autoNote ? '' : autoNote}${geomWarn(valveSpec)}`
+          statusMessage: `${valveSpec.shortDescription}.${nippleNote}${nippleNote === autoNote ? '' : autoNote}${seatNote}${geomWarn(valveSpec)}`
         });
         return;
       }
@@ -3016,6 +3205,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
           branchDir = branchDir.addScaledVector(uIn, -branchDir.dot(uIn)).normalize();
         }
 
+        autoNote += centerOnTip(port, teeSpec.runTakeOff || 63.5);
         port = joinable(teeSpec.plantEndTypes?.[0]);
         const tee = graph.addTee(port, branchDir, teeSpec);
         saveGraphToIndexedDb(graph.serialize());
@@ -3056,6 +3246,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         if (!redSpec) return fail(`La spec no tiene reducción de ${formatSize(nd)}${targetND ? ` a ${formatSize(targetND)}` : ''}.`);
         port = joinable(targetND > nd ? redSpec.plantEndTypes?.[1] : redSpec.plantEndTypes?.[0]);
         const red = graph.addReducer(port, redSpec, targetND > nd, options?.flat === 'arriba');
+        autoNote += seatOnTip(tip, tipAt, red.ports[1].position, 'el final de la reducción');
         saveGraphToIndexedDb(graph.serialize());
         const collisions = detectClashes(graph);
         set({
@@ -3083,6 +3274,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         if (!cplSpec) return fail(`La spec no tiene cupla de ${formatSize(nd)}.`);
         port = joinable(cplSpec.plantEndTypes?.[0]);
         const cpl = graph.addCoupling(port, cplSpec);
+        autoNote += seatOnTip(tip, tipAt, fittingCenter(cpl), 'el centro de la cupla');
         saveGraphToIndexedDb(graph.serialize());
         set({
           selectedPortId: cpl.ports[1].id,

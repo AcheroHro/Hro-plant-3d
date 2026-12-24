@@ -22,7 +22,7 @@ import {
 } from './icons/ActionIcons';
 import { usePhoneLayout, vibrate } from './useIsPhone';
 
-import { BUILT_IN_SPECS } from '../core/specs/builtInSpecs';
+import { BUILT_IN_SPECS, BUILT_IN_SPEC_GROUPS } from '../core/specs/builtInSpecs';
 
 export const TopNavigation: React.FC = () => {
   const cameraMode = usePipingStore((s) => s.cameraMode);
@@ -143,9 +143,25 @@ export const TopNavigation: React.FC = () => {
     return `${d}"`;
   };
 
-  const specOptions = BUILT_IN_SPECS.includes(specCode)
-    ? BUILT_IN_SPECS
-    : [specCode, ...BUILT_IN_SPECS];
+  const optionCls = 'bg-[#161920] text-slate-100';
+  const specOptions = (
+    <>
+      {!BUILT_IN_SPECS.includes(specCode) && (
+        <option value={specCode} className={optionCls}>
+          {specCode}
+        </option>
+      )}
+      {BUILT_IN_SPEC_GROUPS.map((g) => (
+        <optgroup key={g.label} label={g.label} className={optionCls}>
+          {g.specs.map((sp) => (
+            <option key={sp} value={sp} className={optionCls}>
+              {sp}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </>
+  );
 
   const isPropsUnfolded =
     palettes.properties.isOpen && Boolean(selectedComponentId) && !palettes.properties.isCollapsed;
@@ -319,11 +335,7 @@ export const TopNavigation: React.FC = () => {
                   onChange={(e) => loadBuiltInSpec(e.target.value)}
                   className="h-9 rounded-lg bg-[#1a1f28] border border-[#343b48] px-1.5 text-xs font-bold text-sky-300 outline-none"
                 >
-                  {specOptions.map((sp) => (
-                    <option key={sp} value={sp} className="bg-[#161920] text-slate-100">
-                      {sp}
-                    </option>
-                  ))}
+                  {specOptions}
                 </select>
               </label>
               <label className="flex flex-col gap-0.5 min-w-0">
@@ -346,11 +358,7 @@ export const TopNavigation: React.FC = () => {
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-slate-400">Spec</span>
                 <select value={specCode} onChange={(e) => loadBuiltInSpec(e.target.value)} className={`${fieldCls} text-[#38bdf8]`}>
-                  {specOptions.map((sp) => (
-                    <option key={sp} value={sp} className="bg-[#161920] text-slate-100">
-                      {sp}
-                    </option>
-                  ))}
+                  {specOptions}
                 </select>
               </label>
               <label className="flex flex-col gap-1">
@@ -603,7 +611,7 @@ export const TopNavigation: React.FC = () => {
             />
           </div>
 
-          {/* Selector de Spec Oficial (RCI1, CS150, CS300, SS150) */}
+          {/* Selector de spec integrada */}
           <div className="flex flex-col bg-[#161920] border border-[#343b48] rounded px-1.5 py-0.5">
             <span className="text-[7px] uppercase text-slate-400 font-bold leading-none mb-0.5">
               Spec
@@ -614,11 +622,7 @@ export const TopNavigation: React.FC = () => {
               className="bg-transparent text-[11px] font-mono font-bold text-[#38bdf8] outline-none cursor-pointer leading-tight"
               title="Elegir la spec"
             >
-              {specOptions.map((sp) => (
-                <option key={sp} value={sp} className="bg-[#161920] text-slate-100">
-                  {sp}
-                </option>
-              ))}
+              {specOptions}
             </select>
           </div>
 
