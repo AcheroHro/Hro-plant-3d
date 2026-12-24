@@ -117,3 +117,75 @@ describe.each([2, 4])('Medidas de centro a centro, caño de %s"', (nd) => {
     near(tip(), v(1000, 1500, 700));
   });
 });
+
+describe.each([2, 4])('Bridas, válvulas y reducciones se descuentan, caño de %s"', (nd) => {
+  beforeEach(async () => {
+    usePipingStore.setState({ specReader: await loadSpec('CS150'), specCode: 'CS150', turnAngleDeg: null });
+    S().loadGraphState(null);
+    usePipingStore.setState({ nominalDiameter: nd });
+    trace(X, 1000);
+  });
+  const errors = () => validateModel(S().graph).filter((i) => i.severity === 'error');
+  const gap = () => Math.max(...[...S().graph.joints.values()].map((j) => S().graph.ports.get(j.portAId)!.position.distanceTo(S().graph.ports.get(j.portBId)!.position)));
+
+  it('brida: la cara queda en la medida, y el tramo siguiente se cuenta desde esa cara', () => {
+    S().insertFitting('FLANGE');
+    const [flange] = of('FLANGE');
+    near(flange.ports[1].position, v(1000, 0, 0));
+    const own = flange.ports[0].position.distanceTo(flange.ports[1].position);
+    expect(own).toBeGreaterThan(1);
+    expect(len(of('PIPE')[0])).toBeCloseTo(1000 - own, 2);
+    expect(centerToCenterLength(S().graph, of('PIPE')[0])).toBeCloseTo(1000, 2);
+    trace(X, 1000);
+    expect(of('FLANGE')).toHaveLength(2);
+    near(tip(), v(2000, 0, 0));
+    expect(errors()).toEqual([]);
+  });
+
+  it('par de bridas y brida ciega: la primera cara queda en la medida', () => {
+    S().insertFitting('FLANGE', { pair: true });
+    near(of('FLANGE')[0].ports[1].position, v(1000, 0, 0));
+    S().undo();
+    S().insertFitting('FLANGE', { blind: true });
+    const mate = of('FLANGE').find((f) => f.ports.length === 2)!;
+    near(mate.ports[1].position, v(1000, 0, 0));
+    expect(errors()).toEqual([]);
+  });
+
+  it('válvula: su centro queda en la medida y desde ahí se cuenta lo que sigue', () => {
+    S().insertFitting('VALVE');
+    near(fittingCenter(of('VALVE')[0])!, v(1000, 0, 0));
+    expect(centerToCenterLength(S().graph, of('PIPE')[0])).toBeCloseTo(1000, 2);
+    trace(X, 800);
+    near(tip(), v(1800, 0, 0));
+    trace(Y, 500);
+    near(fittingCenter(of('ELBOW')[0])!, v(1800, 0, 0));
+    near(tip(), v(1800, 500, 0));
+    expect(gap()).toBeLessThan(5);
+    expect(errors()).toEqual([]);
+  });
+
+  // CS150 no reduce de 2" para abajo: ahí se prueba la ampliación
+  it.each([false, true])('reducción (excéntrica: %s): entra completa en la medida', (eccentric) => {
+    S().insertFitting('REDUCER', { targetNd: 3, eccentric });
+    const [red] = of('REDUCER');
+    expect(red.ports[1].position.x).toBeCloseTo(1000, 2);
+    expect(len(of('PIPE')[0])).toBeLessThan(1000);
+    trace(X, 500);
+    expect(tip().x).toBeCloseTo(1500, 2);
+    expect(errors()).toEqual([]);
+  });
+
+  it('se deshace de un paso, y en un caño muy corto la pieza se agrega sin romperlo', () => {
+    S().insertFitting('VALVE');
+    S().undo();
+    expect(of('PIPE').map(len)).toEqual([1000]);
+    S().loadGraphState(null);
+    usePipingStore.setState({ nominalDiameter: nd });
+    trace(X, 40);
+    S().insertFitting('VALVE');
+    expect(S().statusMessage).toContain('muy corto');
+    expect(len(of('PIPE')[0])).toBeCloseTo(40, 3);
+    expect(of('VALVE')).toHaveLength(1);
+  });
+});

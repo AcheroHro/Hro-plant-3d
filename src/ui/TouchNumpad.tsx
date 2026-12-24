@@ -187,7 +187,7 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
           placeholder="1000"
           aria-label="Largo del tramo en milímetros, de centro a centro"
         />
-        <span className="text-[10px] leading-tight font-mono font-bold text-slate-400 shrink-0" title="De centro a centro: al caño se le descuentan los accesorios">
+        <span className="text-[10px] leading-tight font-mono font-bold text-slate-400 shrink-0" title="De centro a centro, o a la cara de la brida: al caño se le descuentan las piezas">
           mm
           <br />a eje
         </span>
