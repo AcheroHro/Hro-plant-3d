@@ -3,7 +3,7 @@ import { listFixtures, loadSpec, readFixtureText } from '../../../__tests__/fixt
 import { PcfImporter } from '../../importers/PcfImporter';
 import { computeSpools } from '../../spools/spoolEngine';
 import { buildIsoSheets, planIsoSheets } from '../isoSheet';
-import { flowTables, TableSpec } from '../isoTableSheet';
+import { flowTables, ISO_TABLES, TableSpec } from '../isoTableSheet';
 import type { PaperSize, Sheet } from '../sheet';
 
 const load = async (f: string) => PcfImporter.importFromPcf(readFixtureText('pcf/acido', f), await loadSpec('AES-CS150-A53')).graph;
@@ -56,8 +56,41 @@ describe('Tablas del isométrico en hoja aparte', () => {
     expect(planIsoSheets(g, { separateTables: true }).names).toEqual(plain.flatMap((x) => [`${x} A`, `${x} B`]));
   });
 
+  it('las tablas que se sacan no salen, y sin materiales ni válvulas no quedan recuadros sin explicar', async () => {
+    const g = await load('L01.pcf');
+    const only = (...keep: string[]) => ISO_TABLES.map((t) => t.id).filter((id) => !keep.includes(id));
+    const heads = (s: Sheet) => texts(s).filter((t) => /^(LISTA DE|VÁLVULAS \(|TABLA DE|SOLDADURAS|RESUMEN DE|DATOS DEL)/.test(t));
+    // Hasta 27 ítems: 90 y 91 son cotas
+    const boxes = (s: Sheet) => texts(s).filter((t) => /^[1-9]\d?$/.test(t) && Number(t) <= 27);
+    for (const separateTables of [false, true]) {
+      const cuts = buildIsoSheets(g, { splitLine: false, separateTables, hiddenTables: only('cuts') });
+      expect(new Set(cuts.flatMap(heads))).toEqual(new Set(['LISTA DE CORTES']));
+      const none = buildIsoSheets(g, { separateTables, hiddenTables: only() });
+      expect(none.map((s) => s.name)).toEqual(planIsoSheets(g).names);
+      expect(none.flatMap(heads)).toEqual([]);
+      expect(none.flatMap(texts).some((t) => /TABLAS EN|^Envolvente/.test(t))).toBe(false);
+    }
+    expect(boxes(buildIsoSheets(g, { hiddenTables: only() })[0])).toEqual([]);
+    expect(boxes(buildIsoSheets(g, { separateTables: true, hiddenTables: only('valves') })[0]).length).toBeGreaterThan(0);
+  });
+
+  it('las soldaduras de la línea van al costado, remiten a los spools o van en la B, pero no faltan sin aviso', async () => {
+    for (const f of listFixtures('pcf/acido', '.pcf')) {
+      const g = await load(f);
+      for (const paper of ['A4', 'A3'] as PaperSize[]) {
+        for (const spoolIds of [undefined, []]) {
+          const line = buildIsoSheets(g, { paper, spoolIds }).filter((s) => s.name.startsWith('Línea'));
+          const t = line.flatMap(texts);
+          const listed = t.includes('SOLDADURAS') || t.some((x) => x.startsWith('Soldaduras: ver'));
+          expect(listed || !computeSpools(g).welds.length, `${f} ${paper}`).toBe(true);
+          if (spoolIds) expect(t.some((x) => x.startsWith('Soldaduras: ver'))).toBe(false);
+        }
+      }
+    }
+  }, 60000);
+
   it('una tabla larga sigue en la columna de al lado y después en otra hoja, sin perder filas', () => {
-    const t = (n: number): TableSpec => ({ title: 'T', cols: [], across: 1, rows: Array.from({ length: n }, () => ['']) });
+    const t = (n: number): TableSpec => ({ id: 'cuts', title: 'T', cols: [], across: 1, rows: Array.from({ length: n }, () => ['']) });
     const pieces = flowTables([t(5), t(130)], 2, 200);
     expect(Math.max(...pieces.map((p) => p.page))).toBeGreaterThan(0);
     const long = pieces.filter((p) => p.table === 1);

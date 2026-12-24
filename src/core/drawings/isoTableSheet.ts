@@ -13,6 +13,17 @@ import type { SheetBuilder } from './sheetBuilder';
  * completas en una hoja aparte (3A el dibujo, 3B las tablas). Nunca se corta una lista.
  */
 
+/** Tablas que se pueden incluir o no en los isométricos, en el orden en que salen */
+export const ISO_TABLES = [
+  { id: 'materials', label: 'Materiales' },
+  { id: 'cuts', label: 'Cortes' },
+  { id: 'valves', label: 'Válvulas' },
+  { id: 'supports', label: 'Soportes' },
+  { id: 'welds', label: 'Soldaduras' },
+  { id: 'spools', label: 'Datos de spools' }
+] as const;
+export type IsoTableId = (typeof ISO_TABLES)[number]['id'];
+
 /** Lo que listan las tablas de una hoja */
 export interface SheetData {
   main: Component[];
@@ -72,6 +83,7 @@ export function collectSheetData(
 }
 
 export interface TableSpec {
+  id: IsoTableId;
   title: string;
   /** Columnas de una fila; con `across` se repiten lado a lado */
   cols: Col[];
@@ -99,14 +111,15 @@ export function spoolFacts(spool: Spool, weight?: GroupWeight): [string, string]
 }
 
 /**
- * Tablas de una hoja para una columna de ese ancho. En la hoja de tablas (`separate`) van también las
- * soldaduras de la línea y los datos del spool.
+ * Tablas de una hoja para una columna de ese ancho, sin las de `hidden`. En la hoja de tablas (`separate`)
+ * los datos del spool van como una tabla más.
  */
-export function sheetTables(d: SheetData, spool: Spool | null, width: number, small: boolean, separate: boolean, weight?: GroupWeight): TableSpec[] {
+export function sheetTables(d: SheetData, spool: Spool | null, width: number, small: boolean, separate: boolean, hidden: IsoTableId[] = [], weight?: GroupWeight): TableSpec[] {
   const schW = small ? 14 : 17;
   const spoolW = Math.min(34, Math.max(19, ...d.cuts.map((c) => textWidth(d.spoolName(c.componentId), 2.35) + 3)));
   const out: TableSpec[] = [
     {
+      id: 'materials',
       title: 'LISTA DE MATERIALES',
       across: 1,
       cols: [
@@ -119,6 +132,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
       rows: d.bom.map((r) => [String(r.item), r.qty, r.nd, r.schClass, r.description])
     },
     {
+      id: 'cuts',
       title: 'LISTA DE CORTES',
       across: 1,
       cols: [
@@ -137,6 +151,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
       ])
     },
     {
+      id: 'valves',
       title: VALVE_TITLE,
       across: 1,
       cols: [
@@ -149,6 +164,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
       rows: d.valves.map((v) => [String(d.itemOf.get(v.componentId) ?? ''), String(v.qty), v.nd, v.length, v.description])
     },
     {
+      id: 'supports',
       title: 'TABLA DE SOPORTES',
       across: 1,
       cols: [
@@ -171,7 +187,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
       })
     }
   ];
-  if (spool || separate) {
+  {
     const withSpool = !spool;
     const min = withSpool ? 92 : 46;
     const across = Math.max(1, Math.min(Math.floor(width / min), small ? 2 : 3, Math.ceil(d.welds.length / 6)));
@@ -179,6 +195,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
     const nameW = withSpool ? Math.min(38, Math.max(19, ...d.welds.map((x) => textWidth(x.spoolIds.join(' + '), 2.35) + 3))) : 0;
     const short = (x: SpoolWeld) => [...new Set(x.spoolIds.map((id) => id.replace(/^.*-(SP\d+)$/, '$1')))].join(' + ');
     out.push({
+      id: 'welds',
       title: spool ? `SOLDADURAS (${spool.weldInches} pulg-diám taller)` : 'SOLDADURAS',
       across,
       cols: [
@@ -193,6 +210,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
   }
   if (!spool) {
     out.push({
+      id: 'spools',
       title: 'RESUMEN DE SPOOLS',
       across: 1,
       cols: [
@@ -205,6 +223,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
     });
   } else if (separate) {
     out.push({
+      id: 'spools',
       title: 'DATOS DEL SPOOL',
       across: 1,
       cols: [
@@ -214,8 +233,8 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
       rows: spoolFacts(spool, weight)
     });
   }
-  // La de materiales va siempre, aunque la hoja no tenga piezas
-  return out.filter((t, i) => i === 0 || t.rows.length > 0);
+  // La de materiales va aunque la hoja no tenga piezas
+  return out.filter((t) => !hidden.includes(t.id) && (t.id === 'materials' || t.rows.length > 0));
 }
 
 /** Dibuja las filas `from`..`to` de una tabla; con varias columnas se lee de arriba abajo y después al costado */

@@ -11,7 +11,7 @@ import { buildLayout, straightRuns } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, instrumentBubble, midPoint, SkewLegLabel, symSize } from './isoSymbols';
 import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
 import { titleBlock, titleStrip } from './isoTables';
-import { collectSheetData, drawSpec, flowTables, SheetData, sheetTables, specHeight, SPOOL_LINES_H, spoolFacts, TABLE_COLUMNS, TABLE_GAP } from './isoTableSheet';
+import { collectSheetData, drawSpec, flowTables, IsoTableId, SheetData, sheetTables, specHeight, SPOOL_LINES_H, spoolFacts, TABLE_COLUMNS, TABLE_GAP, TableSpec } from './isoTableSheet';
 import { add, len, mul, norm, sub } from './paperGeometry';
 import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet } from './sheet';
 import { drawQr, spoolUrl } from './qrSymbol';
@@ -47,6 +47,8 @@ export interface IsoSheetOptions {
   splitLine?: boolean;
   /** Tablas siempre en hoja aparte; por defecto, solo cuando no entran completas al lado del dibujo */
   separateTables?: boolean;
+  /** Tablas que no van en los planos; por defecto van todas */
+  hiddenTables?: IsoTableId[];
   /** Números de línea a dibujar; por defecto todos */
   lines?: string[];
   /** Spools a dibujar; por defecto todos. [] = ninguno */
@@ -248,7 +250,7 @@ export function planIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {})
   const pages: { scope: number; page: number }[] = [];
   const plans = scopes.map((scope, k) => {
     const data = collectSheetData(graph, res, model.supports, scope);
-    const tablePages = options.separateTables || !tablesFit(data, scope, options) ? tableLayout(data, scope, options).pages : 0;
+    const tablePages = options.separateTables || !sideTables(data, scope, options).fit ? tableLayout(data, scope, options).pages : 0;
     for (let page = 0; page <= tablePages; page++) pages.push({ scope: k, page });
     return { data, tablePages };
   });
@@ -281,10 +283,13 @@ const qrSide = (scope: Scope, o: IsoSheetOptions) => (scope.spool && o.qrOrigin 
 const stripHeight = (o: IsoSheetOptions) => (o.paper === 'A4' ? 22 : 27);
 
 const ALLOWANCE_NOTE = '* Corte con sobrelargo para soldadura de ajuste en campo (FFW).';
-const drawingNotes = (data: SheetData) => [
+const shows = (o: IsoSheetOptions, id: IsoTableId) => !o.hiddenTables?.includes(id);
+/** El asterisco está en la lista de cortes: sin ella, la nota no se refiere a nada */
+const allowanceNote = (data: SheetData, o: IsoSheetOptions) => (shows(o, 'cuts') && data.cuts.some((c) => c.allowanceMm) ? [ALLOWANCE_NOTE] : []);
+const drawingNotes = (data: SheetData, o: IsoSheetOptions) => [
   'Cotas en mm a centro de accesorio y válvula, cara de brida, final de reducción y soporte.',
   'Isometría sin escala (N.T.S.): no medir sobre el plano.',
-  ...(data.cuts.some((c) => c.allowanceMm) ? [ALLOWANCE_NOTE] : [])
+  ...allowanceNote(data, o)
 ];
 
 /** Hasta dónde pueden bajar las tablas de la columna: las notas (y el QR) nunca se tapan */
@@ -293,13 +298,22 @@ const columnFloor = (scope: Scope, o: IsoSheetOptions, notes: number) => {
   return MARGIN + titleHeight(o) + 1.8 + notes * 3 + 2 + (qr ? qr + 3 : 0);
 };
 
-/** ¿Entran todas las tablas, completas, al lado del dibujo? */
-function tablesFit(data: SheetData, scope: Scope, o: IsoSheetOptions): boolean {
+const WELDS_NOTE = 'Soldaduras: ver el plano de cada spool.';
+
+/** Tablas al lado del dibujo, y si entran completas */
+function sideTables(data: SheetData, scope: Scope, o: IsoSheetOptions): { tables: TableSpec[]; fit: boolean; notes: string[] } {
   // La nota de revisión depende del dibujo: se le guarda el renglón
-  const notes = drawingNotes(data).length + (o.baseline && o.showRevisionClouds !== false ? 1 : 0);
-  const tables = sheetTables(data, scope.spool, rightWidth(o), o.paper === 'A4', false);
-  const used = tables.reduce((n, t) => n + specHeight(t) + TABLE_GAP, -TABLE_GAP) + (scope.spool ? SPOOL_LINES_H : 0);
-  return PAPER[o.paper ?? 'A3'].height - MARGIN - used >= columnFloor(scope, o, notes);
+  const notes = drawingNotes(data, o).length + (o.baseline && o.showRevisionClouds !== false ? 1 : 0);
+  const fits = (list: TableSpec[], extraNotes: number) => {
+    const used = list.reduce((n, t) => n + specHeight(t) + TABLE_GAP, -TABLE_GAP) + (scope.spool && shows(o, 'spools') ? SPOOL_LINES_H : 0);
+    return PAPER[o.paper ?? 'A3'].height - MARGIN - used >= columnFloor(scope, o, notes + extraNotes);
+  };
+  const tables = sheetTables(data, scope.spool, rightWidth(o), o.paper === 'A4', false, o.hiddenTables);
+  if (fits(tables, 0)) return { tables, fit: true, notes: [] };
+  // Las soldaduras de la línea están también en los planos de spool: si salen, no hace falta otra hoja solo por ellas
+  const rest = tables.filter((t) => t.id !== 'welds');
+  if (!scope.spool && !o.spoolIds && rest.length && rest.length < tables.length && fits(rest, 1)) return { tables: rest, fit: true, notes: [WELDS_NOTE] };
+  return { tables, fit: false, notes: [] };
 }
 
 function tableLayout(data: SheetData, scope: Scope, o: IsoSheetOptions, weight?: GroupWeight) {
@@ -307,9 +321,9 @@ function tableLayout(data: SheetData, scope: Scope, o: IsoSheetOptions, weight?:
   const columns = TABLE_COLUMNS[o.paper ?? 'A3'];
   const gap = 3;
   const width = (paper.width - 2 * MARGIN - gap * (columns - 1)) / columns;
-  const tables = sheetTables(data, scope.spool, width, o.paper === 'A4', true, weight);
+  const tables = sheetTables(data, scope.spool, width, o.paper === 'A4', true, o.hiddenTables, weight);
   const pieces = flowTables(tables, columns, paper.height - 2 * MARGIN - stripHeight(o) - 2);
-  return { tables, pieces, width, gap, pages: pieces[pieces.length - 1].page + 1 };
+  return { tables, pieces, width, gap, pages: pieces.length ? pieces[pieces.length - 1].page + 1 : 0 };
 }
 
 const drawFrame = (b: SheetBuilder, W: number, H: number) => {
@@ -343,7 +357,7 @@ function buildTableSheet(graph: PipingGraph, model: ModelData, scope: Scope, dat
   drawFrame(b, W, H);
   const { tables, pieces, width, gap } = tableLayout(data, scope, options, scope.spool ? model.weights().spools.get(scope.spool.id) : undefined);
   for (const p of pieces) if (p.page === page) drawSpec(b, MARGIN + p.col * (width + gap), H - MARGIN - p.top, width, tables[p.table], p.from, p.to);
-  drawStrip(b, graph, scope, data, options, `DIBUJO EN HOJA ${drawing}`, data.cuts.some((c) => c.allowanceMm) ? [ALLOWANCE_NOTE] : []);
+  drawStrip(b, graph, scope, data, options, `DIBUJO EN HOJA ${drawing}`, allowanceNote(data, options));
   return { name: scope.name, width: W, height: H, prims: b.prims, theme: options.theme ?? 'plant3d' };
 }
 
@@ -398,7 +412,10 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, data: Sh
   const iso = makeIso(north);
   const W = paper.width;
   const H = paper.height;
-  const apart = tableSheets.length > 0;
+  const side = tableSheets.length ? null : sideTables(data, scope, options);
+  const spoolLines = !!spool && shows(options, 'spools');
+  // Sin tablas al costado (están en otra hoja o no se pidieron) el dibujo ocupa todo el ancho
+  const apart = tableSheets.length > 0 || (!side?.tables.length && !spoolLines);
   const rightW = apart ? 0 : rightWidth(options);
   const area: DrawArea = { x0: MARGIN + 3, y0: MARGIN + 3 + (apart ? stripHeight(options) : 0), x1: W - MARGIN - rightW - 3, y1: H - MARGIN - 3 };
   const b = new SheetBuilder(W, H, area);
@@ -502,17 +519,21 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, data: Sh
 
   // Recuadros [N] de la lista de materiales y hexágonos <N-01> de corte
   const cutOf = new Map(cuts.map((c) => [c.componentId, c]));
+  // Un recuadro con número necesita una tabla que lo explique: la de materiales o la de válvulas
+  const valveItems = new Set(data.valves.map((v) => itemOf.get(v.componentId)));
+  const shownItem = (item?: number) => (item !== undefined && (shows(options, 'materials') || (shows(options, 'valves') && valveItems.has(item))) ? item : undefined);
   for (const c of main) {
     const mid = midPoint(c);
-    const item = itemOf.get(c.id);
+    const item = shownItem(itemOf.get(c.id));
     const flat = reducerShape(graph, c)?.flat;
     if (c.type === 'INSTRUMENT' && c.ports.length && item !== undefined) {
       const { at, r } = instrumentBubble(c, P);
       itemBoxCallout(b, at, String(item), 'TEXT', '', r);
     } else if (mid && c.type !== 'PIPE' && item !== undefined) itemBoxCallout(b, P(mid), String(item), 'TEXT', flat ? flatSideLabel(flat) : '');
+    else if (mid && flat) placeLabel(b, P(mid), flatSideLabel(flat), 1.8, 'TEXT', true, 3.2);
   }
   for (const { mark, tip } of supportTips) {
-    const item = supportItemOf.get(mark.id);
+    const item = shownItem(supportItemOf.get(mark.id));
     if (item !== undefined) itemBoxCallout(b, tip, String(item), 'SUPPORT');
     if (mark.tag) placeLabel(b, tip, mark.tag, 1.8, 'SUPPORT', true, 3.2);
   }
@@ -534,22 +555,24 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, data: Sh
   const revDrawn = revClusters.length ? drawRevisionClouds(b, graph, revClusters, P, revCode) : 0;
 
   const notes = [
-    ...drawingNotes(data),
+    ...drawingNotes(data, options),
+    ...(side?.notes ?? []),
     ...(revDrawn ? [`Rev. ${revCode}: ${revDrawn} zona${revDrawn === 1 ? '' : 's'} con cambios vs. línea base.`] : [])
   ];
   const done = (): Sheet => ({ name: scope.name, width: W, height: H, prims: b.prims, theme });
   if (apart) {
     const last = tableSheets[tableSheets.length - 1];
-    const where = tableSheets.length > 1 ? `HOJAS ${tableSheets.slice(0, -1).join(', ')} Y ${last}` : `HOJA ${last}`;
-    drawStrip(b, graph, scope, data, options, `TABLAS EN ${where}`, notes);
+    const where = tableSheets.length > 1 ? `TABLAS EN HOJAS ${tableSheets.slice(0, -1).join(', ')} Y ${last}` : last ? `TABLAS EN HOJA ${last}` : 'NOTAS';
+    drawStrip(b, graph, scope, data, options, where, notes);
     return done();
   }
 
   // Columna derecha: tablas Plant 3D (materiales con SCH/CL, cortes, válvulas, soportes, soldaduras o spools) y rótulo
   const tx = W - MARGIN - rightW;
   let y = H - MARGIN + TABLE_GAP;
-  for (const t of sheetTables(data, spool, rightW, options.paper === 'A4', false)) y = drawSpec(b, tx, y - TABLE_GAP, rightW, t);
-  if (spool) {
+  for (const t of side?.tables ?? []) y = drawSpec(b, tx, y - TABLE_GAP, rightW, t);
+  y = Math.min(y, H - MARGIN);
+  if (spool && spoolLines) {
     const [envelope, pipe, weight, cg] = spoolFacts(spool, model.weights().spools.get(spool.id)).map(([, value]) => value);
     const lines = [`Envolvente ${envelope} · Caño ${pipe}`, `Peso ${weight}${cg === '—' ? '' : ` · CG ${cg}`}`];
     lines.forEach((t, i) => b.text([tx + 2, y - 3.6 - i * 3], fitText(t, 1.9, rightW - 4), 1.9, 'TABLE_TEXT'));

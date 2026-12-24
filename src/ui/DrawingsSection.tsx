@@ -3,6 +3,7 @@ import { usePipingStore } from '../store/usePipingStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { IsoNorth, IsoSheetOptions, IsoSheetSet, piecesByLine, planIsoSheets } from '../core/drawings/isoSheet';
+import { ISO_TABLES, IsoTableId } from '../core/drawings/isoTableSheet';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
 import { sheetsToDxf } from '../core/drawings/dxfWriter';
 import { IsoTheme, PaperSize, Sheet } from '../core/drawings/sheet';
@@ -21,10 +22,12 @@ export interface Saved {
   north: IsoNorth;
   /** Tablas del isométrico siempre en hoja aparte */
   separateTables: boolean;
+  /** Tablas que no van en el isométrico */
+  hiddenTables: IsoTableId[];
 }
 
 export function loadSaved(): Saved {
-  const defaults: Saved = { project: '', revision: '0', drawnBy: '', paper: 'A3', theme: 'plant3d', north: 'NE', separateTables: false };
+  const defaults: Saved = { project: '', revision: '0', drawnBy: '', paper: 'A3', theme: 'plant3d', north: 'NE', separateTables: false, hiddenTables: [] };
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) return { ...defaults, ...JSON.parse(raw) };
@@ -341,6 +344,7 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
             <input
               type="checkbox"
               checked={saved.separateTables}
+              disabled={saved.hiddenTables.length === ISO_TABLES.length}
               onChange={(e) => setSaved({ ...saved, separateTables: e.target.checked })}
               className="accent-[#0696d7]"
             />
@@ -366,6 +370,23 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
             {baseline ? 'Actualizar base' : 'Fijar base actual'}
           </button>
         </div>
+
+        <fieldset className="mb-3">
+          <legend className="text-[9px] uppercase font-bold text-slate-400 mb-1">Tablas a incluir</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-slate-300">
+            {ISO_TABLES.map(({ id, label }) => (
+              <label key={id} className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={!saved.hiddenTables.includes(id)}
+                  onChange={(e) => setSaved({ ...saved, hiddenTables: e.target.checked ? saved.hiddenTables.filter((t) => t !== id) : [...saved.hiddenTables, id] })}
+                  className="accent-[#0696d7]"
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
 
         <SheetPreview key={oneLine} names={set.names} sheet={set.sheet} onPdf={download} onDxf={downloadDxf} extra={extra} />
 
