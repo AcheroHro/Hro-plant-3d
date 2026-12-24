@@ -483,7 +483,7 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
   const tbH = options.paper === 'A4' ? 44 : 50;
   const notesY = MARGIN + tbH + 1.8;
   const notes = [
-    'Cotas en mm a centro de accesorio, cara de brida y soporte.',
+    'Cotas en mm a centro de accesorio y válvula, cara de brida, final de reducción y soporte.',
     'Isometría sin escala (N.T.S.): no medir sobre el plano.',
     ...(cuts.some((c) => c.allowanceMm) ? ['* Corte con sobrelargo para soldadura de ajuste en campo (FFW).'] : []),
     ...(revDrawn ? [`Rev. ${revCode}: ${revDrawn} zona${revDrawn === 1 ? '' : 's'} con cambios vs. línea base.`] : [])

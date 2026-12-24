@@ -52,8 +52,10 @@ describe('Reducciones excéntricas en el isométrico', () => {
     const [sheet] = buildIsoSheets(g, { spoolIds: [] });
     const t = texts(sheet);
     expect(t.filter((x) => x === label)).toHaveLength(3);
-    // Largo de la pieza y no la diagonal entre bocas, y una sola cota total
-    expect(t.filter((x) => x === String(Math.round(L)))).toHaveLength(3);
+    // Se acota al final de cada pieza (la primera entra en la medida del caño), sobre el eje y no en
+    // diagonal entre bocas, y con una sola cota total
+    expect(t.filter((x) => x === String(Math.round(L)))).toHaveLength(2);
+    expect(t).toContain(String(Math.round(1000 + L)));
     expect(t).toContain(String(Math.round(1800 + 3 * L)));
     const n = countOverlaps(sheet, 148);
     expect([n.onText, n.onPipe, n.onDim]).toEqual([0, 0, 0]);
