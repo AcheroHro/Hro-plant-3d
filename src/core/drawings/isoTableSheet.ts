@@ -5,7 +5,7 @@ import { supportFrame } from '../graph/supportFrame';
 import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
 import type { Component, SupportMark } from '../../types/piping';
 import { BomRow, buildBom, Col, fmtNd, ROW, table, VALVE_TITLE, ValveRow, valveRows } from './isoTables';
-import { PaperSize, textWidth } from './sheet';
+import { PAPER, PaperSize, textWidth } from './sheet';
 import type { SheetBuilder } from './sheetBuilder';
 
 /**
@@ -83,7 +83,7 @@ export function collectSheetData(
 }
 
 export interface TableSpec {
-  id: IsoTableId;
+  id: string;
   title: string;
   /** Columnas de una fila; con `across` se repiten lado a lado */
   cols: Col[];
@@ -234,7 +234,7 @@ export function sheetTables(d: SheetData, spool: Spool | null, width: number, sm
     });
   }
   // La de materiales va aunque la hoja no tenga piezas
-  return out.filter((t) => !hidden.includes(t.id) && (t.id === 'materials' || t.rows.length > 0));
+  return out.filter((t) => !(hidden as string[]).includes(t.id) && (t.id === 'materials' || t.rows.length > 0));
 }
 
 /** Dibuja las filas `from`..`to` de una tabla; con varias columnas se lee de arriba abajo y después al costado */
@@ -285,3 +285,23 @@ export function flowTables(tables: TableSpec[], columns: number, colHeight: numb
 
 /** Columnas de tablas por hoja */
 export const TABLE_COLUMNS: Record<PaperSize, number> = { A4: 2, A3: 2, A2: 3, A1: 4 };
+
+/** Reparte tablas en hojas enteras de ese papel, dejando abajo la franja del rótulo */
+export function tablePages(make: (width: number) => TableSpec[], size: PaperSize, margin: number, strip: number) {
+  const paper = PAPER[size];
+  const columns = TABLE_COLUMNS[size];
+  const gap = 3;
+  const width = (paper.width - 2 * margin - gap * (columns - 1)) / columns;
+  const tables = make(width);
+  const pieces = flowTables(tables, columns, paper.height - 2 * margin - strip - 2);
+  const draw = (b: SheetBuilder, page: number) => {
+    for (const p of pieces) if (p.page === page) drawSpec(b, margin + p.col * (width + gap), paper.height - margin - p.top, width, tables[p.table], p.from, p.to);
+  };
+  return { pages: pieces.length ? pieces[pieces.length - 1].page + 1 : 0, draw };
+}
+
+/** «HOJA 1B», «HOJAS 1B, 1C Y 1D» */
+export function sheetList(labels: string[]): string {
+  const last = labels[labels.length - 1];
+  return labels.length > 1 ? `HOJAS ${labels.slice(0, -1).join(', ')} Y ${last}` : `HOJA ${last}`;
+}

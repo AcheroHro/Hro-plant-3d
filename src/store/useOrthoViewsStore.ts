@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { OrthoDocKind, OrthoPipeStyle, OrthoView } from '../core/drawings/orthoSheet';
+import type { OrthoDocKind, OrthoPipeStyle, OrthoTableId, OrthoView } from '../core/drawings/orthoSheet';
 import type { ClipBox } from '../core/drawings/orthoSolids';
 import type { PaperSize } from '../core/drawings/sheet';
 import { getActiveProjectId, getProject, updateProject } from '../persistence/indexedDbStorage';
@@ -17,7 +17,9 @@ export interface SavedOrthoView {
   docKind?: OrthoDocKind;
   paper?: PaperSize;
   showGrid?: boolean;
+  /** Vistas guardadas antes de poder elegir las tablas */
   showBom?: boolean;
+  hiddenTables?: OrthoTableId[];
   detailZoom?: number;
   drawingNumber?: string;
   createdAt: number;

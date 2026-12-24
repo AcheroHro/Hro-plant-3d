@@ -7,7 +7,8 @@ import type { ComponentType, SupportKind, SupportMark } from '../../types/piping
 import { drawDimLine } from './isoDimensions';
 import { lineTags } from './orthoLabels';
 import { dimPoints } from './dimPoints';
-import { buildBom, fmtNd, table, VALVE_TITLE, valveRows } from './isoTables';
+import { buildBom, fmtNd, titleRows, VALVE_TITLE, valveRows } from './isoTables';
+import { drawSpec, sheetList, specHeight, TABLE_GAP, tablePages, TableSpec } from './isoTableSheet';
 import { Body, ClipBox, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
 import { Obb, add, obb, obbOverlap } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
@@ -65,6 +66,10 @@ export interface OrthoOptions {
   showKeyPlan?: boolean;
   /** Incluir tabla resumida MATERIALES (BOM) en la columna derecha */
   showBom?: boolean;
+  /** Tablas siempre en hoja aparte; por defecto, solo cuando no entran completas al lado del dibujo */
+  separateTables?: boolean;
+  /** Tablas que no van en la lámina; por defecto van todas, y materiales solo con `showBom` */
+  hiddenTables?: OrthoTableId[];
   /** Región de detalle ampliado para docKind = 'detail' (si falta se calcula automáticamente) */
   detailBox?: ClipBox | null;
   /** Vista base del detalle ampliado (por defecto 'PLANTA') */
@@ -72,6 +77,17 @@ export interface OrthoOptions {
   /** Factor de ampliación sugerido para la ventana DETALLE D1 (por defecto 2.5) */
   detailZoom?: number;
 }
+
+/** Tablas que se pueden incluir o no en las láminas 2D, en el orden en que salen */
+export const ORTHO_TABLES = [
+  { id: 'lines', label: 'Líneas' },
+  { id: 'equipment', label: 'Equipos' },
+  { id: 'structures', label: 'Estructuras' },
+  { id: 'supports', label: 'Soportes' },
+  { id: 'valves', label: 'Válvulas' },
+  { id: 'materials', label: 'Materiales' }
+] as const;
+export type OrthoTableId = (typeof ORTHO_TABLES)[number]['id'];
 
 const MARGIN = 9;
 const ALL: OrthoView[] = ['ALZADO', 'PERFIL', 'PLANTA'];
@@ -258,20 +274,82 @@ export function buildOrthoSheets(graph: PipingGraph, options: OrthoOptions = {})
       options.box ??
       computeAutoDetailBox(graph, options.equipment, options.structures, options.ids);
     const detailView = detailBox ? collectWithBox(graph, baseViewType, options, detailBox) : null;
-    const sheet = buildDetailSheet(graph, baseView, detailView && detailView.bodies.length ? detailView : null, detailBox, options);
-    for (const p of sheet.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = '1 / 1';
-    return [sheet];
+    const detail = detailView && detailView.bodies.length ? detailView : null;
+    return assemble(graph, options, [
+      { views: detail ? [baseView, detail] : [baseView], isoQuad: false, draw: (place) => buildDetailSheet(graph, baseView, detail, detailBox, options, place) }
+    ]);
   }
 
   const wanted = defaultViewsFor(options);
   const views = wanted.map((v) => collect(graph, v, options)).filter((v) => v.bodies.length);
   if (!views.length) return [];
   const groups = options.separate ? views.map((v) => [v]) : [views];
-  const sheets = groups.map((g) => buildSheet(graph, g, views, options));
-  sheets.forEach((s, i) => {
-    for (const p of s.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = `${i + 1} / ${sheets.length}`;
+  return assemble(
+    graph,
+    options,
+    groups.map((g) => ({ views: g, isoQuad: hasIsoQuad(g, options), draw: (place) => buildSheet(graph, g, views, options, place) }))
+  );
+}
+
+const hasIsoQuad = (views: View[], o: OrthoOptions) => ALL.every((v) => views.some((x) => x.view === v)) && (o.showIsoViewport ?? true);
+
+/** Dónde van las tablas de una lámina */
+interface TablePlace {
+  /** Al lado del dibujo; null = el dibujo ocupa todo el ancho */
+  side: TableSpec[] | null;
+  /** Miniatura de ubicación 3D */
+  key: boolean;
+  /** Encabezado de la franja de abajo, sin columna: dónde están las tablas */
+  where: string;
+}
+
+interface SheetPlan {
+  views: View[];
+  isoQuad: boolean;
+  draw: (place: TablePlace) => { sheet: Sheet; title: string };
+}
+
+/** Dibuja las láminas y, para las que no tienen lugar, sus tablas completas en hojas B, C… */
+function assemble(graph: PipingGraph, o: OrthoOptions, plans: SheetPlan[]): Sheet[] {
+  const size = o.paper ?? 'A3';
+  const small = size === 'A4';
+  const letter = (n: number) => String.fromCharCode(65 + n);
+  const placed = plans.map((p) => {
+    const make = (width: number) => orthoTables(graph, p.views, o, width, small);
+    const wantsKey = !p.isoQuad && (o.showKeyPlan ?? true);
+    const side = make(orthoColumnWidth(size));
+    // Antes de mandar las tablas a otra hoja se les da el lugar de la miniatura
+    const key = wantsKey && sideFits(side, p.views, o, true);
+    const fit = !o.separateTables && side.length > 0 && (key || sideFits(side, p.views, o, false));
+    return { ...p, side: fit ? side : null, key: fit ? key : wantsKey, layout: fit || !side.length ? null : tablePages(make, size, MARGIN, stripHeight(size)), content: JSON.stringify(side.map((t) => [t.id, t.rows])) };
   });
-  return sheets;
+  // Con una hoja por vista las tablas suelen ser las mismas: salen una sola vez, detrás de la primera
+  const owner = placed.map((p) => (p.layout ? placed.findIndex((q) => q.layout && q.content === p.content) : -1));
+  const label = (i: number, page = 0) => `${i + 1}${owner[i] === i ? letter(page) : ''}`;
+  const out: Sheet[] = [];
+  placed.forEach((p, i) => {
+    const push = (sheet: Sheet, page: number) => {
+      for (const t of sheet.prims) if (t.k === 'text' && t.s === '#HOJA#') t.s = `${label(i, page)} / ${plans.length}`;
+      out.push(sheet);
+    };
+    const pages = p.layout?.pages ?? 0;
+    const where = pages ? `TABLAS EN ${sheetList(Array.from({ length: pages }, (_, n) => label(owner[i], n + 1)))}` : 'NOTAS GENERALES';
+    const { sheet, title } = p.draw({ side: p.side, key: p.key, where });
+    const name = sheet.name;
+    if (owner[i] === i) sheet.name = `${name} A`;
+    push(sheet, 0);
+    if (owner[i] !== i) return;
+    const users = placed.flatMap((_, k) => (owner[k] === i ? [label(k)] : []));
+    for (let page = 0; page < pages; page++) {
+      const { width: W, height: H } = PAPER[size];
+      const b = new SheetBuilder(W, H, { x0: MARGIN, y0: MARGIN, x1: W - MARGIN, y1: H - MARGIN });
+      drawPaperSpaceBorder(b, W, H, size, 0);
+      p.layout!.draw(b, page);
+      drawStrip(b, graph, o, { where: `DIBUJO EN ${sheetList(users)}`, notes: [], key: false, title, scale: 'S/E' });
+      push({ name: `${users.length > 1 ? 'Tablas' : name} ${letter(page + 1)}`, width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' }, page + 1);
+    }
+  });
+  return out;
 }
 
 /** Lugar para cotas, niveles, ejes y título alrededor de cada vista (mm de papel) */
@@ -309,15 +387,17 @@ function drawPaperSpaceBorder(b: SheetBuilder, W: number, H: number, paperSize: 
   const outer = MARGIN - 3.8;
   b.rect(outer, outer, W - 2 * outer, H - 2 * outer, 0.2, 'FRAME');
   b.rect(MARGIN, MARGIN, W - 2 * MARGIN, H - 2 * MARGIN, 0.55, 'FRAME');
-  b.line([W - MARGIN - rightW, MARGIN], [W - MARGIN - rightW, H - MARGIN], 0.4, 'FRAME');
+  if (rightW) b.line([W - MARGIN - rightW, MARGIN], [W - MARGIN - rightW, H - MARGIN], 0.4, 'FRAME');
 
   // Marcas de centrado en los cuatro puntos medios
   const midX = W / 2;
   const midY = H / 2;
-  b.line([midX, outer], [midX, MARGIN + 2.5], 0.35, 'FRAME');
-  b.line([midX, H - outer], [midX, H - MARGIN - 2.5], 0.35, 'FRAME');
-  b.line([outer, midY], [MARGIN + 2.5, midY], 0.35, 'FRAME');
-  b.line([W - outer, midY], [W - MARGIN - 2.5, midY], 0.35, 'FRAME');
+  // Sin columna, la marca entraría en la franja del rótulo o en una tabla
+  const inset = rightW ? 2.5 : 0;
+  b.line([midX, outer], [midX, MARGIN + inset], 0.35, 'FRAME');
+  b.line([midX, H - outer], [midX, H - MARGIN - inset], 0.35, 'FRAME');
+  b.line([outer, midY], [MARGIN + inset, midY], 0.35, 'FRAME');
+  b.line([W - outer, midY], [W - MARGIN - inset, midY], 0.35, 'FRAME');
 
   const cols = paperSize === 'A4' ? 6 : paperSize === 'A3' ? 8 : paperSize === 'A2' ? 10 : 12;
   const rows = paperSize === 'A4' ? 4 : paperSize === 'A3' ? 6 : 8;
@@ -366,13 +446,13 @@ function drawPaperSpaceBorder(b: SheetBuilder, W: number, H: number, paperSize: 
 }
 
 /** Construye una lámina ortogonal con alineación ISO-E (y ventana 3D en el 4.° cuadrante si aplica) */
-function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOptions): Sheet {
+function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOptions, place: TablePlace): ReturnType<SheetPlan['draw']> {
   const paperSize: PaperSize = o.paper ?? 'A3';
   const paper = PAPER[paperSize];
-  const rightW = orthoColumnWidth(paperSize);
+  const rightW = place.side ? orthoColumnWidth(paperSize) : 0;
   const W = paper.width;
   const H = paper.height;
-  const area: DrawArea = { x0: MARGIN + 2, y0: MARGIN + 2, x1: W - MARGIN - rightW - 2, y1: H - MARGIN - 2 };
+  const area: DrawArea = { x0: MARGIN + 2, y0: MARGIN + 2 + (place.side ? 0 : stripHeight(paperSize)), x1: W - MARGIN - rightW - 2, y1: H - MARGIN - 2 };
   const b = new SheetBuilder(W, H, area);
   drawPaperSpaceBorder(b, W, H, paperSize, rightW);
 
@@ -438,8 +518,8 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   }
 
   // Cuarta ventana "VISTA 3D" en el cuadrante inferior derecho libre cuando están las 3 vistas juntas
-  const hasIsoQuad = Boolean(front && side && plan && (o.showIsoViewport ?? true));
-  if (hasIsoQuad) {
+  const isoQuad = hasIsoQuad(views, o);
+  if (isoQuad) {
     const isoX0 = Math.max(area.x0, xB - PAD.left + 2);
     const isoY0 = area.y0 + 1.5;
     const isoX1 = area.x1 - 1;
@@ -452,8 +532,8 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   // Norte de la planta en la esquina superior derecha del área de planta (o libre del área)
   if (plan) {
     const planAt = mapOf(plan);
-    const nx = hasIsoQuad ? Math.min(xA + size(colA) * k + 11, xB - PAD.left - 2) : area.x1 - 9;
-    const ny = hasIsoQuad ? planAt(plan.ext.u0, plan.ext.v1)[1] - 6.5 : area.y0 + 12;
+    const nx = isoQuad ? Math.min(xA + size(colA) * k + 11, xB - PAD.left - 2) : area.x1 - 9;
+    const ny = isoQuad ? planAt(plan.ext.u0, plan.ext.v1)[1] - 6.5 : area.y0 + 12;
     drawPlanNorth(b, [Math.max(area.x0 + 9, Math.min(area.x1 - 8, nx)), Math.max(area.y0 + 11, Math.min(area.y1 - 12, ny))]);
   }
 
@@ -465,7 +545,7 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
         : 'DISPOSICIÓN GENERAL';
   const sheetTitle = o.viewName?.trim() || (views.length === 1 && !o.docKind ? viewTitle(views[0].view, o) : defaultDocTitle);
 
-  drawRightColumn(b, graph, views, o, paperSize, rightW, W, H, sheetTitle, den, hasIsoQuad);
+  drawTechnical(b, graph, views, o, place, sheetTitle, `1:${den}`);
 
   const sheetName =
     o.docKind === 'plan' && views.length === 1
@@ -478,7 +558,7 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
           ? TITLE[views[0].view].split(' ')[0].replace(/^(.)(.*)$/, (_, p: string, q: string) => p + q.toLowerCase())
           : 'Disp. Gral';
 
-  return { name: sheetName, width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' };
+  return { sheet: { name: sheetName, width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' }, title: sheetTitle };
 }
 
 /** Lámina especial de Detalle Ampliado: vista general (izquierda) + DETALLE D1 recortado y ampliado (derecha) */
@@ -487,14 +567,15 @@ function buildDetailSheet(
   baseView: View,
   detailView: View | null,
   detailBox: ClipBox | null,
-  o: OrthoOptions
-): Sheet {
+  o: OrthoOptions,
+  place: TablePlace
+): ReturnType<SheetPlan['draw']> {
   const paperSize: PaperSize = o.paper ?? 'A3';
   const paper = PAPER[paperSize];
-  const rightW = orthoColumnWidth(paperSize);
+  const rightW = place.side ? orthoColumnWidth(paperSize) : 0;
   const W = paper.width;
   const H = paper.height;
-  const area: DrawArea = { x0: MARGIN + 2, y0: MARGIN + 2, x1: W - MARGIN - rightW - 2, y1: H - MARGIN - 2 };
+  const area: DrawArea = { x0: MARGIN + 2, y0: MARGIN + 2 + (place.side ? 0 : stripHeight(paperSize)), x1: W - MARGIN - rightW - 2, y1: H - MARGIN - 2 };
   const b = new SheetBuilder(W, H, area);
   drawPaperSpaceBorder(b, W, H, paperSize, rightW);
 
@@ -561,7 +642,6 @@ function buildDetailSheet(
     }
   }
 
-  let viewsForTables: View[] = [baseView];
   if (detailView) {
     const zoom = Math.max(1.5, o.detailZoom ?? 2.5);
     const needed = Math.max(
@@ -577,7 +657,6 @@ function buildDetailSheet(
       titleOverride: 'DETALLE D1 (AMPLIADO)',
       viewport: viewportRectFor(detailView, detailFit.at, rightArea)
     });
-    viewsForTables = [baseView, detailView];
   }
 
   if (baseView.view === 'PLANTA') {
@@ -585,8 +664,8 @@ function buildDetailSheet(
   }
 
   const sheetTitle = o.viewName?.trim() || `${DOC_TITLES.detail} · ${TITLE[baseView.view].split(' ')[0]}`;
-  drawRightColumn(b, graph, viewsForTables, o, paperSize, rightW, W, H, sheetTitle, mainFit.den, false);
-  return { name: 'Detalle D1', width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' };
+  drawTechnical(b, graph, detailView ? [baseView, detailView] : [baseView], o, place, sheetTitle, `1:${mainFit.den}`);
+  return { sheet: { name: 'Detalle D1', width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d' }, title: sheetTitle };
 }
 
 function viewportRectFor(view: View, at: Map2, bounds: DrawArea): ViewportRect {
@@ -600,24 +679,15 @@ function viewportRectFor(view: View, at: Map2, bounds: DrawArea): ViewportRect {
   };
 }
 
-function drawRightColumn(
-  b: SheetBuilder,
-  graph: PipingGraph,
-  views: View[],
-  o: OrthoOptions,
-  paperSize: PaperSize,
-  rightW: number,
-  W: number,
-  H: number,
-  title: string,
-  den: number,
-  hasIsoQuad: boolean
-) {
-  const small = paperSize === 'A4';
-  const tx = W - MARGIN - rightW;
-  const tbH = small ? 46 : 54;
-  const revH = small ? 13 : 14;
+const titleHeight = (size: PaperSize) => (size === 'A4' ? 46 : 54);
+const revHeight = (size: PaperSize) => (size === 'A4' ? 13 : 14);
+const noteLine = (size: PaperSize) => (size === 'A4' ? 2.6 : 2.9);
+const maxNotes = (size: PaperSize) => (size === 'A4' ? 4 : 6);
+const keyHeight = (size: PaperSize) => (size === 'A4' ? 26 : 36);
+/** Alto de la franja de abajo en las láminas sin columna de tablas */
+const stripHeight = (size: PaperSize) => (size === 'A4' ? 22 : 27);
 
+function generalNotes(views: View[], o: OrthoOptions, omitted: number): string[] {
   const cutNotes = views
     .filter((v) => o.cuts?.[v.view] !== undefined)
     .map((v) => {
@@ -630,9 +700,8 @@ function drawRightColumn(
             : `lo que está al Este de E ${n}`;
       return `Corte ${CUT[v.view]}-${CUT[v.view]}: se ve ${what}.`;
     });
-
-  const rawNotes = [
-...(b.omitted ? [`${b.omitted} rótulos de línea omitidos: no entran a esta escala. Recortá la zona.`] : []),
+  return [
+    ...(omitted ? [`${omitted} rótulos de línea omitidos: no entran a esta escala. Recortá la zona.`] : []),
     ...cutNotes,
     ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
     ...(cutNotes.length || o.box ? ['Equipos y accesorios no se cortan: se dibujan enteros.'] : []),
@@ -643,178 +712,181 @@ function drawRightColumn(
         : []),
     o.showBop ? 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones al eje.',
     'Proyección primer diedro (ISO-E).'
-  ];
+  ].slice(0, maxNotes(o.paper ?? 'A3'));
+}
 
-  // Notas generales numeradas sobre el cuadro de revisiones
-  const notesBottom = MARGIN + tbH + revH + 2.2;
-  const noteLineH = small ? 2.6 : 2.9;
-  const noteSize = small ? 1.55 : 1.75;
-  const notes = rawNotes.slice(0, small ? 4 : 6);
-  const notesTopY = notesBottom + notes.length * noteLineH + 4;
+/** Borde de arriba de las notas: hasta ahí llegan las tablas de la columna */
+const notesTop = (size: PaperSize, notes: number) => MARGIN + titleHeight(size) + revHeight(size) + 2.2 + notes * noteLine(size) + 4;
 
-  b.text([tx + 1.8, notesTopY - 2.3], 'NOTAS GENERALES', small ? 1.7 : 1.9, 'TABLE', { bold: true });
-  notes.forEach((n, i) => {
-    const line = `${i + 1}. ${n}`;
-    b.text([tx + 1.8, notesBottom + (notes.length - 1 - i) * noteLineH], fitText(line, noteSize, rightW - 3.6), noteSize, 'TEXT');
-  });
+/** ¿Entran todas las tablas, completas, en la columna? Reserva el renglón de los rótulos omitidos, que recién se sabe al dibujar */
+function sideFits(tables: TableSpec[], views: View[], o: OrthoOptions, key: boolean): boolean {
+  const size = o.paper ?? 'A3';
+  const used = tables.reduce((n, t) => n + specHeight(t) + TABLE_GAP, 0) + (key ? keyHeight(size) + 2.4 : 0);
+  return PAPER[size].height - MARGIN - used >= notesTop(size, generalNotes(views, o, 1).length);
+}
 
-  // Tablas superiores y miniatura 3D opcional
-  let y = H - MARGIN;
-  const showKey = !hasIsoQuad && (o.showKeyPlan ?? true) && y - notesTopY > (small ? 46 : 60);
-  if (showKey) {
-    const keyH = small ? 26 : 36;
-    drawIsoReferenceBox(b, graph, o, { x0: tx + 1.2, y0: y - keyH - 1.2, x1: tx + rightW - 1.2, y1: y - 1.2 }, 'UBICACIÓN 3D (S/E)', false);
-    y -= keyH + 2.4;
-  }
-
+/** Tablas de lo que se ve en esas vistas, para una columna de ese ancho */
+function orthoTables(graph: PipingGraph, views: View[], o: OrthoOptions, width: number, small: boolean): TableSpec[] {
+  const shows = (id: OrthoTableId) => !o.hiddenTables?.includes(id) && (id !== 'materials' || !!o.showBom);
   const shown = new Set(views.flatMap((v) => v.bodies.map((x) => x.id)));
+  const comps = [...graph.components.values()].filter((c) => shown.has(c.id));
   const lines = new Map<string, { nd: Set<number>; n: number }>();
-  for (const c of graph.components.values()) {
-    if (!shown.has(c.id)) continue;
+  for (const c of comps) {
     const id = c.parameters.lineNumber || graph.activeLineNumber || '—';
     const l = lines.get(id) ?? { nd: new Set<number>(), n: 0 };
     l.nd.add(c.parameters.nominalDiameter);
     l.n++;
     lines.set(id, l);
   }
-  if (lines.size && y - notesTopY > 18) {
-    const maxLines = Math.max(1, Math.min(small ? 6 : 12, Math.floor((y - notesTopY) / 3.9) - 3));
-    y = table(
-      b,
-      tx,
-      y,
-      rightW,
-      'LÍNEAS',
-      [
-        { h: 'Línea', w: rightW - 48, align: 'l' },
+  const xyz = (width - 24) / 3;
+  const labels = supportLabels(graph);
+  const seen = new Set(views.flatMap((v) => viewSupports(graph, v).map((m) => m.id)));
+  const tables: (TableSpec & { id: OrthoTableId })[] = [
+    {
+      id: 'lines',
+      title: 'LÍNEAS',
+      across: 1,
+      cols: [
+        { h: 'Línea', w: width - 48, align: 'l' },
         { h: 'ND', w: 33, align: 'l' },
         { h: 'Piezas', w: 15, align: 'r' }
       ],
-      [...lines]
+      rows: [...lines]
         .sort((p, q) => p[0].localeCompare(q[0], 'es', { numeric: true }))
-        .map(([id, l]) => [id, [...l.nd].sort((p, q) => q - p).map(fmtNd).join(', '), String(l.n)]),
-      maxLines
-    );
-  }
-
-  const eqs = (o.equipment ?? []).filter((e) => e.visible && shown.has(e.id));
-  if (eqs.length && y - notesTopY > 18) {
-    const cw = (rightW - 24) / 3;
-    const maxEq = Math.max(1, Math.min(small ? 5 : 10, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      rightW,
-      'EQUIPOS',
-      [
+        .map(([id, l]) => [id, [...l.nd].sort((p, q) => q - p).map(fmtNd).join(', '), String(l.n)])
+    },
+    {
+      id: 'equipment',
+      title: 'EQUIPOS',
+      across: 1,
+      cols: [
         { h: 'Tag', w: 24, align: 'l' },
-        { h: 'E', w: cw, align: 'r' },
-        { h: 'N', w: cw, align: 'r' },
-        { h: 'EL', w: cw, align: 'r' }
+        { h: 'E', w: xyz, align: 'r' },
+        { h: 'N', w: xyz, align: 'r' },
+        { h: 'EL', w: xyz, align: 'r' }
       ],
-      eqs.map((e) => [e.tag, ...e.position.map((n) => String(Math.round(n)))]),
-      maxEq
-    );
-  }
-
-  const sts = (o.structures ?? []).filter((s) => s.visible && shown.has(s.id));
-  if (sts.length && y - notesTopY > 18) {
-    const maxSt = Math.max(1, Math.min(small ? 4 : 8, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      rightW,
-      'ESTRUCTURAS',
-      [
+      rows: (o.equipment ?? []).filter((e) => e.visible && shown.has(e.id)).map((e) => [e.tag, ...e.position.map((n) => String(Math.round(n)))])
+    },
+    {
+      id: 'structures',
+      title: 'ESTRUCTURAS',
+      across: 1,
+      cols: [
         { h: 'Tag', w: 24, align: 'l' },
-        { h: 'Tipo', w: rightW - 48, align: 'l' },
+        { h: 'Tipo', w: width - 48, align: 'l' },
         { h: 'EL', w: 24, align: 'r' }
       ],
-      sts.map((s) => [s.tag, STRUCTURE_PRESETS[s.kind].label, String(Math.round(s.position[2]))]),
-      maxSt
-    );
-  }
-
-  const valves = valveRows([...graph.components.values()].filter((c) => shown.has(c.id)));
-  const labels = supportLabels(graph);
-  const seen = new Set(views.flatMap((v) => viewSupports(graph, v).map((m) => m.id)));
-  const sups = [...labels.keys()].filter((m) => seen.has(m.id));
-  if (sups.length && y - notesTopY > 18) {
-    // La única tabla con E y N de cada soporte: usa todo el lugar, menos el de las primeras filas de las de abajo
-    const forValves = valves.length ? Math.min(valves.length, 4) + 4 : 0;
-    const free = Math.floor((y - 1.8 - notesTopY) / 3.9) - 3 - forValves - (o.showBom ? 8 : 0);
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      rightW,
-      SUPPORT_TITLE,
-      [
+      rows: (o.structures ?? []).filter((e) => e.visible && shown.has(e.id)).map((e) => [e.tag, STRUCTURE_PRESETS[e.kind].label, String(Math.round(e.position[2]))])
+    },
+    {
+      id: 'supports',
+      title: SUPPORT_TITLE,
+      across: 1,
+      cols: [
         { h: 'Marca', w: small ? 15 : 20, align: 'l' },
-        { h: 'Tipo', w: rightW - (small ? 54 : 68), align: 'l' },
+        { h: 'Tipo', w: width - (small ? 54 : 68), align: 'l' },
         { h: 'E', w: small ? 13 : 16, align: 'r' },
         { h: 'N', w: small ? 13 : 16, align: 'r' },
         { h: 'EL', w: small ? 13 : 16, align: 'r' }
       ],
-      sups.map((m) => [labels.get(m)!, SUPPORT_SHAPES[shapeOf(m)].name, ...m.position.toArray().map((n) => String(Math.round(n) || 0))]),
-      Math.max(1, free),
-      'usar un papel más grande'
-    );
-  }
-
-  if (valves.length && y - notesTopY > 18) {
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      rightW,
-      VALVE_TITLE,
-      [
+      rows: [...labels.keys()]
+        .filter((m) => seen.has(m.id))
+        .map((m) => [labels.get(m)!, SUPPORT_SHAPES[shapeOf(m)].name, ...m.position.toArray().map((n) => String(Math.round(n) || 0))])
+    },
+    {
+      id: 'valves',
+      title: VALVE_TITLE,
+      across: 1,
+      cols: [
         { h: 'Cant', w: 11, align: 'r' },
         { h: 'ND', w: 13, align: 'c' },
         { h: 'Largo mm', w: 18, align: 'r' },
-        { h: 'Descripción', w: rightW - 42, align: 'l' }
+        { h: 'Descripción', w: width - 42, align: 'l' }
       ],
-      valves.map((r) => [String(r.qty), r.nd, r.length, r.description]),
-      // Usa el lugar libre de la columna; con lista de materiales, le deja el suyo
-      Math.max(1, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3 - (o.showBom ? 8 : 0)),
-      'ver los isométricos'
-    );
-  }
-
-  if (o.showBom && y - notesTopY > 20) {
-    const comps = Array.from(graph.components.values()).filter((c) => shown.has(c.id));
-    const bomSupports = graph.liveSupports().filter((m) => {
-      const h = graph.supportHost(m);
-      return !!h && shown.has(h.id);
-    });
-    const bom = buildBom(graph, comps, bomSupports, (a, z) => shown.has(a) || shown.has(z));
-    if (bom.length) {
-      const maxBom = Math.max(1, Math.min(small ? 6 : 16, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
-      y = table(
-        b,
-        tx,
-        y - 1.8,
-        rightW,
-        'MATERIALES (BOM)',
-        [
-          { h: 'It.', w: 9, align: 'c' },
-          { h: 'Descripción', w: rightW - 39, align: 'l' },
-          { h: 'ND', w: 15, align: 'c' },
-          { h: 'Cant', w: 15, align: 'r' }
-        ],
-        bom.map((r) => [String(r.item), r.description, r.nd, r.qty]),
-        maxBom
-      );
+      rows: valveRows(comps).map((v) => [String(v.qty), v.nd, v.length, v.description])
     }
+  ];
+  if (shows('materials')) {
+    const supports = graph.liveSupports().filter((m) => shown.has(graph.supportHost(m)?.id ?? ''));
+    tables.push({
+      id: 'materials',
+      title: 'MATERIALES (BOM)',
+      across: 1,
+      cols: [
+        { h: 'It.', w: 9, align: 'c' },
+        { h: 'Descripción', w: width - 39, align: 'l' },
+        { h: 'ND', w: 15, align: 'c' },
+        { h: 'Cant', w: 15, align: 'r' }
+      ],
+      rows: buildBom(graph, comps, supports, (p, z) => shown.has(p) || shown.has(z)).map((q) => [String(q.item), q.description, q.nd, q.qty])
+    });
   }
+  return tables.filter((t) => shows(t.id) && t.rows.length > 0);
+}
 
-  // Cuadro de Revisiones justo encima del cajetín
-  drawRevisionTable(b, tx, MARGIN + tbH, rightW, revH, o);
-  // Cajetín estilo AutoCAD Plant 3D Orthographic
-  drawOrthoTitleBlock(b, tx, MARGIN, rightW, tbH, graph, title, o, paperSize, `1:${den}`);
+/** Tablas, notas, revisiones y cajetín: en la columna derecha, o en la franja de abajo si las tablas no van al lado */
+function drawTechnical(b: SheetBuilder, graph: PipingGraph, views: View[], o: OrthoOptions, place: TablePlace, title: string, scale: string) {
+  const notes = generalNotes(views, o, b.omitted);
+  if (!place.side) {
+    drawStrip(b, graph, o, { where: place.where, notes, key: place.key, title, scale });
+    return;
+  }
+  const size = o.paper ?? 'A3';
+  const small = size === 'A4';
+  const rightW = orthoColumnWidth(size);
+  const tx = b.width - MARGIN - rightW;
+  const top = notesTop(size, notes.length);
+  const noteSize = small ? 1.55 : 1.75;
+  b.text([tx + 1.8, top - 2.3], 'NOTAS GENERALES', small ? 1.7 : 1.9, 'TABLE', { bold: true });
+  notes.forEach((n, i) => b.text([tx + 1.8, top - 4 - (i + 1) * noteLine(size)], fitText(`${i + 1}. ${n}`, noteSize, rightW - 3.6), noteSize, 'TEXT'));
+
+  let y = b.height - MARGIN;
+  if (place.key) {
+    const h = keyHeight(size);
+    drawIsoReferenceBox(b, graph, o, { x0: tx + 1.2, y0: y - h - 1.2, x1: tx + rightW - 1.2, y1: y - 1.2 }, 'UBICACIÓN 3D (S/E)', false);
+    y -= h + 2.4;
+  }
+  for (const t of place.side) y = drawSpec(b, tx, y, rightW, t) - TABLE_GAP;
+
+  // Cuadro de revisiones justo encima del cajetín
+  drawRevisionTable(b, tx, MARGIN + titleHeight(size), rightW, revHeight(size), o);
+  drawOrthoTitleBlock(b, tx, MARGIN, rightW, titleHeight(size), graph, title, o, size, scale);
+}
+
+/** Franja de abajo de lado a lado: notas, ubicación 3D, revisiones y cajetín */
+function drawStrip(
+  b: SheetBuilder,
+  graph: PipingGraph,
+  o: OrthoOptions,
+  { where, notes, key, title, scale }: { where: string; notes: string[]; key: boolean; title: string; scale: string }
+) {
+  const size = o.paper ?? 'A3';
+  const small = size === 'A4';
+  const h = stripHeight(size);
+  const top = MARGIN + h;
+  const notesW = small ? 74 : 104;
+  const noteSize = small ? 1.55 : 1.75;
+  let x = MARGIN;
+  b.line([MARGIN, top], [b.width - MARGIN, top], 0.4, 'FRAME');
+  b.text([x + 1.8, top - 4.4], fitText(where, 2.6, notesW - 3.6, true), 2.6, 'TEXT', { bold: true });
+  notes.forEach((n, i) => b.text([x + 1.8, top - 8 - i * noteLine(size)], fitText(`${i + 1}. ${n}`, noteSize, notesW - 3.6), noteSize, 'TEXT'));
+  x += notesW;
+  if (key) {
+    const w = small ? 34 : 44;
+    drawIsoReferenceBox(b, graph, o, { x0: x, y0: MARGIN + 0.8, x1: x + w - 1.6, y1: top - 0.8 }, 'UBICACIÓN 3D (S/E)', false);
+    x += w;
+  }
+  const revW = small ? 50 : 74;
+  drawRevisionTable(b, x, top - revHeight(size), revW, revHeight(size), o);
+  x += revW;
+  const w = b.width - MARGIN - x;
+  const v = titleData(graph, o);
+  titleRows(b, x, MARGIN, w, h, [
+    [['PROYECTO', o.project || 'Achero Plant 3D', 5, true], ['PLANO', title, 6, true], ['ESCALA', scale, 2, true]],
+    [['N° PLANO', v.dwgNo, 3], ['LÍNEAS', v.line, 3], ['SPEC', v.specs, 4], ['AISLACIÓN', v.insul, 3]],
+    [['ISO-E', '', 22], ['DIBUJÓ', v.drawnBy, 27], ['FECHA', v.date, 19], ['FORMATO', size, 13], ['UNID.', 'mm', 10], ['REV.', o.revision || '0', 10, true], ['HOJA', '#HOJA#', 17]]
+  ]);
+  drawFirstAngle(b, [x + 3.5, MARGIN + 2.9]);
 }
 
 function drawRevisionTable(b: SheetBuilder, x: number, yBottom: number, w: number, h: number, o: OrthoOptions) {
@@ -843,6 +915,20 @@ function drawRevisionTable(b: SheetBuilder, x: number, yBottom: number, w: numbe
   });
 }
 
+/** Datos del cajetín */
+function titleData(graph: PipingGraph, o: OrthoOptions) {
+  const comps = Array.from(graph.components.values());
+  const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
+  return {
+    specs: Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec,
+    line: lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber || '—',
+    insul: o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación',
+    dwgNo: o.drawingNumber?.trim() || `ORT-${o.docKind === 'plan' ? 'PL' : o.docKind === 'section' ? 'SC' : o.docKind === 'detail' ? 'DT' : 'GA'}-001`,
+    drawnBy: o.drawnBy || 'Achero Plant 3D',
+    date: o.date || new Date().toLocaleDateString('es-AR')
+  };
+}
+
 function drawOrthoTitleBlock(
   b: SheetBuilder,
   x: number,
@@ -856,12 +942,7 @@ function drawOrthoTitleBlock(
   scale: string
 ) {
   b.rect(x, y, w, h, 0.55, 'FRAME');
-  const comps = Array.from(graph.components.values());
-  const specs = Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec;
-  const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
-  const line = lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber || '—';
-  const insul = o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación';
-  const dwgNo = o.drawingNumber?.trim() || `ORT-${o.docKind === 'plan' ? 'PL' : o.docKind === 'section' ? 'SC' : o.docKind === 'detail' ? 'DT' : 'GA'}-001`;
+  const { specs, line, insul, dwgNo } = titleData(graph, o);
   const rowH = h / 7;
   const lblSize = h < 50 ? 1.3 : 1.4;
   const valSize = h < 50 ? 1.85 : 2.1;
