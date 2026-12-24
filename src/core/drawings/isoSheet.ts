@@ -2,9 +2,7 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { isFaceEnd } from '../graph/PipingGraph';
 import { computeSpools, Spool, SpoolResult, SpoolWeld } from '../spools/spoolEngine';
-import { computeWeights, fmtKg, WeightReport, weightLabel } from '../weights/weights';
-import { supportFrame } from '../graph/supportFrame';
-import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
+import { computeWeights, GroupWeight, WeightReport } from '../weights/weights';
 import { Component, Port, SerializedGraphState, SupportMark } from '../../types/piping';
 import { drawDimensions } from './isoDimensions';
 import { flatSideLabel, reducerShape } from './reducerShape';
@@ -12,9 +10,10 @@ import { cutDiamond, drawBranchCallout, drawContinuation, drawEquipmentContinuat
 import { buildLayout, straightRuns } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, instrumentBubble, midPoint, SkewLegLabel, symSize } from './isoSymbols';
 import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
-import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock, VALVE_TITLE, valveRows } from './isoTables';
+import { titleBlock, titleStrip } from './isoTables';
+import { collectSheetData, drawSpec, flowTables, SheetData, sheetTables, specHeight, SPOOL_LINES_H, spoolFacts, TABLE_COLUMNS, TABLE_GAP } from './isoTableSheet';
 import { add, len, mul, norm, sub } from './paperGeometry';
-import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet, textWidth } from './sheet';
+import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet } from './sheet';
 import { drawQr, spoolUrl } from './qrSymbol';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
 
@@ -46,6 +45,8 @@ export interface IsoSheetOptions {
   qrOrigin?: string;
   /** Repartir una línea larga en varias hojas para que se pueda leer (por defecto sí) */
   splitLine?: boolean;
+  /** Tablas siempre en hoja aparte; por defecto, solo cuando no entran completas al lado del dibujo */
+  separateTables?: boolean;
   /** Números de línea a dibujar; por defecto todos */
   lines?: string[];
   /** Spools a dibujar; por defecto todos. [] = ninguno */
@@ -243,20 +244,107 @@ export function planIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {})
       line: many ? sp.lineNumber : undefined
     });
   }
+  // Las tablas de cada hoja, sin dibujar: dicen si van al lado del dibujo o completas en una hoja aparte
+  const pages: { scope: number; page: number }[] = [];
+  const plans = scopes.map((scope, k) => {
+    const data = collectSheetData(graph, res, model.supports, scope);
+    const tablePages = options.separateTables || !tablesFit(data, scope, options) ? tableLayout(data, scope, options).pages : 0;
+    for (let page = 0; page <= tablePages; page++) pages.push({ scope: k, page });
+    return { data, tablePages };
+  });
+  const letter = (page: number) => String.fromCharCode(65 + page);
   const drawn = new Map<number, Sheet>();
   return {
-    names: scopes.map((s) => s.name),
+    names: pages.map(({ scope, page }) => (plans[scope].tablePages ? `${scopes[scope].name} ${letter(page)}` : scopes[scope].name)),
     sheet: (i) => {
       let sheet = drawn.get(i);
       if (!sheet) {
-        sheet = buildSheet(graph, model, scopes[i], options);
-        // Numeración de hojas en el rótulo
-        for (const p of sheet.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = `${i + 1} / ${scopes.length}`;
+        const { scope: k, page } = pages[i];
+        const { data, tablePages } = plans[k];
+        const label = (p: number) => `${k + 1}${tablePages ? letter(p) : ''}`;
+        const others = Array.from({ length: tablePages }, (_, p) => label(p + 1));
+        sheet = page === 0 ? buildSheet(graph, model, scopes[k], data, options, others) : buildTableSheet(graph, model, scopes[k], data, options, page - 1, label(0));
+        sheet.name = tablePages ? `${scopes[k].name} ${letter(page)}` : scopes[k].name;
+        // Numeración de hojas en el rótulo: 3A el dibujo y 3B sus tablas, sin correr el número de las demás
+        for (const p of sheet.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = `${label(page)} / ${scopes.length}`;
         drawn.set(i, sheet);
       }
       return sheet;
     }
   };
+}
+
+const rightWidth = (o: IsoSheetOptions) => (o.paper === 'A4' ? 110 : o.paper === 'A2' ? 165 : o.paper === 'A1' ? 185 : 148);
+const titleHeight = (o: IsoSheetOptions) => (o.paper === 'A4' ? 44 : 50);
+const qrSide = (scope: Scope, o: IsoSheetOptions) => (scope.spool && o.qrOrigin ? (o.paper === 'A4' ? 17 : 24) : 0);
+/** Alto de la franja del rótulo en las hojas sin columna de tablas */
+const stripHeight = (o: IsoSheetOptions) => (o.paper === 'A4' ? 22 : 27);
+
+const ALLOWANCE_NOTE = '* Corte con sobrelargo para soldadura de ajuste en campo (FFW).';
+const drawingNotes = (data: SheetData) => [
+  'Cotas en mm a centro de accesorio y válvula, cara de brida, final de reducción y soporte.',
+  'Isometría sin escala (N.T.S.): no medir sobre el plano.',
+  ...(data.cuts.some((c) => c.allowanceMm) ? [ALLOWANCE_NOTE] : [])
+];
+
+/** Hasta dónde pueden bajar las tablas de la columna: las notas (y el QR) nunca se tapan */
+const columnFloor = (scope: Scope, o: IsoSheetOptions, notes: number) => {
+  const qr = qrSide(scope, o);
+  return MARGIN + titleHeight(o) + 1.8 + notes * 3 + 2 + (qr ? qr + 3 : 0);
+};
+
+/** ¿Entran todas las tablas, completas, al lado del dibujo? */
+function tablesFit(data: SheetData, scope: Scope, o: IsoSheetOptions): boolean {
+  // La nota de revisión depende del dibujo: se le guarda el renglón
+  const notes = drawingNotes(data).length + (o.baseline && o.showRevisionClouds !== false ? 1 : 0);
+  const tables = sheetTables(data, scope.spool, rightWidth(o), o.paper === 'A4', false);
+  const used = tables.reduce((n, t) => n + specHeight(t) + TABLE_GAP, -TABLE_GAP) + (scope.spool ? SPOOL_LINES_H : 0);
+  return PAPER[o.paper ?? 'A3'].height - MARGIN - used >= columnFloor(scope, o, notes);
+}
+
+function tableLayout(data: SheetData, scope: Scope, o: IsoSheetOptions, weight?: GroupWeight) {
+  const paper = PAPER[o.paper ?? 'A3'];
+  const columns = TABLE_COLUMNS[o.paper ?? 'A3'];
+  const gap = 3;
+  const width = (paper.width - 2 * MARGIN - gap * (columns - 1)) / columns;
+  const tables = sheetTables(data, scope.spool, width, o.paper === 'A4', true, weight);
+  const pieces = flowTables(tables, columns, paper.height - 2 * MARGIN - stripHeight(o) - 2);
+  return { tables, pieces, width, gap, pages: pieces[pieces.length - 1].page + 1 };
+}
+
+const drawFrame = (b: SheetBuilder, W: number, H: number) => {
+  // Marco doble técnico estilo AutoCAD Plant 3D
+  b.rect(MARGIN - 1.5, MARGIN - 1.5, W - 2 * MARGIN + 3, H - 2 * MARGIN + 3, 0.2, 'FRAME');
+  b.rect(MARGIN, MARGIN, W - 2 * MARGIN, H - 2 * MARGIN, 0.55, 'FRAME');
+};
+
+const titleComps = (graph: PipingGraph, scope: Scope, data: SheetData) =>
+  scope.spool || !scope.line ? (scope.spool ? data.main : [...graph.components.values()]) : [...graph.components.values()].filter((c) => lineOf(graph, c) === scope.line);
+
+/** Franja de abajo de las hojas A y B: QR del spool, a qué hoja ir, notas y rótulo */
+function drawStrip(b: SheetBuilder, graph: PipingGraph, scope: Scope, data: SheetData, o: IsoSheetOptions, where: string, notes: string[]) {
+  const h = stripHeight(o);
+  const width = b.width - 2 * MARGIN;
+  const qr = scope.spool && o.qrOrigin ? h - 3 : 0;
+  const notesW = o.paper === 'A4' ? 84 : 118;
+  const x = MARGIN + (qr ? qr + 3 : 0);
+  b.line([MARGIN, MARGIN + h], [MARGIN + width, MARGIN + h], 0.4, 'FRAME');
+  if (qr) drawQr(b, MARGIN + 1.5, MARGIN + 1.5, qr, spoolUrl(o.qrOrigin!, scope.spool!.id));
+  b.text([x + 1.8, MARGIN + h - 4.4], fitText(where, 2.6, notesW - 3.6, true), 2.6, 'TEXT', { bold: true });
+  notes.forEach((n, i) => b.text([x + 1.8, MARGIN + h - 8.2 - i * 3], fitText(n, 1.8, notesW - 3.6), 1.8, 'TEXT'));
+  const tx = x + notesW;
+  titleStrip(b, tx, MARGIN, MARGIN + width - tx, h, graph, titleComps(graph, scope, data), scope.spool, scope.title, o);
+}
+
+/** Hoja B (C, D…): todas las tablas completas, sin dibujo */
+function buildTableSheet(graph: PipingGraph, model: ModelData, scope: Scope, data: SheetData, options: IsoSheetOptions, page: number, drawing: string): Sheet {
+  const { width: W, height: H } = PAPER[options.paper ?? 'A3'];
+  const b = new SheetBuilder(W, H, { x0: MARGIN, y0: MARGIN, x1: W - MARGIN, y1: H - MARGIN });
+  drawFrame(b, W, H);
+  const { tables, pieces, width, gap } = tableLayout(data, scope, options, scope.spool ? model.weights().spools.get(scope.spool.id) : undefined);
+  for (const p of pieces) if (p.page === page) drawSpec(b, MARGIN + p.col * (width + gap), H - MARGIN - p.top, width, tables[p.table], p.from, p.to);
+  drawStrip(b, graph, scope, data, options, `DIBUJO EN HOJA ${drawing}`, data.cuts.some((c) => c.allowanceMm) ? [ALLOWANCE_NOTE] : []);
+  return { name: scope.name, width: W, height: H, prims: b.prims, theme: options.theme ?? 'plant3d' };
 }
 
 /** Soldadura: taller BW punto lleno, SW punto en la copa, SO doble filete; campo, círculo con X */
@@ -300,7 +388,8 @@ interface Scope {
   sheetOf?: Map<string, string>;
 }
 
-function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options: IsoSheetOptions): Sheet {
+/** Hoja con el dibujo. `tableSheets`: hojas donde están las tablas; vacío si van al costado */
+function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, data: SheetData, options: IsoSheetOptions, tableSheets: string[]): Sheet {
   const { res } = model;
   const { spool, ids: partIds } = scope;
   const paper = PAPER[options.paper ?? 'A3'];
@@ -309,20 +398,16 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
   const iso = makeIso(north);
   const W = paper.width;
   const H = paper.height;
-  const rightW = options.paper === 'A4' ? 110 : options.paper === 'A2' ? 165 : options.paper === 'A1' ? 185 : 148;
-  const area: DrawArea = { x0: MARGIN + 3, y0: MARGIN + 3, x1: W - MARGIN - rightW - 3, y1: H - MARGIN - 3 };
+  const apart = tableSheets.length > 0;
+  const rightW = apart ? 0 : rightWidth(options);
+  const area: DrawArea = { x0: MARGIN + 3, y0: MARGIN + 3 + (apart ? stripHeight(options) : 0), x1: W - MARGIN - rightW - 3, y1: H - MARGIN - 3 };
   const b = new SheetBuilder(W, H, area);
 
-  // Marco doble técnico estilo AutoCAD Plant 3D
-  b.rect(MARGIN - 1.5, MARGIN - 1.5, W - 2 * MARGIN + 3, H - 2 * MARGIN + 3, 0.2, 'FRAME');
-  b.rect(MARGIN, MARGIN, W - 2 * MARGIN, H - 2 * MARGIN, 0.55, 'FRAME');
-  b.line([W - MARGIN - rightW, MARGIN], [W - MARGIN - rightW, H - MARGIN], 0.4, 'FRAME');
+  drawFrame(b, W, H);
+  if (!apart) b.line([W - MARGIN - rightW, MARGIN], [W - MARGIN - rightW, H - MARGIN], 0.4, 'FRAME');
 
-  const all = Array.from(graph.components.values());
-  const main = partIds ? all.filter((c) => partIds.has(c.id)) : all;
-  const mainIds = new Set(main.map((c) => c.id));
-  const hostOf = new Map(model.supports.filter(({ host }) => mainIds.has(host.id)).map(({ mark, host }) => [mark.id, host]));
-  const sheetSupports = model.supports.filter(({ mark }) => hostOf.has(mark.id)).map(({ mark }) => mark);
+  const { main, mainIds, itemOf, supportItemOf, cuts, welds } = data;
+  const sheetSupports = data.supports.map(({ mark }) => mark);
 
   // En la hoja de un spool se dibuja en gris lo que conecta (válvula, brida vecina) para ubicarse
   const context: Component[] = [];
@@ -384,26 +469,9 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
   // Piezas de la hoja
   for (const c of main) drawComponent(b, graph, c, P, 'PIPE', iso);
 
-  // Lista de materiales (incluyendo soportes) para asignar ítems [1], [2], [3]...
-  // Junta y bulones: en el spool, si las dos bridas son suyas; en la línea, en la hoja de la primera pieza
-  const ownsJoint = (a: string, z: string) => (spool ? mainIds.has(a) && mainIds.has(z) : mainIds.has(a));
-  const bom = buildBom(graph, main, sheetSupports, ownsJoint);
-  const itemOf = new Map<string, number>();
-  const supportItemOf = new Map<string, number>();
-  bom.forEach((r) => {
-    r.componentIds.forEach((id) => itemOf.set(id, r.item));
-    r.supportIds.forEach((id) => supportItemOf.set(id, r.item));
-  });
-
   // Primero todos los símbolos; las cotas y etiquetas se ubican después, viendo lo que ya está dibujado
   const supportTips: { mark: SupportMark; tip: Pt }[] = [];
-  for (const mark of sheetSupports) {
-    const host = hostOf.get(mark.id);
-    if (host) supportTips.push({ mark, tip: drawSupport(b, mark, host, P, iso) });
-  }
-  const welds = spool
-    ? [...spool.shopWelds, ...spool.fieldWelds]
-    : res.welds.filter((w) => w.componentIds.some((id) => mainIds.has(id)));
+  for (const { mark, host } of data.supports) supportTips.push({ mark, tip: drawSupport(b, mark, host, P, iso) });
   for (const w of welds) drawWeld(b, graph, w, P);
 
   drawDimensions(b, graph, main, sheetSupports, model.oletsOf, P, iso);
@@ -433,15 +501,6 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
   }
 
   // Recuadros [N] de la lista de materiales y hexágonos <N-01> de corte
-  const cuts = (spool ? spool.cuts : res.spools.flatMap((s) => s.cuts))
-    .filter((c) => mainIds.has(c.componentId))
-    .sort((a, z) => a.nippleId.localeCompare(z.nippleId, 'es', { numeric: true }));
-  // Un spool puede juntar piezas de dos líneas: si es de otra, va con el nombre entero
-  const cutSpool = (id: string) => {
-    const sp = res.spoolOf.get(id) ?? '';
-    return scope.line && !sp.startsWith(`${scope.line}-SP`) ? sp : sp.replace(/^.*-(SP\d+)$/, '$1');
-  };
-  const spoolColW = Math.min(34, Math.max(19, ...cuts.map((c) => textWidth(cutSpool(c.componentId), 2.35) + 3)));
   const cutOf = new Map(cuts.map((c) => [c.componentId, c]));
   for (const c of main) {
     const mid = midPoint(c);
@@ -474,212 +533,39 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
       : [];
   const revDrawn = revClusters.length ? drawRevisionClouds(b, graph, revClusters, P, revCode) : 0;
 
-  // Columna derecha: tablas Plant 3D (BOM con SCH/CL, Cortes, Soportes, Soldaduras/Spools) y rótulo
-  const tx = W - MARGIN - rightW;
-  let y = H - MARGIN;
-  const title = scope.title;
-  const tableW = rightW;
-  const schW = options.paper === 'A4' ? 14 : 17;
-  const tbH = options.paper === 'A4' ? 44 : 50;
-  const notesY = MARGIN + tbH + 1.8;
   const notes = [
-    'Cotas en mm a centro de accesorio y válvula, cara de brida, final de reducción y soporte.',
-    'Isometría sin escala (N.T.S.): no medir sobre el plano.',
-    ...(cuts.some((c) => c.allowanceMm) ? ['* Corte con sobrelargo para soldadura de ajuste en campo (FFW).'] : []),
+    ...drawingNotes(data),
     ...(revDrawn ? [`Rev. ${revCode}: ${revDrawn} zona${revDrawn === 1 ? '' : 's'} con cambios vs. línea base.`] : [])
   ];
-  // Las tablas llegan hasta arriba de las notas (y del QR): nunca tapan el rótulo
-  const qrSize = spool && options.qrOrigin ? (options.paper === 'A4' ? 17 : 24) : 0;
-  const floorY = notesY + notes.length * 3 + 2 + (qrSize ? qrSize + 3 : 0);
-  const block = (n: number) => (n ? (Math.min(n, 4) + 4) * TABLE_ROW : 0);
-  const fit = (max: number, below: number) => Math.max(1, Math.min(max, Math.floor((y - 1.8 - floorY - below) / TABLE_ROW) - 4));
-  const spoolWelds = spool ? [...spool.shopWelds, ...spool.fieldWelds] : [];
-  const sheetSpools = res.spools.filter((s) => s.componentIds.some((id) => mainIds.has(id)));
-  // La hoja del spool es la única que lista todas sus soldaduras: antes de cortar la lista va en columnas
-  const weldCap = options.paper === 'A4' ? 8 : 11;
-  const weldCols = Math.min(options.paper === 'A4' ? 2 : 3, Math.max(1, Math.ceil(spoolWelds.length / 6)));
-  const weldRows = Math.ceil(spoolWelds.length / weldCols);
-  const rest = spool ? 'ver el CSV' : 'ver la hoja de cada spool o el CSV';
-  const supportsBlock = block(sheetSupports.length);
-  const valves = valveRows(main).sort((a, z) => (itemOf.get(a.componentId) ?? 0) - (itemOf.get(z.componentId) ?? 0));
-  const valvesBlock = block(valves.length);
-  const lastTable = spool ? (weldRows ? (Math.min(weldRows, weldCap) + 3) * TABLE_ROW : 0) + 8.5 : block(sheetSpools.length);
-  y = table(
-    b,
-    tx,
-    y,
-    tableW,
-    'LISTA DE MATERIALES',
-    [
-      { h: 'It', w: 7, align: 'c' },
-      { h: 'Cant', w: 13, align: 'r' },
-      { h: 'ND', w: 13, align: 'c' },
-      { h: 'Sch/Cl', w: schW, align: 'c' },
-      { h: 'Descripción', w: tableW - 33 - schW, align: 'l' }
-    ],
-    bom.map((r) => [String(r.item), r.qty, r.nd, r.schClass, r.description]),
-    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + valvesBlock + supportsBlock + lastTable),
-    rest
-  );
-
-  if (cuts.length) {
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      tableW,
-      'LISTA DE CORTES',
-      [
-        { h: 'Corte', w: 15, align: 'c' },
-        ...(spool ? [] : [{ h: 'Spool', w: spoolColW, align: 'c' as const }]),
-        { h: 'ND', w: 13, align: 'c' },
-        { h: 'Largo mm', w: 18, align: 'r' },
-        { h: 'Extremos', w: tableW - 46 - (spool ? 0 : spoolColW), align: 'l' }
-      ],
-      cuts.map((c) => {
-        const spId = cutSpool(c.componentId);
-        return [
-          c.nippleId,
-          ...(spool ? [] : [spId]),
-          fmtNd(c.nominalDiameter),
-          `${Math.round(c.cutLengthMm)}${c.allowanceMm ? '*' : ''}`,
-          `${c.endFinish1} / ${c.endFinish2}`
-        ];
-      }),
-      fit(options.paper === 'A4' ? 10 : 14, valvesBlock + supportsBlock + lastTable),
-      rest
-    );
+  const done = (): Sheet => ({ name: scope.name, width: W, height: H, prims: b.prims, theme });
+  if (apart) {
+    const last = tableSheets[tableSheets.length - 1];
+    const where = tableSheets.length > 1 ? `HOJAS ${tableSheets.slice(0, -1).join(', ')} Y ${last}` : `HOJA ${last}`;
+    drawStrip(b, graph, scope, data, options, `TABLAS EN ${where}`, notes);
+    return done();
   }
 
-  if (valves.length) {
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      tableW,
-      VALVE_TITLE,
-      [
-        { h: 'It', w: 7, align: 'c' },
-        { h: 'Cant', w: 13, align: 'r' },
-        { h: 'ND', w: 13, align: 'c' },
-        { h: 'Largo mm', w: 18, align: 'r' },
-        { h: 'Descripción', w: tableW - 51, align: 'l' }
-      ],
-      valves.map((v) => [String(itemOf.get(v.componentId) ?? ''), String(v.qty), v.nd, v.length, v.description]),
-      fit(options.paper === 'A4' ? 6 : 10, supportsBlock + lastTable),
-      'ver la hoja de cada spool'
-    );
-  }
-
-  if (sheetSupports.length) {
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      tableW,
-      'TABLA DE SOPORTES',
-      [
-        { h: 'Tag', w: 19, align: 'l' },
-        { h: 'Tipo', w: tableW - 77, align: 'l' },
-        { h: 'ND', w: 12, align: 'c' },
-        { h: 'Eje EL', w: 22, align: 'r' },
-        { h: 'Apoyo', w: 24, align: 'r' }
-      ],
-      sheetSupports.map((mark) => {
-        const host = hostOf.get(mark.id);
-        const frame = host ? supportFrame(mark, host) : null;
-        const nd = host ? fmtNd(host.parameters.nominalDiameter) : '—';
-        const shapeName = SUPPORT_SHAPES[shapeOf(mark)].name;
-        const axisEl = `${mark.position.z >= 0 ? '+' : ''}${Math.round(mark.position.z)}`;
-        const supportEl =
-          mark.pointZ !== undefined
-            ? `${mark.pointZ >= 0 ? '+' : ''}${Math.round(mark.pointZ)}`
-            : frame
-              ? `H=${Math.round(frame.reachMm)}`
-              : '—';
-        return [mark.tag || '—', shapeName, nd, axisEl, supportEl];
-      }),
-      fit(options.paper === 'A4' ? 8 : 20, lastTable),
-      rest
-    );
-  }
-
+  // Columna derecha: tablas Plant 3D (materiales con SCH/CL, cortes, válvulas, soportes, soldaduras o spools) y rótulo
+  const tx = W - MARGIN - rightW;
+  let y = H - MARGIN + TABLE_GAP;
+  for (const t of sheetTables(data, spool, rightW, options.paper === 'A4', false)) y = drawSpec(b, tx, y - TABLE_GAP, rightW, t);
   if (spool) {
-    const ws = spoolWelds;
-    if (ws.length) {
-      // Se lee de arriba abajo y después a la columna siguiente
-      const maxWeldRows = fit(weldCap, 8.5);
-      const perCol = Math.min(weldRows, maxWeldRows);
-      const cell = (w?: SpoolWeld) =>
-        w ? [w.number, w.type, fmtNd(w.nominalDiameter), w.kind === 'SHOP' ? 'Taller' : w.kind === 'FW' ? 'Campo' : `Campo +${w.allowanceMm} mm`] : ['', '', '', ''];
-      const shownRows = Array.from({ length: perCol }, (_, r) => Array.from({ length: weldCols }, (_, c) => cell(ws[c * perCol + r])).flat());
-      const hidden = ws.length - perCol * weldCols;
-      y = table(
-        b,
-        tx,
-        y - 1.8,
-        tableW,
-        `SOLDADURAS (${spool.weldInches} pulg-diám taller)${hidden > 0 ? ` · ${hidden} MÁS EN EL CSV` : ''}`,
-        Array.from({ length: weldCols }, () => [
-          { h: 'N°', w: 16, align: 'l' as const },
-          { h: 'Tipo', w: 11, align: 'c' as const },
-          { h: 'ND', w: 11, align: 'c' as const },
-          { h: 'Lugar', w: tableW / weldCols - 38, align: 'l' as const }
-        ]).flat(),
-        shownRows,
-        maxWeldRows
-      );
-    }
-    const env = spool.envelopeMm.map((v) => Math.round(v)).join(' x ');
-    b.text(
-      [tx + 2, y - 3.6],
-      fitText(`Envolvente ${env} mm · Caño ${(spool.pipeLengthMm / 1000).toFixed(2)} m`, 1.9, tableW - 4),
-      1.9,
-      'TABLE_TEXT'
-    );
-    const weight = model.weights().spools.get(spool.id)!;
-    const cg = weight.center;
-    b.text(
-      [tx + 2, y - 6.6],
-      fitText(
-        `Peso ${weightLabel(weight)} (lleno ${fmtKg(weight.wetKg)})${cg ? ` · CG E ${Math.round(cg.x)} N ${Math.round(cg.y)} EL ${Math.round(cg.z)}` : ''}`,
-        1.9,
-        tableW - 4
-      ),
-      1.9,
-      'TABLE_TEXT'
-    );
-    y -= 8.5;
-  } else if (sheetSpools.length) {
-    y = table(
-      b,
-      tx,
-      y - 1.8,
-      tableW,
-      'RESUMEN DE SPOOLS',
-      [
-        { h: 'Spool', w: 38, align: 'l' },
-        { h: 'Cortes', w: 14, align: 'r' },
-        { h: 'Sold.', w: 14, align: 'r' },
-        { h: 'Envolvente mm', w: tableW - 66, align: 'r' }
-      ],
-      sheetSpools.map((s) => [s.id, String(s.cuts.length), String(s.shopWelds.length), s.envelopeMm.map((v) => Math.round(v)).join('x')]),
-      fit(options.paper === 'A4' ? 8 : 11, 0),
-      rest
-    );
+    const [envelope, pipe, weight, cg] = spoolFacts(spool, model.weights().spools.get(spool.id)).map(([, value]) => value);
+    const lines = [`Envolvente ${envelope} · Caño ${pipe}`, `Peso ${weight}${cg === '—' ? '' : ` · CG ${cg}`}`];
+    lines.forEach((t, i) => b.text([tx + 2, y - 3.6 - i * 3], fitText(t, 1.9, rightW - 4), 1.9, 'TABLE_TEXT'));
   }
 
   // Notas técnicas y rótulo industrial Plant 3D
+  const qrSize = qrSide(scope, options);
   if (spool && qrSize) {
-    const qy = floorY - qrSize - 2;
+    const qy = columnFloor(scope, options, notes.length) - qrSize - 2;
     drawQr(b, tx + 3, qy, qrSize, spoolUrl(options.qrOrigin!, spool.id));
     b.text([tx + qrSize + 6, qy + qrSize - 5], spool.id, 2.6, 'TEXT', { bold: true });
     b.text([tx + qrSize + 6, qy + qrSize - 9.5], 'Escaneá el código para abrir el spool', 1.9, 'TEXT');
     b.text([tx + qrSize + 6, qy + qrSize - 12.5], 'en Achero y registrar sus soldaduras', 1.9, 'TEXT');
   }
-  notes.forEach((n, i) => b.text([tx + 1.8, notesY + (notes.length - i - 1) * 3 + 0.8], fitText(n, 1.8, tableW - 3.6), 1.8, 'TEXT'));
-  const lineComps = spool ? main : scope.line ? all.filter((c) => lineOf(graph, c) === scope.line) : all;
-  titleBlock(b, tx, MARGIN, tableW, tbH, graph, lineComps, spool, title, options);
-
-  return { name: scope.name, width: W, height: H, prims: b.prims, theme };
+  const tbH = titleHeight(options);
+  notes.forEach((n, i) => b.text([tx + 1.8, MARGIN + tbH + 1.8 + (notes.length - i - 1) * 3 + 0.8], fitText(n, 1.8, rightW - 3.6), 1.8, 'TEXT'));
+  titleBlock(b, tx, MARGIN, rightW, tbH, graph, titleComps(graph, scope, data), spool, scope.title, options);
+  return done();
 }

@@ -64,6 +64,7 @@ const TOUCH: HelpGroup[] = [
     title: 'Arriba',
     rows: [
       ['Archivo', 'Proyectos, spec y número de línea; abrir y exportar el PCF, informe de campo, planos, spools con registro de soldaduras, y piezas y cortes.'],
+      ['Isométricos con muchas filas', 'Si las tablas no entran completas al lado del dibujo, el plano sale en dos hojas: la A con el dibujo y la B con todas las tablas. Con "Tablas siempre en hoja aparte" sale así en todos.'],
       ['Peso de un spool', 'En Spools, pestaña Pesos: peso vacío y lleno de agua, y "Ver CG" marca el centro de gravedad en el modelo. Ahí mismo se carga el peso real de válvulas e instrumentos.'],
       ['Respaldar todos los proyectos', 'Archivo → Proyectos. Baja un solo archivo con todos los proyectos, sus notas y fotos; guardalo fuera del teléfono. Para recuperarlo, abrilo desde esa misma ventana: no pisa ni borra lo que ya tengas.'],
       ['Revisión nueva', 'Abrí el PCF nuevo con el proyecto abierto y elegí "Comparar como revisión nueva": muestra qué cambió en piezas, materiales, cortes y spools, sin modificar el modelo.'],

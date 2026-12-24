@@ -19,10 +19,12 @@ export interface Saved {
   paper: PaperSize;
   theme: IsoTheme;
   north: IsoNorth;
+  /** Tablas del isométrico siempre en hoja aparte */
+  separateTables: boolean;
 }
 
 export function loadSaved(): Saved {
-  const defaults: Saved = { project: '', revision: '0', drawnBy: '', paper: 'A3', theme: 'plant3d', north: 'NE' };
+  const defaults: Saved = { project: '', revision: '0', drawnBy: '', paper: 'A3', theme: 'plant3d', north: 'NE', separateTables: false };
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) return { ...defaults, ...JSON.parse(raw) };
@@ -334,6 +336,15 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
           <label className="flex items-center gap-1.5" title="Si la línea tiene muchas piezas se reparte en varias hojas para que se lea">
             <input type="checkbox" checked={splitLine} disabled={!includeLine} onChange={(e) => setSplitLine(e.target.checked)} className="accent-[#0696d7]" />
             Repartir líneas largas
+          </label>
+          <label className="flex items-center gap-1.5" title="El dibujo queda a todo el ancho (hoja 3A) y las tablas en otra (3B). Sin marcar, eso pasa solo cuando las tablas no entran completas">
+            <input
+              type="checkbox"
+              checked={saved.separateTables}
+              onChange={(e) => setSaved({ ...saved, separateTables: e.target.checked })}
+              className="accent-[#0696d7]"
+            />
+            Tablas siempre en hoja aparte
           </label>
           <label className="flex items-center gap-1.5" title="Dibuja nubes y triángulos de revisión donde haya cambios respecto de la línea base">
             <input
