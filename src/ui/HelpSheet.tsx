@@ -23,6 +23,7 @@ const TOUCH: HelpGroup[] = [
   {
     title: 'Trazar',
     rows: [
+      ['La medida es de centro a centro', 'Como en Plant: escribís la distancia entre los centros de codos, tes y derivaciones, y al caño se le descuenta solo lo que ocupan. En bridas, válvulas y reducciones se mide desde la cara.'],
       ['Tocar una boca libre', 'La línea sigue desde ahí, aparece el compás y la barra de abajo pasa a trazar.'],
       ['Tocar el fondo', 'Suelta la pieza y la boca: el compás se apaga hasta que elijas otra boca.'],
       ['Flechas sobre la boca o fila X Y Z', 'Eligen hacia dónde va el caño. Si cambia de rumbo, el codo se pone solo.'],
@@ -92,6 +93,7 @@ const MOUSE: HelpGroup[] = [
   {
     title: 'Trazar',
     rows: [
+      ['La medida es de centro a centro', 'Como en Plant: escribís la distancia entre los centros de codos, tes y derivaciones, y al caño se le descuenta solo lo que ocupan. En bridas, válvulas y reducciones se mide desde la cara.'],
       ['Clic en una boca libre', 'La línea sigue desde ahí y aparece el compás.'],
       ['Clic en el fondo', 'Suelta la pieza y la boca: el compás se apaga hasta que elijas otra boca.'],
       ['Flechas sobre la boca o fila X Y Z', 'Eligen hacia dónde va el caño. Si cambia de rumbo, el codo se pone solo.'],

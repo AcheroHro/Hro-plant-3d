@@ -1,3 +1,4 @@
+import { centerToCenterLength } from '../core/graph/fittingCenter';
 import React, { useState, useEffect } from 'react';
 import { usePipingStore } from '../store/usePipingStore';
 import {
@@ -472,11 +473,7 @@ export const PropertiesInspector: React.FC = () => {
                     <div className="col-span-2 flex justify-between pt-0.5 border-t border-[#252b38]">
                       <span className="text-slate-400">Largo de eje a eje:</span>
                       <span className="font-bold text-slate-200">
-                        {Math.round(
-                          selectedComp.parameters.grossLength ||
-                            selectedComp.parameters.cutLength ||
-                            0
-                        )}{' '}
+                        {Math.round(centerToCenterLength(graph, selectedComp))}{' '}
                         mm
                       </span>
                     </div>

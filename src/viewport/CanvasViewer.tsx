@@ -31,6 +31,7 @@ import { buildEquipmentGroup } from './equipmentMesh';
 import { buildStructureGroup } from './structureMesh';
 import { buildPlantCompassGroup } from './plantCompass';
 import { buildInsulationGroup } from './insulationMesh';
+import { advanceAlong } from '../core/graph/fittingCenter';
 import { supportDimensions } from '../core/graph/supportDimensions';
 import { ChevronLeft, ChevronRight, Crosshair, Hand, Maximize2, Rotate3d } from 'lucide-react';
 import {
@@ -1431,10 +1432,13 @@ export const CanvasViewer: React.FC = () => {
 
     const lenMm = Math.max(1, parseFloat(numpadValue) || 500);
     const arrowDir = activeDirection.clone().normalize();
-    const previewEnd = origin.clone().addScaledVector(arrowDir, lenMm);
+    // La medida es de centro a centro: desde un accesorio, el caño es más corto que lo escrito
+    const advance = activePort ? advanceAlong(graph, activePort, arrowDir) : 0;
+    const pipeMm = Math.max(1, lenMm - advance);
+    const previewEnd = origin.clone().addScaledVector(arrowDir, pipeMm);
 
     // Caño fantasma con el diámetro real y el largo que se va a trazar
-    const ghostGeom = new THREE.CylinderGeometry(od / 2, od / 2, lenMm, 20, 1, true);
+    const ghostGeom = new THREE.CylinderGeometry(od / 2, od / 2, pipeMm, 20, 1, true);
     const ghost = new THREE.Mesh(
       ghostGeom,
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false })
@@ -1497,7 +1501,7 @@ export const CanvasViewer: React.FC = () => {
     const grab = new THREE.Mesh(new THREE.SphereGeometry(26, 8, 8), new THREE.MeshBasicMaterial({ visible: false }));
     grab.userData = { lengthHandle: true };
     handle.add(knobRing, knob, grab);
-    handle.userData = { origin, dir: arrowDir };
+    handle.userData = { origin: origin.clone().addScaledVector(arrowDir, -advance), dir: arrowDir };
     cursorGroup.add(handle);
     handleRef.current = handle;
     requestRenderRef.current();
