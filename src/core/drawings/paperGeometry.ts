@@ -30,6 +30,8 @@ export function obbCorners(o: Obb): Pt[] {
 
 /** ¿Se pisan dos cajas giradas? (ejes separadores) */
 export function obbOverlap(a: Obb, b: Obb): boolean {
+  // Descarte rápido: casi todas las cajas de una hoja están lejos entre sí
+  if (Math.abs(b.c[0] - a.c[0]) > a.hw + a.hh + b.hw + b.hh || Math.abs(b.c[1] - a.c[1]) > a.hw + a.hh + b.hw + b.hh) return false;
   const d = sub(b.c, a.c);
   if (Math.hypot(a.hw, a.hh) + Math.hypot(b.hw, b.hh) < len(d)) return false;
   for (const ang of [a.ang, a.ang + Math.PI / 2, b.ang, b.ang + Math.PI / 2]) {
@@ -67,6 +69,33 @@ export function segmentInObb(p: Pt, q: Pt, o: Obb): number {
     if (t0 >= t1) return 0;
   }
   return Math.max((t1 - t0) * len(d), 1e-3);
+}
+
+/** ¿El segmento p-q toca la caja? Igual que `segmentInObb(...) > 0`, sin crear puntos: se llama miles de veces por hoja */
+export function segmentHitsObb(p: Pt, q: Pt, o: Obb): boolean {
+  const cos = Math.cos(o.ang);
+  const sin = Math.sin(o.ang);
+  const px = p[0] - o.c[0];
+  const py = p[1] - o.c[1];
+  const qx = q[0] - o.c[0];
+  const qy = q[1] - o.c[1];
+  let t0 = 0;
+  let t1 = 1;
+  for (let axis = 0; axis < 2; axis++) {
+    const s = axis ? -px * sin + py * cos : px * cos + py * sin;
+    const v = (axis ? -qx * sin + qy * cos : qx * cos + qy * sin) - s;
+    const h = axis ? o.hh : o.hw;
+    if (Math.abs(v) < 1e-9) {
+      if (Math.abs(s) > h) return false;
+      continue;
+    }
+    const x = (-h - s) / v;
+    const y = (h - s) / v;
+    t0 = Math.max(t0, Math.min(x, y));
+    t1 = Math.min(t1, Math.max(x, y));
+    if (t0 >= t1) return false;
+  }
+  return true;
 }
 
 /** ¿Se cruzan los segmentos a-b y c-d? */

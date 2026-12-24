@@ -208,11 +208,27 @@ export class PipingGraph {
       plantJoint: resolved.plantJoint
     };
 
+    this.inheritLine(portA, portB);
     this.joints.set(joint.id, joint);
     portA.connectedJointId = joint.id;
     portB.connectedJointId = joint.id;
 
     return joint;
+  }
+
+  /** Una pieza recién puesta, sin número propio, es de la línea que continúa (no de la línea activa) */
+  private inheritLine(portA: Port, portB: Port) {
+    const a = this.components.get(portA.componentId);
+    const b = this.components.get(portB.componentId);
+    if (!a || !b) return;
+    for (const [from, to] of [
+      [a, b],
+      [b, a]
+    ]) {
+      if (from.parameters.lineNumber && !to.parameters.lineNumber && to.ports.every((p) => !p.connectedJointId)) {
+        to.parameters.lineNumber = from.parameters.lineNumber;
+      }
+    }
   }
 
   /**
@@ -1315,7 +1331,14 @@ export class PipingGraph {
 
   private isOnPipe(point: THREE.Vector3, pipe: Component): boolean {
     if (pipe.type !== 'PIPE' || pipe.ports.length < 2) return false;
-    return this.distanceToPipeAxis(point, pipe) <= pipe.parameters.outerDiameter / 2 + 2;
+    const reach = pipe.parameters.outerDiameter / 2 + 2;
+    // Descarte rápido: se prueba cada olet contra cada caño, y casi todos están lejos
+    const a = pipe.ports[0].position;
+    const b = pipe.ports[1].position;
+    if (point.x < Math.min(a.x, b.x) - reach || point.x > Math.max(a.x, b.x) + reach) return false;
+    if (point.y < Math.min(a.y, b.y) - reach || point.y > Math.max(a.y, b.y) + reach) return false;
+    if (point.z < Math.min(a.z, b.z) - reach || point.z > Math.max(a.z, b.z) + reach) return false;
+    return this.distanceToPipeAxis(point, pipe) <= reach;
   }
 
   /** Olets e injertos apoyados sobre un caño */

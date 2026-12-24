@@ -93,6 +93,11 @@ export function drawContinuation(b: SheetBuilder, p: Pt, v: THREE.Vector3, sheet
   drawBlockCallout(b, p, [`CONTINÚA EN ${sheetName.toUpperCase()}`, ...coords(v)]);
 }
 
+/** Derivación (olet) entre dos líneas: no hay unión entre bocas, así que se avisa en los dos planos */
+export function drawBranchCallout(b: SheetBuilder, p: Pt, v: THREE.Vector3, title: string) {
+  drawBlockCallout(b, p, [title.toUpperCase(), ...coords(v)]);
+}
+
 /** La línea conecta a la boquilla de un equipo de proceso */
 export function drawEquipmentContinuation(b: SheetBuilder, p: Pt, v: THREE.Vector3, nc: NozzleConnectionInfo) {
   drawBlockCallout(b, p, [

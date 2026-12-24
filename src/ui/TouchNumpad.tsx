@@ -75,7 +75,10 @@ export const TouchNumpad: React.FC<{ embedded?: boolean }> = ({ embedded = false
 
   const handleApply = () => {
     vibrate(25);
+    const before = usePipingStore.getState().version;
     applyRouting();
+    // En el teléfono la barra sigue en modo trazar: sin esto hay que tocar "Seguir" en cada tramo
+    if (phone && usePipingStore.getState().version !== before) usePipingStore.setState({ selectedComponentId: null });
   };
 
   const pickPortNotice = (

@@ -129,9 +129,10 @@ export interface IsoLayout {
   nodes: THREE.Vector3[];
 }
 
-export function buildLayout(graph: PipingGraph, comps: Component[]): IsoLayout {
+/** `branches`: olets de otras líneas soldados a caños de esta hoja; también parten el caño */
+export function buildLayout(graph: PipingGraph, comps: Component[], branches: Component[] = []): IsoLayout {
   const ids = new Set(comps.map((c) => c.id));
-  const oletCentres = comps.filter((c) => c.type === 'OLET' && c.centerline[0]).map((c) => c.centerline[0]);
+  const oletCentres = [...new Set([...comps, ...branches])].filter((c) => c.type === 'OLET' && c.centerline[0]).map((c) => c.centerline[0]);
   const edges: Edge[] = [];
   for (const c of comps) edges.push(...skeleton(graph, c, oletCentres));
   for (const j of graph.joints.values()) {

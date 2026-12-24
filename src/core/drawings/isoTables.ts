@@ -223,8 +223,8 @@ interface Col {
   align: 'l' | 'c' | 'r';
 }
 
-/** Tabla estilo Plant 3D con encabezado y bordes azules/técnicos */
-export function table(b: SheetBuilder, x: number, yTop: number, width: number, title: string, cols: Col[], rows: string[][], maxRows: number): number {
+/** Tabla estilo Plant 3D con encabezado y bordes azules/técnicos. `rest`: dónde ver las filas que no entran */
+export function table(b: SheetBuilder, x: number, yTop: number, width: number, title: string, cols: Col[], rows: string[][], maxRows: number, rest = ''): number {
   let y = yTop;
   b.rect(x, y - ROW - 1, width, ROW + 1, 0.35, 'TABLE');
   b.text([x + width / 2, y - ROW + 0.15], title, 2.35, 'TABLE', { align: 'c', bold: true });
@@ -246,7 +246,7 @@ export function table(b: SheetBuilder, x: number, yTop: number, width: number, t
   drawRow(cols.map((c) => c.h), true);
   shown.forEach((r) => drawRow(r, false));
   if (rows.length > maxRows) {
-    b.text([x + 1, y - ROW + 1.05], `+${rows.length - maxRows} filas más: ver hoja de cada spool o CSV`, FONT, 'TABLE_TEXT');
+    b.text([x + 1, y - ROW + 1.05], `+${rows.length - maxRows} fila${rows.length - maxRows === 1 ? '' : 's'} más${rest ? `: ${rest}` : ''}`, FONT, 'TABLE_TEXT');
     b.line([x, y - ROW], [x + width, y - ROW], 0.12, 'TABLE');
     y -= ROW;
   }

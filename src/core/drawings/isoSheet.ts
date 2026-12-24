@@ -2,19 +2,19 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { isFaceEnd } from '../graph/PipingGraph';
 import { computeSpools, Spool, SpoolResult, SpoolWeld } from '../spools/spoolEngine';
-import { computeWeights, fmtKg, weightLabel } from '../weights/weights';
+import { computeWeights, fmtKg, WeightReport, weightLabel } from '../weights/weights';
 import { supportFrame } from '../graph/supportFrame';
 import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
 import { Component, Port, SerializedGraphState, SupportMark } from '../../types/piping';
 import { drawDimensions } from './isoDimensions';
 import { flatSideLabel, reducerShape } from './reducerShape';
-import { cutDiamond, drawContinuation, drawEquipmentContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
+import { cutDiamond, drawBranchCallout, drawContinuation, drawEquipmentContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
 import { buildLayout, straightRuns } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, midPoint, SkewLegLabel, symSize } from './isoSymbols';
 import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
 import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock } from './isoTables';
 import { add, len, mul, norm, sub } from './paperGeometry';
-import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet } from './sheet';
+import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet, textWidth } from './sheet';
 import { drawQr, spoolUrl } from './qrSymbol';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
 
@@ -46,6 +46,8 @@ export interface IsoSheetOptions {
   qrOrigin?: string;
   /** Repartir una línea larga en varias hojas para que se pueda leer (por defecto sí) */
   splitLine?: boolean;
+  /** Números de línea a dibujar; por defecto todos */
+  lines?: string[];
   /** Spools a dibujar; por defecto todos. [] = ninguno */
   spoolIds?: string[];
   /** Línea base contra la cual dibujar nubes de revisión */
@@ -152,7 +154,7 @@ export function splitLineParts(graph: PipingGraph, res: SpoolResult, max: number
 const lineOf = (graph: PipingGraph, c: Component) => c.parameters.lineNumber || graph.activeLineNumber;
 
 /** Piezas de cada número de línea, ordenadas por número */
-function piecesByLine(graph: PipingGraph): [string, string[]][] {
+export function piecesByLine(graph: PipingGraph): [string, string[]][] {
   const byLine = new Map<string, string[]>();
   for (const c of graph.components.values()) {
     const line = lineOf(graph, c);
@@ -162,11 +164,51 @@ function piecesByLine(graph: PipingGraph): [string, string[]][] {
   return [...byLine].sort(([a], [b]) => a.localeCompare(b, 'es', { numeric: true }));
 }
 
+/** Juego de hojas: se sabe cuáles son de entrada, pero cada una se dibuja recién cuando se la pide */
+export interface IsoSheetSet {
+  names: string[];
+  /** Dibuja una hoja (la segunda vez devuelve la misma) */
+  sheet: (index: number) => Sheet;
+}
+
+/** Datos del modelo entero que comparten todas las hojas: se calculan una sola vez */
+interface ModelData {
+  res: SpoolResult;
+  weights: () => WeightReport;
+  supports: { mark: SupportMark; host: Component }[];
+  /** Olets e injertos apoyados en cada caño */
+  oletsOf: Map<string, Component[]>;
+}
+
 /** Arma todas las hojas pedidas */
 export function buildIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {}): Sheet[] {
+  const set = planIsoSheets(graph, options);
+  return set.names.map((_, i) => set.sheet(i));
+}
+
+/** Reparte el modelo en hojas sin dibujarlas: con un PCF de cientos de hojas, dibujar es lo que tarda */
+export function planIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {}): IsoSheetSet {
   const res = computeSpools(graph);
-  const lines = piecesByLine(graph);
-  const many = lines.length > 1;
+  let weights: WeightReport | null = null;
+  const model: ModelData = {
+    res,
+    weights: () => (weights ??= computeWeights(graph, res)),
+    supports: [...graph.supports.values()].flatMap((mark) => {
+      const host = graph.supportHost(mark);
+      return host ? [{ mark, host }] : [];
+    }),
+    oletsOf: new Map()
+  };
+  for (const w of res.welds) {
+    if (w.type !== 'OLET') continue;
+    const [headerId, oletId] = w.componentIds;
+    const olet = graph.components.get(oletId)!;
+    (model.oletsOf.get(headerId) ?? model.oletsOf.set(headerId, []).get(headerId)!).push(olet);
+  }
+  const allLines = piecesByLine(graph);
+  const many = allLines.length > 1;
+  const wanted = (line: string) => !options.lines || options.lines.includes(line);
+  const lines = allLines.filter(([line]) => wanted(line));
   const scopes: Scope[] = [];
   if (options.includeLine ?? true) {
     const max = MAX_PIECES[options.paper ?? 'A3'];
@@ -189,7 +231,9 @@ export function buildIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {}
       });
     }
   }
-  for (const sp of res.spools.filter((s) => !options.spoolIds || options.spoolIds.includes(s.id))) {
+  // El recorrido salta de una línea a otra: las hojas van por línea y por número de spool
+  const spools = [...res.spools].sort((a, z) => a.lineNumber.localeCompare(z.lineNumber, 'es', { numeric: true }) || a.index - z.index);
+  for (const sp of spools.filter((s) => wanted(s.lineNumber) && (!options.spoolIds || options.spoolIds.includes(s.id)))) {
     scopes.push({
       // Con varias líneas el SP01 se repite: va el nombre completo
       name: many ? sp.id : sp.id.replace(/^.*-(SP\d+)$/, '$1'),
@@ -199,12 +243,20 @@ export function buildIsoSheets(graph: PipingGraph, options: IsoSheetOptions = {}
       line: many ? sp.lineNumber : undefined
     });
   }
-  const sheets = scopes.map((s) => buildSheet(graph, res, s, options));
-  // Numeración de hojas en el rótulo
-  sheets.forEach((s, i) => {
-    for (const p of s.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = `${i + 1} / ${sheets.length}`;
-  });
-  return sheets;
+  const drawn = new Map<number, Sheet>();
+  return {
+    names: scopes.map((s) => s.name),
+    sheet: (i) => {
+      let sheet = drawn.get(i);
+      if (!sheet) {
+        sheet = buildSheet(graph, model, scopes[i], options);
+        // Numeración de hojas en el rótulo
+        for (const p of sheet.prims) if (p.k === 'text' && p.s === '#HOJA#') p.s = `${i + 1} / ${scopes.length}`;
+        drawn.set(i, sheet);
+      }
+      return sheet;
+    }
+  };
 }
 
 /** Soldadura: taller BW punto lleno, SW punto en la copa, SO doble filete; campo, círculo con X */
@@ -248,7 +300,8 @@ interface Scope {
   sheetOf?: Map<string, string>;
 }
 
-function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options: IsoSheetOptions): Sheet {
+function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options: IsoSheetOptions): Sheet {
+  const { res } = model;
   const { spool, ids: partIds } = scope;
   const paper = PAPER[options.paper ?? 'A3'];
   const theme: IsoTheme = options.theme ?? 'plant3d';
@@ -268,10 +321,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const all = Array.from(graph.components.values());
   const main = partIds ? all.filter((c) => partIds.has(c.id)) : all;
   const mainIds = new Set(main.map((c) => c.id));
-  const sheetSupports = graph.liveSupports().filter((m) => {
-    const host = graph.supportHost(m);
-    return !!host && mainIds.has(host.id);
-  });
+  const hostOf = new Map(model.supports.filter(({ host }) => mainIds.has(host.id)).map(({ mark, host }) => [mark.id, host]));
+  const sheetSupports = model.supports.filter(({ mark }) => hostOf.has(mark.id)).map(({ mark }) => mark);
 
   // En la hoja de un spool se dibuja en gris lo que conecta (válvula, brida vecina) para ubicarse
   const context: Component[] = [];
@@ -286,13 +337,16 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
         if (!oc || mainIds.has(oc.id)) continue;
         if (!context.includes(oc)) context.push(oc);
         const sheet = scope.sheetOf?.get(oc.id);
-        if (sheet) continues.push({ comp: oc, port: other!, sheet });
+        // Si pasa a otra línea se dice cuál: con el número de hoja solo no se sabe a dónde va
+        const next = scope.sheetOf && lineOf(graph, oc) !== lineOf(graph, c) ? lineOf(graph, oc) : '';
+        const where = [next, sheet].filter(Boolean).join(' · ');
+        if (where) continues.push({ comp: oc, port: other!, sheet: where });
       }
     }
   }
 
   // Isometría sin escala (tramos comprimidos) ajustada al área de dibujo
-  const layout = buildLayout(graph, [...main, ...context]);
+  const layout = buildLayout(graph, [...main, ...context], main.flatMap((c) => model.oletsOf.get(c.id) ?? []));
   const proj = layout.nodes.map(iso);
   if (!proj.length) proj.push([0, 0]);
   const minX = Math.min(...proj.map((p) => p[0]));
@@ -344,7 +398,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   // Primero todos los símbolos; las cotas y etiquetas se ubican después, viendo lo que ya está dibujado
   const supportTips: { mark: SupportMark; tip: Pt }[] = [];
   for (const mark of sheetSupports) {
-    const host = graph.supportHost(mark);
+    const host = hostOf.get(mark.id);
     if (host) supportTips.push({ mark, tip: drawSupport(b, mark, host, P, iso) });
   }
   const welds = spool
@@ -352,7 +406,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
     : res.welds.filter((w) => w.componentIds.some((id) => mainIds.has(id)));
   for (const w of welds) drawWeld(b, graph, w, P);
 
-  drawDimensions(b, graph, main, sheetSupports, P, iso);
+  drawDimensions(b, graph, main, sheetSupports, model.oletsOf, P, iso);
   for (const lbl of skewLabels) {
     placeLabel(b, lbl.at, lbl.text, 1.7, 'HATCH', false, 2.2);
   }
@@ -360,6 +414,16 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   for (const k of continues) {
     const far = k.comp.ports.find((q) => q !== k.port) ?? k.port;
     drawContinuation(b, P(far.position), k.port.position, k.sheet);
+  }
+  if (scope.sheetOf) {
+    for (const w of res.welds) {
+      if (w.type !== 'OLET') continue;
+      const [headerId, oletId] = w.componentIds;
+      if (mainIds.has(headerId) === mainIds.has(oletId)) continue;
+      const other = graph.components.get(mainIds.has(oletId) ? headerId : oletId)!;
+      const where = [lineOf(graph, other), scope.sheetOf.get(other.id)].filter(Boolean).join(' · ');
+      drawBranchCallout(b, P(w.position), w.position, `${mainIds.has(oletId) ? 'NACE DE' : 'DERIVA A'} ${where}`);
+    }
   }
   for (const c of main) {
     for (const port of c.ports) {
@@ -369,7 +433,15 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   }
 
   // Recuadros [N] de la lista de materiales y hexágonos <N-01> de corte
-  const cuts = (spool ? spool.cuts : res.spools.flatMap((s) => s.cuts)).filter((c) => mainIds.has(c.componentId));
+  const cuts = (spool ? spool.cuts : res.spools.flatMap((s) => s.cuts))
+    .filter((c) => mainIds.has(c.componentId))
+    .sort((a, z) => a.nippleId.localeCompare(z.nippleId, 'es', { numeric: true }));
+  // Un spool puede juntar piezas de dos líneas: si es de otra, va con el nombre entero
+  const cutSpool = (id: string) => {
+    const sp = res.spoolOf.get(id) ?? '';
+    return scope.line && !sp.startsWith(`${scope.line}-SP`) ? sp : sp.replace(/^.*-(SP\d+)$/, '$1');
+  };
+  const spoolColW = Math.min(34, Math.max(19, ...cuts.map((c) => textWidth(cutSpool(c.componentId), 2.35) + 3)));
   const cutOf = new Map(cuts.map((c) => [c.componentId, c]));
   for (const c of main) {
     const mid = midPoint(c);
@@ -420,8 +492,13 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
   const fit = (max: number, below: number) => Math.max(1, Math.min(max, Math.floor((y - 1.8 - floorY - below) / TABLE_ROW) - 4));
   const spoolWelds = spool ? [...spool.shopWelds, ...spool.fieldWelds] : [];
   const sheetSpools = res.spools.filter((s) => s.componentIds.some((id) => mainIds.has(id)));
+  // La hoja del spool es la única que lista todas sus soldaduras: antes de cortar la lista va en columnas
+  const weldCap = options.paper === 'A4' ? 8 : 11;
+  const weldCols = Math.min(options.paper === 'A4' ? 2 : 3, Math.max(1, Math.ceil(spoolWelds.length / 6)));
+  const weldRows = Math.ceil(spoolWelds.length / weldCols);
+  const rest = spool ? 'ver el CSV' : 'ver la hoja de cada spool o el CSV';
   const supportsBlock = block(sheetSupports.length);
-  const lastTable = spool ? block(spoolWelds.length) + 8.5 : block(sheetSpools.length);
+  const lastTable = spool ? (weldRows ? (Math.min(weldRows, weldCap) + 3) * TABLE_ROW : 0) + 8.5 : block(sheetSpools.length);
   y = table(
     b,
     tx,
@@ -436,7 +513,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
       { h: 'Descripción', w: tableW - 33 - schW, align: 'l' }
     ],
     bom.map((r) => [String(r.item), r.qty, r.nd, r.schClass, r.description]),
-    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + supportsBlock + lastTable)
+    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + supportsBlock + lastTable),
+    rest
   );
 
   if (cuts.length) {
@@ -448,13 +526,13 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
       'LISTA DE CORTES',
       [
         { h: 'Corte', w: 15, align: 'c' },
-        ...(spool ? [] : [{ h: 'Spool', w: 19, align: 'c' as const }]),
+        ...(spool ? [] : [{ h: 'Spool', w: spoolColW, align: 'c' as const }]),
         { h: 'ND', w: 13, align: 'c' },
         { h: 'Largo mm', w: 18, align: 'r' },
-        { h: 'Extremos', w: tableW - (spool ? 46 : 65), align: 'l' }
+        { h: 'Extremos', w: tableW - 46 - (spool ? 0 : spoolColW), align: 'l' }
       ],
       cuts.map((c) => {
-        const spId = res.spoolOf.get(c.componentId)?.replace(/^.*-(SP\d+)$/, '$1') ?? '';
+        const spId = cutSpool(c.componentId);
         return [
           c.nippleId,
           ...(spool ? [] : [spId]),
@@ -463,7 +541,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
           `${c.endFinish1} / ${c.endFinish2}`
         ];
       }),
-      fit(options.paper === 'A4' ? 10 : 14, supportsBlock + lastTable)
+      fit(options.paper === 'A4' ? 10 : 14, supportsBlock + lastTable),
+      rest
     );
   }
 
@@ -482,7 +561,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
         { h: 'Apoyo', w: 24, align: 'r' }
       ],
       sheetSupports.map((mark) => {
-        const host = graph.supportHost(mark);
+        const host = hostOf.get(mark.id);
         const frame = host ? supportFrame(mark, host) : null;
         const nd = host ? fmtNd(host.parameters.nominalDiameter) : '—';
         const shapeName = SUPPORT_SHAPES[shapeOf(mark)].name;
@@ -495,32 +574,35 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
               : '—';
         return [mark.tag || '—', shapeName, nd, axisEl, supportEl];
       }),
-      fit(options.paper === 'A4' ? 6 : 10, lastTable)
+      fit(options.paper === 'A4' ? 8 : 20, lastTable),
+      rest
     );
   }
 
   if (spool) {
     const ws = spoolWelds;
     if (ws.length) {
+      // Se lee de arriba abajo y después a la columna siguiente
+      const maxWeldRows = fit(weldCap, 8.5);
+      const perCol = Math.min(weldRows, maxWeldRows);
+      const cell = (w?: SpoolWeld) =>
+        w ? [w.number, w.type, fmtNd(w.nominalDiameter), w.kind === 'SHOP' ? 'Taller' : w.kind === 'FW' ? 'Campo' : `Campo +${w.allowanceMm} mm`] : ['', '', '', ''];
+      const shownRows = Array.from({ length: perCol }, (_, r) => Array.from({ length: weldCols }, (_, c) => cell(ws[c * perCol + r])).flat());
+      const hidden = ws.length - perCol * weldCols;
       y = table(
         b,
         tx,
         y - 1.8,
         tableW,
-        `SOLDADURAS (${spool.weldInches} pulg-diám taller)`,
-        [
-          { h: 'N°', w: 18, align: 'l' },
-          { h: 'Tipo', w: 13, align: 'c' },
-          { h: 'ND', w: 13, align: 'c' },
-          { h: 'Lugar', w: tableW - 44, align: 'l' }
-        ],
-        ws.map((w) => [
-          w.number,
-          w.type,
-          fmtNd(w.nominalDiameter),
-          w.kind === 'SHOP' ? 'Taller' : w.kind === 'FW' ? 'Campo' : `Campo +${w.allowanceMm} mm`
-        ]),
-        fit(options.paper === 'A4' ? 8 : 11, 8.5)
+        `SOLDADURAS (${spool.weldInches} pulg-diám taller)${hidden > 0 ? ` · ${hidden} MÁS EN EL CSV` : ''}`,
+        Array.from({ length: weldCols }, () => [
+          { h: 'N°', w: 16, align: 'l' as const },
+          { h: 'Tipo', w: 11, align: 'c' as const },
+          { h: 'ND', w: 11, align: 'c' as const },
+          { h: 'Lugar', w: tableW / weldCols - 38, align: 'l' as const }
+        ]).flat(),
+        shownRows,
+        maxWeldRows
       );
     }
     const env = spool.envelopeMm.map((v) => Math.round(v)).join(' x ');
@@ -530,7 +612,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
       1.9,
       'TABLE_TEXT'
     );
-    const weight = computeWeights(graph, res).spools.get(spool.id)!;
+    const weight = model.weights().spools.get(spool.id)!;
     const cg = weight.center;
     b.text(
       [tx + 2, y - 6.6],
@@ -557,7 +639,8 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
         { h: 'Envolvente mm', w: tableW - 66, align: 'r' }
       ],
       sheetSpools.map((s) => [s.id, String(s.cuts.length), String(s.shopWelds.length), s.envelopeMm.map((v) => Math.round(v)).join('x')]),
-      fit(options.paper === 'A4' ? 8 : 11, 0)
+      fit(options.paper === 'A4' ? 8 : 11, 0),
+      rest
     );
   }
 
@@ -570,7 +653,7 @@ function buildSheet(graph: PipingGraph, res: SpoolResult, scope: Scope, options:
     b.text([tx + qrSize + 6, qy + qrSize - 12.5], 'en Achero y registrar sus soldaduras', 1.9, 'TEXT');
   }
   notes.forEach((n, i) => b.text([tx + 1.8, notesY + (notes.length - i - 1) * 3 + 0.8], fitText(n, 1.8, tableW - 3.6), 1.8, 'TEXT'));
-  const lineComps = scope.line ? all.filter((c) => lineOf(graph, c) === scope.line) : all;
+  const lineComps = spool ? main : scope.line ? all.filter((c) => lineOf(graph, c) === scope.line) : all;
   titleBlock(b, tx, MARGIN, tableW, tbH, graph, lineComps, spool, title, options);
 
   return { name: scope.name, width: W, height: H, prims: b.prims, theme };

@@ -48,6 +48,8 @@ export function drawDimensions(
   graph: PipingGraph,
   comps: Component[],
   supports: SupportMark[],
+  /** Derivaciones que salen de cada caño, también las de otra línea: hay que saber dónde perforar */
+  oletsOf: Map<string, Component[]>,
   P: (v: THREE.Vector3) => Pt,
   iso: (v: THREE.Vector3) => Pt
 ) {
@@ -112,7 +114,7 @@ export function drawDimensions(
         if (oc && !INLINE.has(oc.type)) candidates.add(oc);
       }
     }
-    for (const c of comps) if (c.type === 'OLET') candidates.add(c);
+    for (const id of leg.ids) for (const o of oletsOf.get(id) ?? []) candidates.add(o);
     for (const c of candidates) for (const p of dimPoints(graph, c)) if (onLeg(leg, p)) pts.push(p);
     // Incluir posiciones de soportes sobre el tramo
     for (const sup of supports) {

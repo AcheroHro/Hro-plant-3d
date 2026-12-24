@@ -4,6 +4,7 @@ import { SpecDatabaseReader } from '../specs/SpecDatabaseReader';
 import { ConnectionRule } from '../specs/connectionRules';
 import { plantEndToAppEnd, wallThicknessFromSchedule } from '../specs/units';
 import { calculateElbowPlacement } from '../math/elbowSolver';
+import { PointIndex } from '../spatial/pointIndex';
 import {
   Component,
   ComponentType,
@@ -16,6 +17,7 @@ import {
   PcfBlock,
   PcfDocument,
   boreToInch,
+  PcfSection,
   componentTypeForBlock,
   directionVector,
   endsFromSkey,
@@ -69,6 +71,8 @@ export interface PcfImportResult {
   componentCount: number;
   pipeCount: number;
   lineReference: string;
+  /** Líneas (PIPELINE-REFERENCE) con piezas; un PCF puede traer varias */
+  lineReferences: string[];
   /** Bloques que no son piezas (WELD, GASKET, SUPPORT...) y no se importaron */
   skipped: Record<string, number>;
   warnings: string[];
@@ -90,7 +94,7 @@ export interface PcfBatchImportResult {
   graph: PipingGraph;
   /** Estado serializado que contiene únicamente las piezas y juntas nuevas agregadas en este lote */
   addedState: SerializedGraphState;
-  importedFiles: { name: string; lineReference: string; componentCount: number; pipeCount: number }[];
+  importedFiles: { name: string; lineReference: string; lineReferences: string[]; componentCount: number; pipeCount: number }[];
   duplicateSkippedCount: number;
   totalComponentsAdded: number;
   totalPipesAdded: number;
@@ -113,36 +117,22 @@ function commonPrefix(strings: string[]): string {
   return prefix.replace(/[\s_.-]+$/, '').trim();
 }
 
-function isExactDuplicateComponent(candidate: Component, existing: Iterable<Component>): boolean {
+/** ¿Ya hay una pieza igual en el mismo lugar? `placed` tiene las bocas de las que ya están */
+function isExactDuplicateComponent(candidate: Component, placed: PointIndex<Component>): boolean {
   if (candidate.ports.length === 0) return false;
-  for (const e of existing) {
+  for (const { item: e } of placed.near(candidate.ports[0].position, DUP_POS_TOL)) {
     if (e.type !== candidate.type || e.ports.length !== candidate.ports.length) continue;
     if (candidate.ports.length === 1) {
-      if (
-        candidate.ports[0].position.distanceTo(e.ports[0].position) <= DUP_POS_TOL &&
-        candidate.ports[0].direction.dot(e.ports[0].direction) > 0.98
-      ) {
-        return true;
-      }
+      if (candidate.ports[0].direction.dot(e.ports[0].direction) > 0.98) return true;
       continue;
     }
     const used = new Set<number>();
-    let allMatched = true;
-    for (const cp of candidate.ports) {
-      let matched = false;
-      for (let j = 0; j < e.ports.length; j++) {
-        if (used.has(j)) continue;
-        if (cp.position.distanceTo(e.ports[j].position) <= DUP_POS_TOL) {
-          used.add(j);
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) {
-        allMatched = false;
-        break;
-      }
-    }
+    const allMatched = candidate.ports.every((cp) => {
+      const j = e.ports.findIndex((ep, k) => !used.has(k) && cp.position.distanceTo(ep.position) <= DUP_POS_TOL);
+      if (j < 0) return false;
+      used.add(j);
+      return true;
+    });
     if (allMatched) return true;
   }
   return false;
@@ -211,7 +201,8 @@ export class PcfImporter {
     // Soldaduras de campo del PCF (SKEY WF / FW / FFW): se marcan en la junta al conectar
     const fieldWelds: { pos: THREE.Vector3; kind: 'FW' | 'FFW'; allowance?: number }[] = [];
     for (const block of doc.blocks) {
-      const pb = parseBlock(block, doc.boreUnits);
+      const units = doc.sections[block.section].boreUnits;
+      const pb = parseBlock(block, units);
       if (pb) {
         parsed.push(pb);
         continue;
@@ -220,7 +211,7 @@ export class PcfImporter {
       if (block.type === 'WELD') {
         const skey = block.lines.find((l) => l.key === 'SKEY')?.tokens[1]?.toUpperCase() ?? '';
         const ep = block.lines.find((l) => l.key === 'END-POINT');
-        const p = ep ? readPoint(ep, 0, doc.boreUnits) : null;
+        const p = ep ? readPoint(ep, 0, units) : null;
         const allowance = parseFloat(block.lines.find((l) => l.key === 'FIELD-FIT-ALLOWANCE')?.tokens[1] ?? '');
         const ffw = skey === 'FFW' || Number.isFinite(allowance);
         if (p && (skey === 'WF' || skey === 'FW' || skey === 'FFW')) {
@@ -229,47 +220,51 @@ export class PcfImporter {
       }
     }
 
-    const headerSpec = doc.headerSpec || activeSpec;
     const fallbackRef = options.sourceName ? cleanFileBase(options.sourceName) : '';
-    const lineRef = doc.pipelineReference || fallbackRef || `100-${headerSpec}`;
+    const specOf = (sec: PcfSection) => sec.headerSpec || activeSpec;
+    const refOf = (sec: PcfSection) => sec.pipelineReference || fallbackRef || `100-${specOf(sec)}`;
+    // Las cabeceras sin piezas (línea vacía) no cuentan como línea
+    const used = new Set(parsed.map((p) => p.block.section));
+    const sections = doc.sections.filter((_, i) => used.has(i));
+    const first = sections[0] ?? doc.sections[0];
+    const lineRef = refOf(first);
     const firstNd = parsed.find((p) => p.ends[0]?.bore)?.ends[0].bore ?? 2;
-    const graph = new PipingGraph(headerSpec, firstNd, 'SCH 40');
+    const graph = new PipingGraph(specOf(first), firstNd, 'SCH 40');
     graph.activeLineNumber = lineRef;
     if (options.connectionRules) graph.connectionRules = options.connectionRules;
+    const lineHeaders: NonNullable<NonNullable<PipingGraph['pcfInfo']>['lineHeaders']> = {};
+    for (const sec of sections) {
+      lineHeaders[refOf(sec)] ??= { header: sec.header, boreUnits: sec.boreUnits, sourceName: options.sourceName };
+    }
     graph.pcfInfo = {
-      header: doc.header,
-      boreUnits: doc.boreUnits,
+      header: first.header,
+      boreUnits: first.boreUnits,
       sourceName: options.sourceName,
       skipped: Object.keys(skipped).length ? skipped : undefined,
-      lineHeaders: {
-        [lineRef]: {
-          header: doc.header,
-          boreUnits: doc.boreUnits,
-          sourceName: options.sourceName
-        }
-      }
+      lineHeaders
     };
-    if (doc.coordUnits !== 'MM') warnings.push('El PCF usa coordenadas en pulgadas: la app trabaja en mm.');
+    if (doc.sections.some((sec) => sec.coordUnits !== 'MM')) warnings.push('El PCF usa coordenadas en pulgadas: la app trabaja en mm.');
 
     // Todos los puntos de conexión, para saber qué toca qué (cara de brida, boca del tapón)
-    const allPoints: { owner: number; type: ComponentType; p: THREE.Vector3 }[] = [];
+    const allPoints = new PointIndex<{ owner: number; type: ComponentType }>(JOIN_TOL * 10);
     parsed.forEach((pb, i) => {
-      for (const g of [...pb.ends, ...pb.branches]) allPoints.push({ owner: i, type: pb.type, p: g.pos });
+      for (const g of [...pb.ends, ...pb.branches]) allPoints.add(g.pos, { owner: i, type: pb.type });
     });
     const touches = (owner: number, p: THREE.Vector3, filter?: (t: ComponentType) => boolean) =>
-      allPoints.some((o) => o.owner !== owner && (!filter || filter(o.type)) && o.p.distanceTo(p) <= JOIN_TOL);
+      allPoints.near(p, JOIN_TOL).some(({ item }) => item.owner !== owner && (!filter || filter(item.type)));
 
     let pipeCount = 0;
     parsed.forEach((pb, idx) => {
-      const comp = PcfImporter.buildComponent(pb, idx, doc, headerSpec, lineRef, specReader, touches, warnings);
+      const comp = PcfImporter.buildComponent(pb, idx, doc, specOf(doc.sections[pb.block.section]), refOf(doc.sections[pb.block.section]), specReader, touches, warnings);
       if (!comp) return;
       graph.addComponent(comp);
       if (comp.type === 'PIPE') pipeCount++;
     });
 
     PcfImporter.connectCoincidentPorts(graph);
+    const joints = fieldWelds.length ? Array.from(graph.joints.values()) : [];
     for (const fw of fieldWelds) {
-      const joint = Array.from(graph.joints.values()).find((j) => j.type !== 'FLANGED' && j.position.distanceTo(fw.pos) <= JOIN_TOL);
+      const joint = joints.find((j) => j.type !== 'FLANGED' && j.position.distanceTo(fw.pos) <= JOIN_TOL);
       if (joint) graph.setFieldWeld(joint.id, fw.kind, fw.allowance);
     }
 
@@ -278,6 +273,7 @@ export class PcfImporter {
       componentCount: graph.components.size,
       pipeCount,
       lineReference: lineRef,
+      lineReferences: Object.keys(lineHeaders),
       skipped,
       warnings
     };
@@ -548,12 +544,12 @@ export class PcfImporter {
     return `${bases[0] || 'PCF'} + ${files.length - 1} PCF`;
   }
 
-  /** Vista previa rápida de archivo → PIPELINE-REFERENCE para mostrar en el diálogo de importación */
-  public static extractLinePreview(files: PcfBatchFile[]): { fileName: string; lineRef: string }[] {
+  /** Vista previa rápida de archivo → líneas (PIPELINE-REFERENCE) para mostrar en el diálogo de importación */
+  public static extractLinePreview(files: PcfBatchFile[]): { fileName: string; lineRef: string; lineRefs: string[] }[] {
     return files.map((f) => {
-      const m = /^\s*PIPELINE-REFERENCE\s+(.+)$/m.exec(f.content);
-      const ref = m?.[1]?.trim() || cleanFileBase(f.name) || f.name;
-      return { fileName: f.name, lineRef: ref };
+      const found = [...f.content.matchAll(/^PIPELINE-REFERENCE[ \t]+(\S.*?)[ \t]*$/gm)].map((m) => m[1]);
+      const lineRefs = found.length ? [...new Set(found)] : [cleanFileBase(f.name) || f.name];
+      return { fileName: f.name, lineRef: lineRefs[0], lineRefs };
     });
   }
 
@@ -588,6 +584,10 @@ export class PcfImporter {
     const usedCompIds = new Set<string>(graph ? graph.components.keys() : []);
     const usedPortIds = new Set<string>(graph ? graph.ports.keys() : []);
     const usedJointIds = new Set<string>(graph ? graph.joints.keys() : []);
+
+    const placed = new PointIndex<Component>(FACE_GAP_TOL);
+    const place = (c: Component) => c.ports.forEach((p) => placed.add(p.position, c));
+    if (graph) for (const c of graph.components.values()) place(c);
 
     for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
       const file = files[fileIdx];
@@ -639,12 +639,11 @@ export class PcfImporter {
 
       const compIdMap = new Map<string, string>();
       const portIdMap = new Map<string, string>();
-      const existingList = Array.from(graph.components.values());
       let addedInFile = 0;
       let pipesInFile = 0;
 
       for (const comp of single.graph.components.values()) {
-        if (isExactDuplicateComponent(comp, existingList)) {
+        if (isExactDuplicateComponent(comp, placed)) {
           duplicateSkippedCount++;
           continue;
         }
@@ -683,7 +682,7 @@ export class PcfImporter {
         };
 
         graph.addComponent(clonedComp);
-        existingList.push(clonedComp);
+        place(clonedComp);
         addedCompIds.add(compId);
         addedInFile++;
         totalComponentsAdded++;
@@ -718,6 +717,7 @@ export class PcfImporter {
       importedFiles.push({
         name: file.name,
         lineReference: single.lineReference,
+        lineReferences: single.lineReferences,
         componentCount: addedInFile,
         pipeCount: pipesInFile
       });
@@ -778,15 +778,14 @@ export class PcfImporter {
   /** Une los puertos que coinciden en posición y están enfrentados, con la regla de Plant */
   public static connectCoincidentPorts(graph: PipingGraph): void {
     const ports = Array.from(graph.ports.values());
-    for (let i = 0; i < ports.length; i++) {
-      const a = ports[i];
+    const open = new PointIndex<Port>(FACE_GAP_TOL);
+    for (const p of ports) if (!p.connectedJointId) open.add(p.position, p);
+    for (const a of ports) {
       if (a.connectedJointId) continue;
       let best: { p: Port; d: number } | null = null;
-      for (let j = 0; j < ports.length; j++) {
-        const b = ports[j];
-        if (i === j || b.connectedJointId || b.componentId === a.componentId) continue;
+      for (const { item: b, d } of open.near(a.position, FACE_GAP_TOL)) {
+        if (b === a || b.connectedJointId || b.componentId === a.componentId) continue;
         if (a.direction.dot(b.direction) > -0.95) continue;
-        const d = a.position.distanceTo(b.position);
         const tol = isFaceEnd(a) && isFaceEnd(b) ? FACE_GAP_TOL : JOIN_TOL;
         if (d <= tol && (!best || d < best.d)) best = { p: b, d };
       }

@@ -1,31 +1,59 @@
 import React, { useMemo, useState } from 'react';
-import { Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { Sheet } from '../core/drawings/sheet';
 import { sheetToSvg } from '../core/drawings/svgWriter';
 import { Modal } from './Modal';
 
+/** Con más hojas que estas, las pestañas no alcanzan: se elige de una lista */
+const MAX_TABS = 12;
+
 /** Vista previa de un juego de planos sobre mesa de Espacio Papel (Paper Space), con ampliación y descarga */
 export const SheetPreview: React.FC<{
-  sheets: Sheet[];
+  /** Nombre de cada hoja */
+  names: string[];
+  /** Hoja a mostrar: se pide solo la que está a la vista */
+  sheet: (index: number) => Sheet;
   onPdf: () => void;
   onDxf?: () => void;
   extra?: React.ReactNode;
-}> = ({ sheets, onPdf, onDxf, extra }) => {
+}> = ({ names, sheet, onPdf, onDxf, extra }) => {
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const index = Math.min(page, Math.max(0, sheets.length - 1));
-  const current = sheets[index];
+  const index = Math.min(page, Math.max(0, names.length - 1));
+  const current = useMemo(() => (names.length ? sheet(index) : null), [names, sheet, index]);
   const svg = useMemo(() => (current ? sheetToSvg(current) : ''), [current]);
   if (!current) return null;
 
+  const icon = 'h-8 w-8 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center';
   const open = () => {
     setZoom(1);
     setExpanded(true);
   };
-  const tabs = (big: boolean) => (
+  const tabs = (big: boolean) => names.length > MAX_TABS ? (
+    <div className="flex items-center gap-1 min-w-0 flex-1">
+      <button type="button" onClick={() => setPage(Math.max(0, index - 1))} disabled={index === 0} className={`${icon} shrink-0 disabled:opacity-40`} aria-label="Hoja anterior">
+        <ChevronLeft size={16} />
+      </button>
+      <select
+        value={index}
+        onChange={(e) => setPage(Number(e.target.value))}
+        aria-label="Hoja"
+        className="h-8 min-w-0 flex-1 max-w-[260px] px-1.5 rounded bg-[#0696d7] border border-[#7dd3fc] text-white text-[11px] font-mono font-bold"
+      >
+        {names.map((n, i) => (
+          <option key={i} value={i}>
+            {i + 1}. {n}
+          </option>
+        ))}
+      </select>
+      <button type="button" onClick={() => setPage(index + 1)} disabled={index >= names.length - 1} className={`${icon} shrink-0 disabled:opacity-40`} aria-label="Hoja siguiente">
+        <ChevronRight size={16} />
+      </button>
+    </div>
+  ) : (
     <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
-      {sheets.map((s, i) => (
+      {names.map((name, i) => (
         <button
           key={i}
           type="button"
@@ -36,12 +64,11 @@ export const SheetPreview: React.FC<{
               : 'bg-[#1c212c] text-slate-300 border-[#343b48] hover:text-white'
           }`}
         >
-          {s.name}
+          {name}
         </button>
       ))}
     </div>
   );
-  const icon = 'h-8 w-8 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center';
 
   return (
     <div className="mb-3 rounded-lg overflow-hidden border border-[#343b48] bg-[#12161f] shadow-inner">

@@ -517,6 +517,8 @@ export function drawSupport(
     b.line([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], 0.35, 'SUPPORT');
     b.line([p[0] - r, p[1] + r], [p[0] + r, p[1] - r], 0.35, 'SUPPORT');
     b.line(add(p, mul(side, r * 1.1)), add(p, mul(side, -r * 1.1)), 0.35, 'SUPPORT');
+    // No tiene pie dibujado: los rótulos señalan el borde del símbolo, no un punto suelto
+    return add(p, mul(away2, r));
   } else if (mark.kind === 'GUIA') {
     // Guía: doble barra paralela al caño + pie
     b.line(p, tip, 0.3, 'SUPPORT');
@@ -524,10 +526,9 @@ export function drawSupport(
     b.line(add(g1, mul(axis2, -2)), add(g1, mul(axis2, 2)), 0.35, 'SUPPORT');
     b.line(add(tip, mul(side, -2)), add(tip, mul(side, 2)), 0.35, 'SUPPORT');
   } else if (mark.kind === 'COLGANTE') {
-    // Colgante: varilla hacia arriba + barra de techo
-    const top = add(p, [0, 5.5]);
-    b.line(p, top, 0.3, 'SUPPORT');
-    b.line([top[0] - 2.2, top[1]], [top[0] + 2.2, top[1]], 0.4, 'SUPPORT');
+    // Colgante: varilla hacia la estructura (arriba, o de costado en un caño vertical) + barra
+    b.line(p, tip, 0.3, 'SUPPORT');
+    b.line(add(tip, mul(side, -2.2)), add(tip, mul(side, 2.2)), 0.4, 'SUPPORT');
   } else {
     // Apoyo clásico: flecha tocando el caño + base zapata
     b.line(p, tip, 0.3, 'SUPPORT');

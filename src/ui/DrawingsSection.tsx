@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { usePipingStore } from '../store/usePipingStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { useUiConfigStore } from '../store/useUiConfigStore';
-import { buildIsoSheets, IsoNorth, IsoSheetOptions } from '../core/drawings/isoSheet';
+import { IsoNorth, IsoSheetOptions, IsoSheetSet, piecesByLine, planIsoSheets } from '../core/drawings/isoSheet';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
 import { sheetsToDxf } from '../core/drawings/dxfWriter';
-import { IsoTheme, PaperSize } from '../core/drawings/sheet';
+import { IsoTheme, PaperSize, Sheet } from '../core/drawings/sheet';
 import { OrthoSection } from './OrthoSection';
 import { SheetPreview } from './SheetPreview';
 import { downloadBytes, downloadFile, shareBytes } from '../utils/fileDownloader';
@@ -40,25 +40,41 @@ export function saveDrawingPrefs(saved: Saved): void {
   }
 }
 
+/** Dibuja todas las hojas de a tandas cortas, para que el teléfono no quede congelado y se vea el avance */
+export async function drawAllSheets(set: IsoSheetSet, onProgress?: (done: number, total: number) => void): Promise<Sheet[]> {
+  const out: Sheet[] = [];
+  let since = performance.now();
+  for (let i = 0; i < set.names.length; i++) {
+    out.push(set.sheet(i));
+    if (performance.now() - since < 100 || i === set.names.length - 1) continue;
+    onProgress?.(i + 1, set.names.length);
+    await new Promise((r) => setTimeout(r, 0));
+    since = performance.now();
+  }
+  return out;
+}
+
 /** Exporta y comparte isométricos en PDF: la línea completa y un plano por spool */
-export function exportDrawingsPdf(
+export async function exportDrawingsPdf(
   graph: ReturnType<typeof usePipingStore.getState>['graph'],
   options: IsoSheetOptions,
   fileBase: string,
   share = false
 ): Promise<boolean> {
   const ui = useUiConfigStore.getState();
-  const sheets = buildIsoSheets(graph, {
+  const set = planIsoSheets(graph, {
     ...loadSaved(),
     qrOrigin: window.location.origin,
     insulationMm: ui.showInsulation ? ui.insulationThicknessMm : 0,
     ...options
   });
+  const sheets = await drawAllSheets(set, (done, total) => usePipingStore.setState({ statusMessage: `Armando planos: ${done} de ${total} hojas…` }));
   const pdf = sheetsToPdf(sheets, { title: fileBase, author: options.drawnBy || 'Achero Plant 3D' });
   const name = `${fileBase.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
   if (share) return shareBytes(name, pdf, 'application/pdf', fileBase);
   downloadBytes(name, pdf, 'application/pdf');
-  return Promise.resolve(true);
+  usePipingStore.setState({ statusMessage: `Planos PDF exportados: ${name} (${sheets.length} hojas).` });
+  return true;
 }
 
 const NORTH_OPTS: { id: IsoNorth; label: string }[] = [
@@ -69,6 +85,13 @@ const NORTH_OPTS: { id: IsoNorth; label: string }[] = [
 ];
 
 const PAPER_OPTS: PaperSize[] = ['A4', 'A3', 'A2', 'A1'];
+
+const NO_SHEETS: IsoSheetSet = {
+  names: [],
+  sheet: () => {
+    throw new Error('No hay hojas para dibujar.');
+  }
+};
 
 export interface DrawingsSectionProps {
   lineRef: string;
@@ -94,6 +117,8 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
   const [includeSpools, setIncludeSpools] = useState(true);
   const [showRevisionClouds, setShowRevisionClouds] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
+  const [line, setLine] = useState('');
+  const [progress, setProgress] = useState<string | null>(null);
 
   const saved = controlledSaved ?? internalSaved;
   const setSaved = (next: Saved) => {
@@ -106,8 +131,14 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
     if (!controlledSaved) saveDrawingPrefs(internalSaved);
   }, [controlledSaved, internalSaved]);
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const lineNames = useMemo(() => piecesByLine(graph).map(([l]) => l), [graph, version]);
+  const oneLine = lineNames.includes(line) ? line : '';
+  // Se escribe fluido en Proyecto o Dibujó: el plano se actualiza atrás
+  const drawnSaved = useDeferredValue(saved);
   const options: IsoSheetOptions = {
-    ...saved,
+    ...drawnSaved,
+    lines: oneLine ? [oneLine] : undefined,
     splitLine,
     qrOrigin: window.location.origin,
     insulationMm: showInsulation ? insulationThicknessMm : 0,
@@ -116,33 +147,48 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
     baseline,
     showRevisionClouds
   };
-  const sheets = useMemo(
-    () => (graph.components.size ? buildIsoSheets(graph, options) : []),
+  const set = useMemo<IsoSheetSet>(
+    () => (graph.components.size ? planIsoSheets(graph, options) : NO_SHEETS),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph, version, saved, includeLine, splitLine, includeSpools, showInsulation, insulationThicknessMm, baseline, showRevisionClouds]
+    [graph, version, oneLine, drawnSaved, includeLine, splitLine, includeSpools, showInsulation, insulationThicknessMm, baseline, showRevisionClouds]
   );
-  const base = `ISO_${lineRef || graph.activeLineNumber}`;
+  const total = set.names.length;
+  const base = `ISO_${oneLine || lineRef || graph.activeLineNumber}`;
 
-  const pdfBytes = () => sheetsToPdf(sheets, { title: base, author: saved.drawnBy || 'Achero Plant 3D' });
+  /** Dibuja lo que falte y sigue; mientras tanto los botones quedan apagados con el avance */
+  const withSheets = async (use: (sheets: Sheet[]) => void | Promise<void>) => {
+    if (progress) return;
+    setProgress('Armando…');
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      await use(await drawAllSheets(set, (done, n) => setProgress(`Armando ${done} de ${n}…`)));
+    } catch (e) {
+      usePipingStore.setState({ statusMessage: `No se pudieron armar los planos: ${(e as Error).message}` });
+    } finally {
+      setProgress(null);
+    }
+  };
+  const pdfBytes = (sheets: Sheet[]) => sheetsToPdf(sheets, { title: base, author: saved.drawnBy || 'Achero Plant 3D' });
   const safeBase = base.replace(/[^a-zA-Z0-9_-]/g, '_');
   const fileName = `${safeBase}.pdf`;
   const dxfFileName = `${safeBase}.dxf`;
-  const download = () => {
-    downloadBytes(fileName, pdfBytes(), 'application/pdf');
+  const savePdf = (sheets: Sheet[]) => {
+    downloadBytes(fileName, pdfBytes(sheets), 'application/pdf');
     usePipingStore.setState({ statusMessage: `Planos PDF exportados: ${fileName} (${sheets.length} hojas).` });
   };
-  const downloadDxf = () => {
+  const download = () => withSheets(savePdf);
+  const downloadDxf = () => withSheets((sheets) => {
     downloadFile(dxfFileName, sheetsToDxf(sheets), 'application/dxf');
     usePipingStore.setState({ statusMessage: `Planos DXF exportados: ${dxfFileName} (${sheets.length} hojas).` });
-  };
-  const share = async () => {
-    const ok = await shareBytes(fileName, pdfBytes(), 'application/pdf', base);
+  });
+  const share = () => withSheets(async (sheets) => {
+    const ok = await shareBytes(fileName, pdfBytes(sheets), 'application/pdf', base);
     if (!ok) {
-      download();
-      setMsg('Este navegador no comparte archivos: se descargó el PDF.');
+      savePdf(sheets);
+      setMsg('No se pudo compartir: se descargó el PDF.');
       setTimeout(() => setMsg(null), 3000);
     }
-  };
+  });
 
   const field = (label: string, key: 'project' | 'drawnBy' | 'revision', placeholder = '') => (
     <label className="flex flex-col gap-0.5">
@@ -190,7 +236,7 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
         <div className="flex items-center justify-between mb-2">
           <span className="font-bold text-slate-100">Planos isométricos y de spools (PDF / DXF)</span>
           <span className="text-[10px] bg-emerald-600/20 text-emerald-300 font-mono font-bold px-2 py-0.5 rounded border border-emerald-600/40">
-            {sheets.length} HOJAS
+            {total} {total === 1 ? 'HOJA' : 'HOJAS'}
           </span>
         </div>
         <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
@@ -259,6 +305,23 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
             </div>
           </label>
         </div>
+        {lineNames.length > 1 && (
+          <label className="flex flex-col gap-0.5 mb-2">
+            <span className="text-[9px] uppercase font-bold text-slate-400">Línea a dibujar</span>
+            <select
+              value={oneLine}
+              onChange={(e) => setLine(e.target.value)}
+              className="h-9 px-2 bg-[#232832] border border-[#434959] rounded text-[11px] text-slate-100 outline-none focus:border-[#0696d7]"
+            >
+              <option value="">Todas ({lineNames.length} líneas)</option>
+              {lineNames.map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 mb-3 text-[11px] text-slate-300">
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={includeLine} onChange={(e) => setIncludeLine(e.target.checked)} className="accent-[#0696d7]" />
@@ -293,21 +356,21 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
           </button>
         </div>
 
-        <SheetPreview sheets={sheets} onPdf={download} onDxf={downloadDxf} extra={extra} />
+        <SheetPreview key={oneLine} names={set.names} sheet={set.sheet} onPdf={download} onDxf={downloadDxf} extra={extra} />
 
         <div className="flex gap-2">
           <button
             type="button"
             onClick={download}
-            disabled={!sheets.length}
+            disabled={!total || !!progress}
             className="flex-1 h-10 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs disabled:opacity-50"
           >
-            ⬇ DESCARGAR PDF
+            {progress ?? '⬇ DESCARGAR PDF'}
           </button>
           <button
             type="button"
             onClick={downloadDxf}
-            disabled={!sheets.length}
+            disabled={!total || !!progress}
             className="h-10 px-3 rounded bg-amber-600/25 border border-amber-500/60 text-amber-200 font-bold text-[11px] hover:bg-amber-600/35 disabled:opacity-50"
           >
             Descargar DXF
@@ -315,7 +378,7 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
           <button
             type="button"
             onClick={share}
-            disabled={!sheets.length}
+            disabled={!total || !!progress}
             className="h-10 px-3 rounded bg-[#181a20] border border-[#434959] text-slate-200 font-bold text-[11px] disabled:opacity-50"
           >
             {msg ? '✓' : 'Compartir'}

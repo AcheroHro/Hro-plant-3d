@@ -31,6 +31,9 @@ import { StructuralElement, structureWorldBounds } from '../core/structure/struc
 import { registerEquipmentSync, useEquipmentStore } from './useEquipmentStore';
 import { registerStructureSync, useStructureStore } from './useStructureStore';
 
+/** Barra comercial: al seguir derecho, el caño se estira hasta este largo antes de agregar otro */
+const STOCK_PIPE_MM = 6000;
+
 /** Choques entre caños y contra equipos y estructuras */
 function detectClashes(graph: PipingGraph): { collidingComponentIds: Set<string> } {
   const { collidingComponentIds } = detectPipingCollisions(graph);
@@ -446,10 +449,11 @@ export const usePipingStore = create<PipingState>((set, get) => {
     connectExecuting = true;
     try {
       for (const leg of legs) {
-        const before = get().selectedPortId;
+        // La versión cambia solo si el tramo se trazó (la boca activa puede ser la misma si el caño se estiró)
+        const before = get().version;
         set({ activeDirection: leg.dir.clone(), numpadValue: String(Math.round(leg.length * 100) / 100) });
         get().applyRouting();
-        if (get().selectedPortId === before) {
+        if (get().version === before) {
           const why = get().statusMessage;
           if (undoSnapshots.length > undoBefore) {
             undoSnapshots.length = undoBefore + 1;
@@ -1798,7 +1802,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const openPorts = importedGraph.getOpenPorts();
       const lastPort = openPorts.length > 0 ? openPorts[openPorts.length - 1] : null;
       const collisions = detectClashes(importedGraph);
-      const importedLines = new Set(batch.importedFiles.map((f) => f.lineReference));
+      const importedLines = new Set(batch.importedFiles.flatMap((f) => f.lineReferences));
 
       if (mode === 'integrate') {
         if (batch.totalComponentsAdded > 0) pushUndoSnapshot();
@@ -1815,7 +1819,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
 
       const fileCount = batch.importedFiles.length;
-      const lineList = batch.importedFiles.map((f) => f.lineReference).filter(Boolean);
+      const lineList = [...importedLines].filter(Boolean);
       const lineSummary =
         lineList.length === 1
           ? `línea ${lineList[0]}`
@@ -1917,10 +1921,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const seq = (get().cameraViewPreset?.seq || 0) + 1;
       switch (preset) {
         case 'TOP':
-          set({ cameraViewPreset: { azimuth: 0, polar: 0.02, seq } });
+          set({ cameraViewPreset: { azimuth: Math.PI, polar: 0.02, seq } });
           break;
         case 'FRONT':
-          set({ cameraViewPreset: { azimuth: 0, polar: Math.PI / 2 - 0.02, seq } });
+          set({ cameraViewPreset: { azimuth: Math.PI, polar: Math.PI / 2 - 0.02, seq } });
           break;
         case 'RIGHT':
           set({ cameraViewPreset: { azimuth: Math.PI / 2, polar: Math.PI / 2 - 0.02, seq } });
@@ -2114,7 +2118,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const prevComponent = graph.components.get(connectingPort.componentId);
 
       const dot = incomingDirection.dot(dir);
-      const isStraight = dot > 0.99;
+      // Hasta 5° la unión absorbe el quiebre (pendientes); con más hace falta un codo
+      const isStraight = dot > Math.cos(THREE.MathUtils.degToRad(5));
       const isOpposed = dot < -0.99;
 
       if (isOpposed) {
@@ -2125,7 +2130,23 @@ export const usePipingStore = create<PipingState>((set, get) => {
       }
 
       if (isStraight) {
-        // Continuación recta
+        // Continuación recta: el mismo caño se estira mientras entre en una barra, sin inventar una soldadura
+        if (prevComponent?.type === 'PIPE' && prevComponent.catalogId === String(pipeSpec.pnpid) && prevComponent.specCode === pipeSpec.specCode && dot > 0.99999) {
+          const total = prevComponent.ports[0].position.distanceTo(prevComponent.ports[1].position) + lengthMm;
+          if (total <= STOCK_PIPE_MM) {
+            snap();
+            graph.updatePipeLength(prevComponent.id, total, connectingPort.id === prevComponent.ports[0].id ? 'end' : 'start');
+            saveGraphToIndexedDb(graph.serialize());
+            set({
+              selectedPortId: connectingPort.id,
+              selectedComponentId: prevComponent.id,
+              collidingComponentIds: detectClashes(graph).collidingComponentIds,
+              version: get().version + 1,
+              statusMessage: `Caño estirado ${Math.round(lengthMm)} mm: ahora mide ${Math.round(total)} mm.`
+            });
+            return;
+          }
+        }
         snap();
         const endPoint = startPoint.clone().add(dir.clone().multiplyScalar(lengthMm));
         const pipe = graph.addPipe(startPoint, endPoint, pipeSpec, lengthMm);
@@ -2171,14 +2192,18 @@ export const usePipingStore = create<PipingState>((set, get) => {
       let pStart = startPoint.clone();
       let vertex = startPoint.clone();
       let canCutPreviousPipe = false;
-      let prevPipeComp = prevComponent;
+      const prevPipeComp = prevComponent;
 
-      if (prevPipeComp && prevPipeComp.type === 'PIPE' && prevPipeComp.centerline.length >= 2) {
-        const prevGross = prevPipeComp.parameters.grossLength || prevPipeComp.centerline[0].distanceTo(prevPipeComp.centerline[1]);
-        if (prevGross >= takeOff + minNipple) {
+      // El caño anterior se acorta para que el vértice quede en su punta. La boca activa puede ser
+      // cualquiera de las dos: el extremo que queda quieto es el otro
+      const farPort = prevPipeComp?.type === 'PIPE' ? prevPipeComp.ports.find((p) => p.id !== connectingPort!.id) : undefined;
+      const prevLength = farPort ? farPort.position.distanceTo(startPoint) : 0;
+      if (prevPipeComp && farPort && prevLength >= takeOff + minNipple) {
+        // Una derivación apoyada en la punta quedaría en el aire
+        const oletInTheWay = graph.oletsOn(prevPipeComp).some((o) => o.centerline[0].distanceTo(startPoint) < takeOff + (o.parameters.reducedOuterDiameter ?? 0) / 2);
+        if (!oletInTheWay) {
           canCutPreviousPipe = true;
-          vertex = startPoint.clone();
-          pStart = prevPipeComp.centerline[0].clone();
+          pStart = farPort.position.clone();
         }
       }
 
@@ -2211,25 +2236,11 @@ export const usePipingStore = create<PipingState>((set, get) => {
         }
 
         if (canCutPreviousPipe && prevPipeComp) {
-          const prevStart = prevPipeComp.centerline[0].clone();
-          const cutPoint1 = vertex.clone().sub(uIn.clone().multiplyScalar(takeOff));
-          const netIncoming = prevStart.distanceTo(cutPoint1);
-
-          // El caño se rehace más corto: conserva la unión que tenía aguas arriba
-          const upJointId = prevPipeComp.ports[0].connectedJointId;
-          const upJoint = upJointId ? graph.joints.get(upJointId) : undefined;
-          const upPortId = upJoint ? (upJoint.portAId === prevPipeComp.ports[0].id ? upJoint.portBId : upJoint.portAId) : null;
-
-          graph.removeComponent(prevPipeComp.id);
-          const newPrevPipe = graph.addPipe(prevStart, cutPoint1, pipeSpec, netIncoming);
-          if (upJoint && upPortId) {
-            const rejoined = graph.connectPorts(upPortId, newPrevPipe.ports[0].id, upJoint.type, { gapMm: upJoint.gapMm });
-            Object.assign(rejoined, { ...upJoint, id: rejoined.id, portAId: rejoined.portAId, portBId: rejoined.portBId });
-          }
-
-          const placement = calculateElbowPlacement(prevStart, vertex, pNext, takeOff, elbowSpec.radius);
+          const netIncoming = prevLength - takeOff;
+          const placement = calculateElbowPlacement(pStart, vertex, pNext, takeOff, elbowSpec.radius);
+          graph.updatePipeLength(prevPipeComp.id, netIncoming, connectingPort.id === prevPipeComp.ports[0].id ? 'end' : 'start');
           const elbow = addElbow(placement);
-          graph.connectPorts(newPrevPipe.ports[1].id, elbow.ports[0].id);
+          graph.connectPorts(connectingPort.id, elbow.ports[0].id);
 
           const netOutgoing = placement.netLengthOutgoing;
           const pipeOut = graph.addPipe(placement.cutPoint2, pNext, pipeSpec, netOutgoing);
@@ -2446,10 +2457,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       try {
         set({ nominalDiameter: start.nominalDiameter });
         for (const leg of route.legs) {
-          const before = get().selectedPortId;
+          const before = get().version;
           set({ activeDirection: leg.dir.clone(), numpadValue: String(Math.round(leg.length * 100) / 100) });
           get().applyRouting();
-          if (get().selectedPortId === before) return rollback(get().statusMessage);
+          if (get().version === before) return rollback(get().statusMessage);
         }
         const lastId = get().selectedPortId;
         let successMsg = `Bocas conectadas con ${route.legs.length} tramo${route.legs.length > 1 ? 's' : ''} y ${route.bends} codo${route.bends === 1 ? '' : 's'} (${Math.round(route.totalLength)} mm de eje a eje).`;

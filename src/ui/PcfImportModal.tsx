@@ -30,9 +30,12 @@ export const PcfImportModal: React.FC = () => {
   if (!pending) return null;
 
   const count = pending.files.length;
+  const lineCount = pending.lines.reduce((n, l) => n + l.lineRefs.length, 0);
   const run = async (mode: 'new' | 'integrate') => {
     if (busy) return;
     setBusy(true);
+    // Que se vea "Cargando" antes de ponerse a leer un archivo grande
+    await new Promise((r) => setTimeout(r, 50));
     try {
       await confirm(mode, mode === 'new' ? newName : undefined);
     } finally {
@@ -56,7 +59,7 @@ export const PcfImportModal: React.FC = () => {
                 {count === 1 ? 'Cargar archivo PCF' : `Cargar ${count} archivos PCF juntos`}
               </h2>
               <span className="text-[11px] text-slate-400 leading-tight">
-                Elegí qué hacer con {count === 1 ? 'el archivo' : 'los archivos'}
+                {busy ? 'Cargando las piezas…' : `Elegí qué hacer con ${count === 1 ? 'el archivo' : 'los archivos'}`}
               </span>
             </div>
           </div>
@@ -79,8 +82,11 @@ export const PcfImportModal: React.FC = () => {
                 <span className="text-slate-200 font-medium truncate" title={item.fileName}>
                   {item.fileName}
                 </span>
-                <span className="text-[10px] font-mono font-bold text-sky-300 bg-[#0b3550]/60 border border-[#38bdf8]/40 rounded px-1.5 py-0.5 shrink-0 max-w-[48%] truncate">
-                  {item.lineRef}
+                <span
+                  title={item.lineRefs.join(', ')}
+                  className="text-[10px] font-mono font-bold text-sky-300 bg-[#0b3550]/60 border border-[#38bdf8]/40 rounded px-1.5 py-0.5 shrink-0 max-w-[48%] truncate"
+                >
+                  {item.lineRefs.length > 1 ? `${item.lineRefs.length} líneas` : item.lineRef}
                 </span>
               </div>
             ))}
@@ -105,7 +111,7 @@ export const PcfImportModal: React.FC = () => {
               </div>
               <div className="text-[11px] text-slate-300 leading-snug mt-0.5">
                 {count === 1
-                  ? 'Agrega esta línea al modelo actual sin borrar lo que ya tenés. Podés deshacer en un toque.'
+                  ? `Agrega ${lineCount === 1 ? 'esta línea' : `sus ${lineCount} líneas`} al modelo actual sin borrar lo que ya tenés. Podés deshacer en un toque.`
                   : `Suma los ${count} archivos al mismo modelo sin borrar lo existente y une bocas coincidentes.`}
               </div>
             </div>

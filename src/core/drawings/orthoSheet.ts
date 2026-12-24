@@ -451,7 +451,7 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   if (plan) {
     const planAt = mapOf(plan);
     const nx = hasIsoQuad ? Math.min(xA + size(colA) * k + 11, xB - PAD.left - 2) : area.x1 - 9;
-    const ny = hasIsoQuad ? planAt(plan.ext.u0, plan.ext.v1)[1] - 4 : area.y0 + 12;
+    const ny = hasIsoQuad ? planAt(plan.ext.u0, plan.ext.v1)[1] - 6.5 : area.y0 + 12;
     drawPlanNorth(b, [Math.max(area.x0 + 9, Math.min(area.x1 - 8, nx)), Math.max(area.y0 + 11, Math.min(area.y1 - 12, ny))]);
   }
 
@@ -630,6 +630,7 @@ function drawRightColumn(
     });
 
   const rawNotes = [
+...(b.omitted ? [`${b.omitted} rótulos de línea omitidos: no entran a esta escala. Recortá la zona.`] : []),
     ...cutNotes,
     ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
     ...(cutNotes.length || o.box ? ['Equipos y accesorios no se cortan: se dibujan enteros.'] : []),
@@ -1568,9 +1569,15 @@ function drawViewLabels(
   o: OrthoOptions,
   tagged: (text: string) => boolean
 ) {
-  const label = (p: Pt, text: string, size: number) => {
+  const label = (p: Pt, text: string, size: number, optional = false) => {
     const hw = textWidth(text, size, true) / 2 + 0.6;
-    const { c, edge, leader } = b.place(p, hw, size / 2 + 0.4, { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5 });
+    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5 };
+    const spot = optional ? b.placeIfFits(p, hw, size / 2 + 0.4, opts) : b.place(p, hw, size / 2 + 0.4, opts);
+    if (!spot) {
+      b.omitted++;
+      return;
+    }
+    const { c, edge, leader } = spot;
     if (leader) {
       b.line(edge, p, 0.14, 'TEXT');
       b.circle(p, 0.4, 0.1, 'TEXT', true);
@@ -1617,7 +1624,7 @@ function drawViewLabels(
   }
 
   for (const { key, text, at } of lineTags(graph, view.bodies, P, { showBop: o.showBop })) {
-    if (tagged(key)) label(at, text, 2.2);
+    if (tagged(key)) label(at, text, 2.2, true);
   }
 }
 

@@ -14,12 +14,12 @@ const FACES: { label: string; title: string; transform: string; azimuth: number;
   { label: 'ABAJO', title: 'Vista desde abajo', transform: `rotateX(-90deg) translateZ(${HALF}px)`, azimuth: Math.PI, polar: Math.PI - 0.05 }
 ];
 
-/** Cuadrantes isométricos estándar de AutoCAD (SO, SE, NO, NE) */
-const ISO_CORNERS: { label: string; title: string; azimuth: number; polar: number }[] = [
-  { label: 'SO', title: 'Isométrica Sudoeste', azimuth: -Math.PI / 4, polar: Math.PI / 3 },
-  { label: 'SE', title: 'Isométrica Sudeste', azimuth: Math.PI / 4, polar: Math.PI / 3 },
-  { label: 'NO', title: 'Isométrica Noroeste', azimuth: (-3 * Math.PI) / 4, polar: Math.PI / 3 },
-  { label: 'NE', title: 'Isométrica Noreste', azimuth: (3 * Math.PI) / 4, polar: Math.PI / 3 }
+/** Cuadrantes isométricos de AutoCAD: desde dónde se mira. La cámara va a (sen azimut, cos azimut), con +Y al norte */
+export const ISO_CORNERS: { label: string; title: string; azimuth: number; polar: number }[] = [
+  { label: 'SO', title: 'Isométrica Sudoeste', azimuth: (-3 * Math.PI) / 4, polar: Math.PI / 3 },
+  { label: 'SE', title: 'Isométrica Sudeste', azimuth: (3 * Math.PI) / 4, polar: Math.PI / 3 },
+  { label: 'NO', title: 'Isométrica Noroeste', azimuth: -Math.PI / 4, polar: Math.PI / 3 },
+  { label: 'NE', title: 'Isométrica Noreste', azimuth: Math.PI / 4, polar: Math.PI / 3 }
 ];
 
 interface ViewCubeProps {
@@ -132,7 +132,7 @@ export const ViewCube = forwardRef<HTMLDivElement, ViewCubeProps>(
           )}
         </div>
         {/* 4 vistas isométricas rápidas estilo esquinas del ViewCube */}
-        <div className="grid grid-cols-4 gap-0.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 sm:gap-0.5">
           {ISO_CORNERS.map((c) => (
             <button
               key={c.label}
@@ -140,7 +140,7 @@ export const ViewCube = forwardRef<HTMLDivElement, ViewCubeProps>(
               onClick={() => onView(c.azimuth, c.polar)}
               title={c.title}
               aria-label={c.title}
-              className="h-6 px-1.5 rounded bg-[#1e2632]/85 border border-[#3a4150] text-[8px] font-mono font-bold text-slate-300 active:bg-[#0696d7] active:text-white"
+              className="h-8 w-9 sm:h-6 sm:w-auto sm:px-1.5 rounded bg-[#1e2632]/85 border border-[#3a4150] text-[10px] sm:text-[8px] font-mono font-bold text-slate-300 active:bg-[#0696d7] active:text-white"
             >
               {c.label}
             </button>
