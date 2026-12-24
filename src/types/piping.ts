@@ -61,6 +61,10 @@ export interface PartVisualDims {
   actuatorLength?: number;
   actuator?: 'wheel' | 'lever' | 'none';
   valveKind?: 'gate' | 'globe' | 'ball' | 'check' | 'butterfly' | 'plug' | 'other';
+  /** Instrumentos: manómetro, transmisor (una boca), caudalímetro con cabezal o cuerpo simple en línea */
+  instrument?: 'gauge' | 'transmitter' | 'meter' | 'body';
+  /** Instrumentos de una boca: largo del cabezal (mm) */
+  headLength?: number;
 }
 
 /** Línea de un bloque PCF tal como venía en el archivo */

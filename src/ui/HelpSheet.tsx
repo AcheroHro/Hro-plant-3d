@@ -37,7 +37,8 @@ const TOUCH: HelpGroup[] = [
     rows: [
       ['Poner pieza (en la barra de abajo)', 'Con una boca elegida, muestra lo que la spec tiene en ese diámetro y lo pone en la boca.'],
       ['Mantener apretado un botón con flecha', 'Abre las variantes de la spec: otra familia, otra medida, plano abajo o arriba.'],
-      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.']
+      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.'],
+      ['Instrumentos', 'Caudalímetros en línea, con sus bridas; manómetros y transmisores en una boca de 3/8" a 1". Se ofrecen los que se pueden unir a la boca, con cualquier spec. En el menú del caño, Derivación arma un manómetro completo de un toque.']
     ]
   },
   {
@@ -105,7 +106,8 @@ const MOUSE: HelpGroup[] = [
     rows: [
       ['Clic en un botón de Piezas', 'Pone en la boca activa la pieza que la spec tiene en ese diámetro.'],
       ['Clic derecho en un botón con flecha', 'Abre las variantes de la spec: otra familia, otra medida, plano abajo o arriba.'],
-      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.']
+      ['Válvula bridada y brida ciega', 'Entran con sus bridas y juntas.'],
+      ['Instrumentos', 'Caudalímetros en línea, con sus bridas; manómetros y transmisores en una boca de 3/8" a 1". Se ofrecen los que se pueden unir a la boca, con cualquier spec. En el menú del caño, Derivación arma un manómetro completo de un toque.']
     ]
   },
   {

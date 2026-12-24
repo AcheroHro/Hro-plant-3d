@@ -1,6 +1,8 @@
 import { ComponentType } from '../../types/piping';
 import { CatalogPart, PartCategory } from './catalogTypes';
 import type { SpecDatabaseReader } from './SpecDatabaseReader';
+import { INSTRUMENT_LABEL, InstrumentKind } from './instrumentKind';
+import { InstrumentOption, mountableInstruments } from './instruments';
 import { ValveKind, valveKindFrom } from './valveKind';
 
 export type { ValveKind } from './valveKind';
@@ -29,9 +31,13 @@ export type PieceIconKind =
   | 'valvePlug'
   | 'valve'
   | 'cap'
-  | 'coupling';
+  | 'coupling'
+  | 'gauge'
+  | 'transmitter'
+  | 'flowMeter'
+  | 'instrument';
 
-export type PaletteGroupId = 'tramo' | 'derivaciones' | 'reducciones' | 'bridas' | 'valvulas' | 'cierres';
+export type PaletteGroupId = 'tramo' | 'derivaciones' | 'reducciones' | 'bridas' | 'valvulas' | 'instrumentos' | 'cierres';
 
 export const PALETTE_GROUPS: { id: PaletteGroupId; title: string }[] = [
   { id: 'tramo', title: 'Caño y codos' },
@@ -39,6 +45,7 @@ export const PALETTE_GROUPS: { id: PaletteGroupId; title: string }[] = [
   { id: 'reducciones', title: 'Reducciones' },
   { id: 'bridas', title: 'Bridas' },
   { id: 'valvulas', title: 'Válvulas' },
+  { id: 'instrumentos', title: 'Instrumentos' },
   { id: 'cierres', title: 'Cierres' }
 ];
 
@@ -56,6 +63,8 @@ export interface PieceInsertOptions {
   eccentric?: boolean;
   /** Reducción excéntrica: de qué lado queda la generatriz recta */
   flat?: 'abajo' | 'arriba';
+  /** Instrumento: spec de donde sale, si no es la activa */
+  fromSpec?: string;
   /** Te reducida: diámetro del ramal */
   branchNd?: number;
 }
@@ -144,7 +153,7 @@ function head(desc: string, parts = 1): string {
  * como las elegiría Plant (prioridades del .pspx y extremo de la boca activa); el resto de las
  * familias queda como variante de cada botón.
  */
-export function buildPaletteItems(reader: SpecDatabaseReader, nd: number, port?: ActivePortInfo | null): PaletteItem[] {
+export function buildPaletteItems(reader: SpecDatabaseReader, nd: number, port?: ActivePortInfo | null, instruments: readonly SpecDatabaseReader[] = []): PaletteItem[] {
   const cat = reader.catalog;
   const size = (d: number) => cat.sizeLabel(d);
   const connectToEndType = port?.plantEndType;
@@ -381,6 +390,37 @@ export function buildPaletteItems(reader: SpecDatabaseReader, nd: number, port?:
     };
     const item = make(list[0], false);
     if (list.length > 1) item.variants = list.map((p) => make(p, true));
+    items.push(item);
+  }
+
+  // ------------------------------------------------------------------ instrumentos: solo los que se pueden montar en esta boca
+  const mountable = mountableInstruments(reader, instruments, nd, port, cat.rules);
+  const kinds: [InstrumentKind, PieceIconKind][] = [
+    ['flow', 'flowMeter'],
+    ['pressure', 'gauge'],
+    ['temperature', 'transmitter'],
+    ['orifice', 'instrument'],
+    ['strainer', 'instrument'],
+    ['other', 'instrument']
+  ];
+  for (const [kind, icon] of kinds) {
+    const list = mountable.filter((o) => o.kind === kind);
+    if (!list.length) continue;
+    const make = (o: InstrumentOption, variant: boolean): PaletteItem => {
+      const end = o.part.ports[0].endType.toUpperCase();
+      const cls = o.part.pressureClass ?? o.part.ports[0].pressureClass;
+      return {
+        id: variant ? `instrument:${o.reader.specName}:${famKey(o.part)}` : `instrument:${kind}`,
+        group: 'instrumentos',
+        label: variant ? [END_NAME[end] ?? end, cls && `clase ${cls}`].filter(Boolean).join(' · ') : INSTRUMENT_LABEL[kind],
+        badge: END_BADGE[end] ?? end,
+        icon,
+        description: `${o.part.familyDesc} (${o.reader.specName})`,
+        insert: { type: 'INSTRUMENT', options: { familyId: famKey(o.part), fromSpec: o.reader.specName } }
+      };
+    };
+    const item = make(list[0], false);
+    if (list.length > 1) item.variants = list.map((o) => make(o, true));
     items.push(item);
   }
 

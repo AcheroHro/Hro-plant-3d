@@ -335,7 +335,7 @@ export class PcfImporter {
     // Dirección hacia afuera de cada puerto
     const dirOf = (g: GeoPoint, k: number): THREE.Vector3 => {
       if (type === 'CAP' && closedEnd) return safeDir(g.pos.clone().sub(closedEnd.pos));
-      if (centre && (type === 'ELBOW' || type === 'TEE' || type === 'CROSS' || type === 'OLET' || branches.includes(g))) {
+      if (centre && ((type === 'INSTRUMENT' && ends.length === 1) || type === 'ELBOW' || type === 'TEE' || type === 'CROSS' || type === 'OLET' || branches.includes(g))) {
         const d = g.pos.clone().sub(centre.pos);
         if (d.lengthSq() > 1e-10) return d.normalize();
       }

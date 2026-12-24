@@ -10,7 +10,7 @@ import { drawDimensions } from './isoDimensions';
 import { flatSideLabel, reducerShape } from './reducerShape';
 import { cutDiamond, drawBranchCallout, drawContinuation, drawEquipmentContinuation, drawLineTagAndFlow, drawOpenEndCallout, itemBoxCallout, placeLabel } from './isoLabels';
 import { buildLayout, straightRuns } from './isoLayout';
-import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, midPoint, SkewLegLabel, symSize } from './isoSymbols';
+import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, instrumentBubble, midPoint, SkewLegLabel, symSize } from './isoSymbols';
 import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
 import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock } from './isoTables';
 import { add, len, mul, norm, sub } from './paperGeometry';
@@ -447,7 +447,10 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
     const mid = midPoint(c);
     const item = itemOf.get(c.id);
     const flat = reducerShape(graph, c)?.flat;
-    if (mid && c.type !== 'PIPE' && item !== undefined) itemBoxCallout(b, P(mid), String(item), 'TEXT', flat ? flatSideLabel(flat) : '');
+    if (c.type === 'INSTRUMENT' && c.ports.length && item !== undefined) {
+      const { at, r } = instrumentBubble(c, P);
+      itemBoxCallout(b, at, String(item), 'TEXT', '', r);
+    } else if (mid && c.type !== 'PIPE' && item !== undefined) itemBoxCallout(b, P(mid), String(item), 'TEXT', flat ? flatSideLabel(flat) : '');
   }
   for (const { mark, tip } of supportTips) {
     const item = supportItemOf.get(mark.id);

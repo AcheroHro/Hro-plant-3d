@@ -68,6 +68,8 @@ function skeleton(graph: PipingGraph, c: Component, oletCentres: THREE.Vector3[]
     case 'OLET':
       return c.centerline[0] && p[0] ? [e(c.centerline[0], p[0])] : [];
     case 'CAP':
+    case 'INSTRUMENT':
+      if (p.length >= 2) return [e(p[0], p[1])];
       return c.centerline[1] && p[0] ? [e(p[0], c.centerline[1])] : [];
     case 'FLANGE':
       return p.length >= 2 ? [e(p[0], p[1], isCompactFlange(c) ? 16 : undefined)] : [];

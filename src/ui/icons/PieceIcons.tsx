@@ -16,6 +16,7 @@ const TEE: Tone = { edge: '#332003', dark: '#8c5a0d', body: '#d69524', hi: '#f7c
 const REDUCER: Tone = { edge: '#042730', dark: '#0f6a7a', body: '#22b2c7', hi: '#7be7f5', light: '#d6f9fe' };
 const FLANGE: Tone = { edge: '#1f1038', dark: '#54348f', body: '#8b63d4', hi: '#c2a6f5', light: '#ece2ff' };
 const VALVE: Tone = { edge: '#3b0b16', dark: '#8f1d35', body: '#dc3d5c', hi: '#ff8ca2', light: '#ffe0e7' };
+const INSTRUMENT: Tone = { edge: '#062a2a', dark: '#12605f', body: '#1fa3a0', hi: '#74e0dc', light: '#d5f8f6' };
 const CLOSE: Tone = { edge: '#131b24', dark: '#485566', body: '#8292a6', hi: '#bac7d6', light: '#eef3f8' };
 
 const TONE: Record<PieceIconKind, Tone> = {
@@ -41,7 +42,11 @@ const TONE: Record<PieceIconKind, Tone> = {
   valveButterfly: VALVE,
   valvePlug: VALVE,
   valve: VALVE,
-  cap: CLOSE
+  cap: CLOSE,
+  gauge: INSTRUMENT,
+  transmitter: INSTRUMENT,
+  flowMeter: INSTRUMENT,
+  instrument: INSTRUMENT
 };
 
 interface GradIds {
@@ -306,6 +311,34 @@ function draw(kind: PieceIconKind, t: Tone, g: GradIds): React.ReactNode {
           <rect x={15.1} y={4.2} width={1.8} height={15.6} fill="#f59e0b" stroke={t.edge} strokeWidth={0.5} />
           <line x1={9.8} y1={4.6} x2={22.2} y2={4.6} stroke="#cbd5e1" strokeWidth={1.2} strokeLinecap="round" />
           <line x1={9.8} y1={19.4} x2={22.2} y2={19.4} stroke="#cbd5e1" strokeWidth={1.2} strokeLinecap="round" />
+        </>
+      );
+    case 'gauge':
+      return (
+        <>
+          <rect x={14} y={15} width={4} height={8} fill={`url(#${g.h})`} stroke={t.edge} strokeWidth={0.8} />
+          <circle cx={16} cy={9} r={7.6} fill={`url(#${g.rad})`} stroke={t.edge} strokeWidth={1} />
+          <circle cx={16} cy={9} r={5.4} fill="#f8fafc" />
+          <line x1={16} y1={9} x2={19.2} y2={6} stroke="#dc2626" strokeWidth={1.3} strokeLinecap="round" />
+        </>
+      );
+    case 'transmitter':
+      return (
+        <>
+          <rect x={14.2} y={13} width={3.6} height={10} fill={`url(#${g.h})`} stroke={t.edge} strokeWidth={0.8} />
+          <rect x={8} y={2.5} width={16} height={11} rx={3} fill={`url(#${g.v})`} stroke={t.edge} strokeWidth={1} />
+          <rect x={11.5} y={5} width={9} height={5} rx={1} fill="#f8fafc" />
+        </>
+      );
+    case 'flowMeter':
+    case 'instrument':
+      return (
+        <>
+          <SteelStub d="M1 16 H31" w={6.2} />
+          <rect x={5} y={9} width={2.4} height={14} rx={0.6} fill={`url(#${g.sv})`} stroke={t.edge} strokeWidth={0.8} />
+          <rect x={24.6} y={9} width={2.4} height={14} rx={0.6} fill={`url(#${g.sv})`} stroke={t.edge} strokeWidth={0.8} />
+          <rect x={9.5} y={10.5} width={13} height={11} rx={2} fill={`url(#${g.v})`} stroke={t.edge} strokeWidth={1} />
+          {kind === 'flowMeter' && <rect x={11.5} y={1.5} width={9} height={7} rx={1.6} fill={`url(#${g.v})`} stroke={t.edge} strokeWidth={1} />}
         </>
       );
     case 'valveGate':

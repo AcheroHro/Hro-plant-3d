@@ -10,10 +10,13 @@ import {
   LoadedSpec,
   loadBundledSpec,
   loadCachedSpec,
+  loadInstrumentSpecs,
   loadPreferredFamilies,
   loadSpecFromFiles,
   savePreferredFamilies
 } from '../core/specs/specLoader';
+import { DEFAULT_SPEC } from '../core/specs/builtInSpecs';
+import { instrumentProblem, instrumentSources, mountableInstruments } from '../core/specs/instruments';
 import { saveGraphToIndexedDb, loadActiveProject, getActiveProjectId, ProjectRecord } from '../persistence/indexedDbStorage';
 import { detectPipingCollisions } from '../viewport/collision/collisionDetector';
 import { obstacleClashes } from '../core/validation/obstacleClash';
@@ -147,6 +150,9 @@ export interface PipingState {
   preferredFamilies: Record<string, string>;
   /** Avisos de la última carga de spec */
   specNotes: string[];
+  /** Specs de instrumentos integradas: se ofrecen con cualquier spec de cañería */
+  instrumentReaders: SpecDatabaseReader[];
+  loadInstruments: () => Promise<void>;
   /** Colorear el modelo por spool */
   spoolView: boolean;
   isSpoolsOpen: boolean;
@@ -274,8 +280,8 @@ export interface PipingState {
   flipSelectedComponent: () => void;
   /** Cambia el diámetro de todo el tramo de la pieza elegida, sin mover los ejes */
   changeRunDiameter: (newNd: number) => void;
-  /** Purga (hacia abajo) o venteo (hacia arriba) de un toque: olet + niple + válvula + niple + tapa */
-  addDrainOrVent: (componentId: string, offsetMm: number, kind: 'purga' | 'venteo') => void;
+  /** Purga (hacia abajo), venteo o manómetro (hacia arriba) de un toque: olet + niple + válvula + cierre o manómetro */
+  addDrainOrVent: (componentId: string, offsetMm: number, kind: 'purga' | 'venteo' | 'manometro') => void;
   /** Largo hasta alinear: esperando que se toque la boca o la pieza de referencia */
   alignPicking: boolean;
   startAlignPicking: () => void;
@@ -294,7 +300,7 @@ export interface PipingState {
     metadata: { nippleTag?: string; lineNumber?: string; description?: string }
   ) => void;
   splitSelectedPipeWithFitting: (
-    fittingType: 'TEE' | 'VALVE' | 'FLANGE',
+    fittingType: 'TEE' | 'VALVE' | 'FLANGE' | 'INSTRUMENT',
     offsetMm?: number,
     branchDir?: THREE.Vector3
   ) => void;
@@ -317,6 +323,8 @@ export interface PipingState {
       blind?: boolean;
       /** Familia de la spec elegida en la paleta */
       familyId?: string;
+      /** Instrumento: spec de donde sale, si no es la activa */
+      fromSpec?: string;
       eccentric?: boolean;
       /** Reducción excéntrica: lado de la generatriz recta */
       flat?: 'abajo' | 'arriba';
@@ -561,6 +569,15 @@ export const usePipingStore = create<PipingState>((set, get) => {
     return { port: nipple.ports[1], note: ` Con un niple de ${mm} mm antes, porque los extremos no se unen directo.` };
   };
 
+  /** Instrumento en línea para intercalar en un caño: el que ofrece primero la paleta */
+  const inlineInstrument = (nd: number): SpecFitting | null => {
+    const { specReader, instrumentReaders, graph } = get();
+    if (!specReader) return null;
+    const list = mountableInstruments(specReader, instrumentReaders, nd, { plantEndType: 'PL' }, graph.connectionRules).filter((o) => o.inline);
+    const best = list.find((o) => o.kind === 'flow') ?? list[0];
+    return best ? best.reader.catalog.toFitting(best.part) : null;
+  };
+
   /** Aplica una spec recién cargada al store y al grafo */
   const applyLoadedSpec = (loaded: LoadedSpec, origin: string) => {
     const reader = loaded.reader;
@@ -638,6 +655,13 @@ export const usePipingStore = create<PipingState>((set, get) => {
     cameraViewPreset: null,
     preferredFamilies: {},
     specNotes: [],
+    instrumentReaders: [],
+
+    loadInstruments: async () => {
+      if (get().instrumentReaders.length) return;
+      const readers = await loadInstrumentSpecs();
+      if (readers.length) set({ instrumentReaders: readers });
+    },
 
     initialize: async () => {
       let project: ProjectRecord | null = null;
@@ -652,7 +676,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         let origin = 'restaurada';
         if (!loaded) {
           try {
-            loaded = await loadBundledSpec('RCI1');
+            loaded = await loadBundledSpec(DEFAULT_SPEC);
             origin = 'integrada';
           } catch {
             loaded = null;
@@ -1100,7 +1124,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const { graph, specReader } = get();
       const pipe = graph.components.get(componentId);
       if (!specReader || !pipe || pipe.type !== 'PIPE' || pipe.ports.length < 2) return;
-      const label = kind === 'purga' ? 'Purga' : 'Venteo';
+      const label = kind === 'purga' ? 'Purga' : kind === 'venteo' ? 'Venteo' : 'Manómetro';
       const headerNd = pipe.parameters.nominalDiameter;
       const sizes = specReader.getAvailableNominalDiameters().filter((n) => n < headerNd - 1e-6);
       const hasOlet = (n: number) => !!specReader.findFitting({ partType: 'OLET', nominalDiameter: headerNd, reducedNominalDiameter: n });
@@ -1162,7 +1186,12 @@ export const usePipingStore = create<PipingState>((set, get) => {
         // Cierre: brida ciega si quedó una cara, o niple con tapa
         const out = get().selectedPortId ? get().graph.ports.get(get().selectedPortId!) : null;
         let closed: string;
-        if (out && isFaceEnd(out)) {
+        if (kind === 'manometro') {
+          const gauge = out && mountableInstruments(specReader, get().instrumentReaders, branchNd, out, get().graph.connectionRules).find((o) => o.kind === 'pressure' && !o.inline);
+          if (!gauge) return rollback(`No hay un manómetro de ${formatSize(branchNd)} que se una a la válvula.`);
+          if (!step(() => get().insertFitting('INSTRUMENT', { familyId: gauge.part.familyId, fromSpec: gauge.reader.specName }))) return rollback(get().statusMessage);
+          closed = 'manómetro';
+        } else if (out && isFaceEnd(out)) {
           closed = step(() => get().insertFitting('FLANGE', { blind: true })) ? 'brida ciega' : '';
         } else {
           closed = nipple(75) && step(() => get().insertFitting('CAP')) ? 'niple con tapa' : '';
@@ -1617,8 +1646,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
           collidingComponentIds: collisions.collidingComponentIds,
           version: get().version + 1,
           statusMessage:
-            updated.type === 'VALVE'
-              ? `Volante girado ${angleDeg}°: ahora queda a ${Math.round(updated.parameters.stemAngle ?? 0)}° de la vertical.`
+            updated.type === 'VALVE' || updated.type === 'INSTRUMENT'
+              ? `${updated.type === 'VALVE' ? 'Volante' : 'Cabezal'} girado ${angleDeg}°: ahora queda a ${Math.round(updated.parameters.stemAngle ?? 0)}° de la vertical.`
               : `${updated.type === 'TEE' ? 'Ramal de te' : 'Codo'} girado ${angleDeg}° alrededor del caño.`
         });
       } catch (e: unknown) {
@@ -1749,10 +1778,17 @@ export const usePipingStore = create<PipingState>((set, get) => {
           ? specReader.findTee(nd, specCode)
           : fittingType === 'VALVE'
           ? specReader.findValve(nd, specCode)
+          : fittingType === 'INSTRUMENT'
+          ? inlineInstrument(nd)
           : specReader.findFlange(nd, specCode);
 
       if (!pipeSpec || !fitSpec) {
-        set({ statusMessage: `La spec no tiene ${pieceNameLower(fittingType)} de ${formatSize(nd)}.` });
+        set({
+          statusMessage:
+            fittingType === 'INSTRUMENT'
+              ? `No hay un instrumento en línea de ${formatSize(nd)} que se pueda bridar con ${specCode}.`
+              : `La spec no tiene ${pieceNameLower(fittingType)} de ${formatSize(nd)}.`
+        });
         return;
       }
 
@@ -2976,9 +3012,52 @@ export const usePipingStore = create<PipingState>((set, get) => {
         return;
       }
 
-      if (type === 'VALVE') {
+      let instrumentSpec: SpecFitting | null = null;
+      if (type === 'INSTRUMENT') {
         const nd = port.nominalDiameter || nominalDiameter;
-        const valveSpec = specReader.findValve(nd, specCode, pick(port));
+        const source = instrumentSources(specReader, get().instrumentReaders).find((r) => r.specName === (options?.fromSpec ?? specReader.specName));
+        const part = source?.catalog
+          .partsOf('INSTRUMENT')
+          .find((p) => (p.familyId || p.familyDesc) === options?.familyId && p.ports[0] && Math.abs(p.ports[0].nominalDiameter - nd) < 1e-3);
+        if (!source || !part) return fail(`Ese instrumento no viene en ${formatSize(nd)}.`);
+        const problem = instrumentProblem(part, specReader, nd, port, graph.connectionRules);
+        if (problem) return fail(`${part.familyDesc}: ${problem}`);
+        instrumentSpec = source.catalog.toFitting(part);
+
+        if (part.ports.length === 1) {
+          const cls = instrumentSpec.pressureClass;
+          const flanged = isFaceEnd({ plantEndType: instrumentSpec.plantEndTypes?.[0], endType: instrumentSpec.endType });
+          const mate = flanged && !isFaceEnd(port) ? specReader.findFlange(nd, specCode, { ...findOpts(port), pressureClass: cls }) : null;
+          if (!flanged && isFaceEnd(port)) {
+            const res = flangeOffFaceIfNeeded(port);
+            port = res.port;
+            autoNote = res.note;
+          }
+          if (!flanged || mate) port = joinable(mate ? pipeEnd(mate) : instrumentSpec.plantEndTypes?.[0]);
+          const { instrument, flange } = graph.addEndInstrument(port, instrumentSpec, {
+            flangeSpec: mate,
+            gasketSpec: flanged ? specReader.findGasket(nd, specCode, { pressureClass: cls }) : null,
+            boltSetSpec: flanged ? specReader.findBoltSet(nd, specCode, { pressureClass: cls }) : null
+          });
+          saveGraphToIndexedDb(graph.serialize());
+          const open = graph.getOpenPorts();
+          const nextPort = open.length > 0 ? open[open.length - 1] : null;
+          set({
+            selectedPortId: nextPort ? nextPort.id : null,
+            selectedComponentId: instrument.id,
+            activeDirection: nextPort ? nextPort.direction.clone().normalize() : get().activeDirection,
+            collidingComponentIds: detectClashes(graph).collidingComponentIds,
+            version: get().version + 1,
+            statusMessage: `${instrumentSpec.shortDescription}${flange ? ', con su brida y junta' : flanged ? ', con junta' : ''}. La punta quedó cerrada.${autoNote}`
+          });
+          return;
+        }
+      }
+
+      // Un instrumento en línea se monta como una válvula: con sus bridas y juntas
+      if (type === 'VALVE' || instrumentSpec) {
+        const nd = port.nominalDiameter || nominalDiameter;
+        const valveSpec = instrumentSpec ?? specReader.findValve(nd, specCode, pick(port));
         if (!valveSpec) return fail(`La spec no tiene válvula de ${formatSize(nd)}.`);
         const gasketSpec = specReader.findGasket(nd, specCode, { pressureClass: valveSpec.pressureClass });
         const boltSetSpec = specReader.findBoltSet(nd, specCode, { pressureClass: valveSpec.pressureClass });
@@ -2996,7 +3075,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
         if (assembly.flanges.length) {
           autoNote = ` Con ${assembly.flanges.length === 2 ? 'sus dos bridas' : 'su brida'} (${mateFlange?.familyDescription || 'brida'}) y juntas.`;
         } else if (valveIsFlanged) {
-          autoNote = ' ⚠ La spec no tiene brida para esta válvula: quedó sin bridas.';
+          autoNote = ' ⚠ La spec no tiene brida para esta pieza: quedó sin bridas.';
         }
         const vlv = assembly.valve;
         saveGraphToIndexedDb(graph.serialize());

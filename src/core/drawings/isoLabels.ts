@@ -120,8 +120,8 @@ export function placeLabel(b: SheetBuilder, p: Pt, s: string, size: number, laye
   b.text([c[0] - w / 2, c[1] - size * 0.36], s, size, layer, { bold });
 }
 
-/** Recuadro cuadrado estilo Plant 3D [2] con guía a la pieza; `note` va debajo del número */
-export function itemBoxCallout(b: SheetBuilder, p: Pt, label: string, layer: Layer = 'TEXT', note = '') {
+/** Recuadro cuadrado estilo Plant 3D [2] con guía a la pieza; `note` va debajo del número y `clear` es el radio de un símbolo con letras que la guía no pisa */
+export function itemBoxCallout(b: SheetBuilder, p: Pt, label: string, layer: Layer = 'TEXT', note = '', clear = 0) {
   const hw = Math.max(2.1, textWidth(label, 2.2, true) / 2 + 1.0);
   const hh = 2.1;
   const noteH = note ? 2.6 : 0;
@@ -132,8 +132,9 @@ export function itemBoxCallout(b: SheetBuilder, p: Pt, label: string, layer: Lay
   const below = note !== '' && p[1] < placed.c[1] - hh - noteH / 2;
   const edge: Pt = below ? placed.edge : [Math.max(c[0] - hw, Math.min(c[0] + hw, p[0])), Math.max(c[1] - hh, Math.min(c[1] + hh, p[1]))];
   if (note) b.text([c[0], c[1] - hh - 1.9], note, 1.75, layer, { align: 'c', bold: true });
-  b.line(edge, p, 0.16, layer);
-  b.circle(p, 0.45, 0.12, layer, true);
+  const to = clear ? add(p, mul(norm(sub(edge, p)), clear)) : p;
+  b.line(edge, to, 0.16, layer);
+  b.circle(to, 0.45, 0.12, layer, true);
   b.rect(c[0] - hw, c[1] - hh, hw * 2, hh * 2, 0.28, layer);
   b.text([c[0], c[1] - 0.8], label, 2.2, layer, { align: 'c', bold: true });
 }

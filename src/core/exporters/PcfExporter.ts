@@ -292,7 +292,8 @@ export class PcfExporter {
       return `${IND}END-POINT ${point(pos)} ${formatBore(port.nominalDiameter, boreUnits)}${token}`;
     };
     const blindFlange = comp.type === 'FLANGE' && p.length === 1;
-    const out = [blindFlange ? 'FLANGE-BLIND' : blockTypeForComponent(comp.type, eccentric)];
+    const dial = comp.type === 'INSTRUMENT' && p.length === 1;
+    const out = [blindFlange ? 'FLANGE-BLIND' : dial ? 'INSTRUMENT-DIAL' : blockTypeForComponent(comp.type, eccentric)];
 
     switch (comp.type) {
       case 'PIPE':
@@ -335,6 +336,7 @@ export class PcfExporter {
           break;
         }
         p.forEach((port) => out.push(end(port)));
+        if (dial && comp.centerline[1]) out.push(`${IND}CENTRE-POINT ${point(comp.centerline[1])}`);
         if (eccentric && p.length >= 2) {
           // FLAT-DIRECTION: lado donde quedan alineadas las generatrices (hacia donde se corre el extremo chico)
           const axis = p[1].direction.clone().normalize();

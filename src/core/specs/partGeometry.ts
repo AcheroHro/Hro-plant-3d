@@ -1,3 +1,4 @@
+import { instrumentKindOf } from './instrumentKind';
 import { valveKindFrom } from './valveKind';
 import { CatalogPart } from './catalogTypes';
 import { GeometryConfidence, PartVisualDims } from '../../types/piping';
@@ -294,6 +295,30 @@ export function computePartGeometry(part: CatalogPart): PartGeometry {
     return g;
   }
 
+  // ---------------------------------------------------------------- instrumentos de una boca (manómetro, transmisor)
+  if (part.category === 'INSTRUMENT' && part.ports.length === 1) {
+    const L = p(part, 'L') ?? 5 * D;
+    // Rosca hembra: el caño llega al fondo del encastre, adentro del cuerpo
+    const I = t.endsWith('_OF') ? p(part, 'I') ?? 0 : 0;
+    const dial = pos(p(part, 'D2'));
+    const gauge = instrumentKindOf(part.familyDesc) === 'pressure' && !!dial;
+    return {
+      shape: 'cap',
+      ports: [{ name: part.ports[0]?.name || 'S1', position: [0, 0, 0], direction: NX }],
+      portSpan: L - I,
+      confidence: 'standard',
+      visual: {
+        bodyStart: -I,
+        bodyEnd: L - I,
+        bodyDiameter: gauge ? dial : pos(p(part, 'QW')) ?? D * 3,
+        flangeOuterDiameter: pos(p(part, 'D3')),
+        flangeThickness: pos(p(part, 'B3')),
+        instrument: gauge ? 'gauge' : 'transmitter',
+        headLength: pos(p(part, 'QL'))
+      }
+    };
+  }
+
   // ---------------------------------------------------------------- válvulas e instrumentos en línea
   if (part.category === 'VALVE' || part.category === 'INSTRUMENT') {
     const L = p(part, 'L') ?? part.extra.lengthMm ?? 3 * D;
@@ -312,7 +337,14 @@ export function computePartGeometry(part: CatalogPart): PartGeometry {
       actuatorDiameter: pos(p(part, 'DA')),
       actuatorLength: pos(p(part, 'LA')),
       actuator: actuatorName.includes('wheel') ? 'wheel' : actuatorName.includes('lever') ? 'lever' : isValve && !actuatorName ? 'none' : undefined,
-      valveKind: isValve ? valveKindFrom(part.familyDesc, part.template, part.skey) : undefined
+      valveKind: isValve ? valveKindFrom(part.familyDesc, part.template, part.skey) : undefined,
+      ...(isValve
+        ? {}
+        : {
+            instrument: instrumentKindOf(part.familyDesc) === 'flow' ? ('meter' as const) : ('body' as const),
+            hubDiameter: pos(p(part, 'D3')),
+            actuatorHeight: pos(p(part, 'H3'))
+          })
     };
     if (t.endsWith('_OFOF')) {
       const I1 = p(part, 'I1') ?? 0;

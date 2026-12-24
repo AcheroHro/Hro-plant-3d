@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { ROOT } from '../../../__tests__/fixtures';
 import { loadBundledSpec, loadSupportNames } from '../specLoader';
-import { BUILT_IN_SPECS, BUILT_IN_SPEC_GROUPS } from '../builtInSpecs';
+import { BUILT_IN_SPECS, BUILT_IN_SPEC_GROUPS, DEFAULT_SPEC } from '../builtInSpecs';
 import { usePipingStore } from '../../../store/usePipingStore';
 
 /** Los archivos de public/, como los sirve la app */
@@ -26,9 +26,13 @@ describe('Specs integradas', () => {
     expect(hasPipe).toBe(!INSTRUMENTS.includes(name));
     if (hasPipe) {
       expect(spec.findPipe(2)).toBeTruthy();
-      // CS300 no trae codos de 2"
       expect(spec.findElbow(4, 90)).toBeTruthy();
     }
+  });
+
+  it('abre la primera vez con CS150, que está en el selector', () => {
+    expect(DEFAULT_SPEC).toBe('CS150');
+    expect(BUILT_IN_SPECS).toContain(DEFAULT_SPEC);
   });
 
   it('la spec de soportes da los nombres de Plant', async () => {

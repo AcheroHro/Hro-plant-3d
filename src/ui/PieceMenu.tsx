@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEscape } from './Modal';
 import * as THREE from 'three';
 import { CopyPlus, MessageSquarePlus, Replace, Waypoints } from 'lucide-react';
@@ -28,6 +28,8 @@ export const PieceMenu: React.FC = () => {
   const menu = usePipingStore((s) => s.pieceMenu);
   const graph = usePipingStore((s) => s.graph);
   const specReader = usePipingStore((s) => s.specReader);
+  const loadInstruments = usePipingStore((s) => s.loadInstruments);
+  useEffect(() => void loadInstruments(), [loadInstruments]);
   const close = usePipingStore((s) => s.closePieceMenu);
   const isolation = usePipingStore((s) => s.isolation);
   const phone = usePhoneLayout();
@@ -136,10 +138,10 @@ export const PieceMenu: React.FC = () => {
           </button>
         )}
 
-        {comp.type === 'VALVE' && comp.parameters.visual?.actuator !== 'none' && (
+        {((comp.type === 'VALVE' && comp.parameters.visual?.actuator !== 'none') || comp.parameters.visual?.instrument === 'meter') && (
           <button type="button" role="menuitem" className={item} onClick={run(() => store().rotateSelectedComponent(90))}>
             <IconGirarEje size={20} className="text-amber-300 shrink-0" />
-            Girar el volante 90°
+            {comp.type === 'VALVE' ? 'Girar el volante 90°' : 'Girar el cabezal 90°'}
           </button>
         )}
 
@@ -160,8 +162,8 @@ export const PieceMenu: React.FC = () => {
               <IconPartir size={18} className="text-emerald-300" />
               Partir a {offset} mm del inicio con
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['TEE', 'VALVE', 'FLANGE'] as const).map((t) => (
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['TEE', 'VALVE', 'FLANGE', 'INSTRUMENT'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -200,15 +202,15 @@ export const PieceMenu: React.FC = () => {
                   </select>
                 </label>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {(['purga', 'venteo'] as const).map((kind) => (
+                  {(['purga', 'venteo', 'manometro'] as const).map((kind) => (
                     <button
                       key={kind}
                       type="button"
                       className={`${cell} text-emerald-200`}
-                      title="Derivación chica con niple, válvula y tapa, armada de un toque"
+                      title={`Derivación chica con niple, válvula y ${kind === 'manometro' ? 'manómetro' : 'tapa'}, armada de un toque`}
                       onClick={run(() => store().addDrainOrVent(comp.id, menu.offsetMm ?? 0, kind))}
                     >
-                      {kind === 'purga' ? 'Purga ↓ armada' : 'Venteo ↑ armado'}
+                      {kind === 'purga' ? 'Purga ↓ armada' : kind === 'venteo' ? 'Venteo ↑ armado' : 'Manómetro ↑ armado'}
                     </button>
                   ))}
                 </div>

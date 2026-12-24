@@ -1,6 +1,6 @@
 import { SpecCatalogData, SpecPreferences, SPEC_CATALOG_FORMAT_VERSION } from './catalogTypes';
 import { ConnectionRule, DEFAULT_CONNECTION_RULES, parseConnectorsConfig } from './connectionRules';
-import { SUPPORTS_SPEC } from './builtInSpecs';
+import { INSTRUMENT_SPECS, SUPPORTS_SPEC } from './builtInSpecs';
 import { readPspx } from './pspxReader';
 import { SpecDatabaseReader } from './SpecDatabaseReader';
 import { loadSpecCache, saveSpecCache } from '../../persistence/indexedDbStorage';
@@ -107,6 +107,26 @@ export async function loadBundledSpec(name: string): Promise<LoadedSpec> {
   data.preferences = prefs;
   await saveSpecCache({ data, savedAt: Date.now() });
   return finish(data, undefined, []);
+}
+
+let instrumentReaders: Promise<SpecDatabaseReader[]> | null = null;
+
+/** Specs de instrumentos integradas, sin activarlas ni guardarlas como la última usada */
+export function loadInstrumentSpecs(): Promise<SpecDatabaseReader[]> {
+  instrumentReaders ??= Promise.all(
+    INSTRUMENT_SPECS.map(async (name) => {
+      const buf = await fetchOptional(`/${name}.pspc`);
+      if (!buf) throw new Error(`No está ${name}.pspc.`);
+      const data = await parseSpecBuffer(buf, `${name}.pspc`);
+      data.specName = name;
+      return SpecDatabaseReader.fromCatalogData(data);
+    })
+  ).catch(() => {
+    // Se vuelve a intentar la próxima vez
+    instrumentReaders = null;
+    return [];
+  });
+  return instrumentReaders;
 }
 
 let supportNames: Promise<string[]> | null = null;
