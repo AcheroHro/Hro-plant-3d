@@ -26,7 +26,8 @@ import { SerializedGraphState } from '../types/piping';
 import { IncomingFile } from '../pwa/pwa';
 import { compressPhoto } from '../utils/photos';
 import { componentLabel } from '../core/field/changeLog';
-import { downloadFile } from '../utils/fileDownloader';
+import { downloadBlob, downloadFile } from '../utils/fileDownloader';
+import { buildBackup, getLastBackupAt, isBackup, restoreBackup, RestoreResult, setLastBackupAt } from '../persistence/projectBackup';
 import { PcfImporter } from '../core/importers/PcfImporter';
 import { computeSpools } from '../core/spools/spoolEngine';
 import { PipingGraph } from '../core/graph/PipingGraph';
@@ -83,6 +84,13 @@ interface ProjectState {
   renameProject: (id: string, name: string) => Promise<void>;
   removeProject: (id: string) => Promise<void>;
   exportBundle: (id: string) => Promise<void>;
+  /** Fecha del último respaldo hecho en este equipo */
+  lastBackupAt: number | null;
+  backupBusy: boolean;
+  /** Resultado del último respaldo o recuperación, para la ventana de proyectos */
+  backupMessage: { text: string; error: boolean } | null;
+  /** Descarga todos los proyectos en un solo archivo */
+  backupAll: () => Promise<void>;
   importFiles: (files: IncomingFile[]) => Promise<void>;
   cancelPendingPcfImport: () => void;
   /** Compara los PCF elegidos con el modelo actual, sin cambiarlo */
@@ -107,6 +115,19 @@ interface ProjectState {
   toggleField: () => void;
   toggleFieldView: () => void;
 }
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const restoreSummary = (r: RestoreResult): { text: string; error: boolean } => {
+  const parts = [
+    r.added.length && `${count(r.added.length, 'proyecto recuperado', 'proyectos recuperados')}.`,
+    r.copied.length && `${count(r.copied.length, 'ya estaba con otros cambios: quedó', 'ya estaban con otros cambios: quedaron')} como copia aparte (${r.copied.join(', ')}).`,
+    r.same && `${count(r.same, 'ya estaba igual', 'ya estaban iguales')}.`,
+    r.failed.length && `No se pudo recuperar: ${r.failed.join(', ')}.`,
+    r.missing && `El archivo está incompleto: ${r.missing === 1 ? 'falta 1 proyecto' : `faltan ${r.missing} proyectos`}.`
+  ].filter(Boolean);
+  return { text: parts.join(' ') || 'El respaldo no tiene proyectos.', error: r.failed.length + r.missing > 0 };
+};
 
 const status = (msg: string) => usePipingStore.setState({ statusMessage: msg });
 
@@ -148,6 +169,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   fieldView: false,
   pendingPcfImport: null,
   saveError: null,
+  lastBackupAt: getLastBackupAt(),
+  backupBusy: false,
+  backupMessage: null,
 
   retrySave: async () => {
     void saveGraphToIndexedDb(usePipingStore.getState().graph.serialize());
@@ -246,6 +270,37 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     status(`Copia del proyecto guardada: ${name}.achero (modelo, equipos, base, notas, fotos y soldaduras). Abrila en otro equipo con "Abrir".`);
   },
 
+  backupAll: async () => {
+    if (get().backupBusy) return;
+    set({ backupBusy: true, backupMessage: null });
+    try {
+      const saved = await flushPendingSave();
+      const now = Date.now();
+      const { blob, count: n, missingPhotos } = await buildBackup(now);
+      if (!n) return set({ backupMessage: { text: 'Todavía no hay proyectos para respaldar.', error: true } });
+      const d = new Date(now);
+      const two = (x: number) => String(x).padStart(2, '0');
+      const name = `Respaldo_Plant3D_${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}_${two(d.getHours())}${two(d.getMinutes())}.achero`;
+      downloadBlob(name, blob);
+      const size = blob.size < 1048576 ? `${Math.max(1, Math.round(blob.size / 1024))} KB` : `${(blob.size / 1048576).toFixed(1)} MB`;
+      const text = `${name}: ${count(n, 'proyecto', 'proyectos')}, ${size}. Está en Descargas: guardalo fuera de este equipo (Drive, correo o PC).`;
+      const warnings = [
+        !saved && 'Los últimos cambios del proyecto abierto no se pudieron guardar y no están en el respaldo.',
+        missingPhotos && `${count(missingPhotos, 'foto', 'fotos')} de las notas ya no estaban en el equipo.`
+      ].filter(Boolean);
+      if (saved) {
+        setLastBackupAt(now);
+        set({ lastBackupAt: now });
+      }
+      set({ backupMessage: { text: [text, ...warnings].join(' '), error: warnings.length > 0 } });
+      status(`Respaldo descargado: ${count(n, 'proyecto', 'proyectos')}.`);
+    } catch (err) {
+      set({ backupMessage: { text: `No se pudo hacer el respaldo: ${(err as Error)?.message || 'error al leer los proyectos'}`, error: true } });
+    } finally {
+      set({ backupBusy: false });
+    }
+  },
+
   importFiles: async (files) => {
     let lastBundle: ProjectRecord | null = null;
     const bundleNames: string[] = [];
@@ -253,6 +308,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     for (const f of files) {
       try {
+        if (isBackup(f.text)) {
+          await flushPendingSave();
+          const message = restoreSummary(await restoreBackup(f.text));
+          await get().refreshList();
+          set({ isProjectsOpen: true, backupMessage: message });
+          continue;
+        }
         if (isProjectBundle(f.text)) {
           await flushPendingSave();
           lastBundle = await importProjectBundle(f.text);
@@ -265,7 +327,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         }
         pcfFiles.push(f);
       } catch (err) {
-        status(`No se pudo abrir "${f.name}": ${(err as Error).message}`);
+        const text = `No se pudo abrir "${f.name}": ${(err as Error).message}`;
+        status(text);
+        if (isBackup(f.text)) set({ isProjectsOpen: true, backupMessage: { text, error: true } });
       }
     }
 
@@ -562,7 +626,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   toggleProjects: () => {
     const open = !get().isProjectsOpen;
-    set({ isProjectsOpen: open });
+    set({ isProjectsOpen: open, backupMessage: null });
     if (open) void get().refreshList();
   },
   toggleField: () => set((s) => ({ isFieldOpen: !s.isFieldOpen })),

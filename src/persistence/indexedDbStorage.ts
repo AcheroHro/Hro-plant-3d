@@ -18,8 +18,8 @@ const LEGACY_STORE = 'workspace_state';
 const LEGACY_KEY = 'active_piping_graph';
 const SPEC_STORE = 'spec_cache';
 const SPEC_KEY = 'active_spec';
-const PROJECTS = 'projects';
-const PHOTOS = 'photos';
+export const PROJECTS = 'projects';
+export const PHOTOS = 'photos';
 const ACTIVE_KEY = 'achero.activeProject';
 
 export interface FieldNote {
@@ -92,7 +92,7 @@ export const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-$
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
-function openDb(): Promise<IDBDatabase> {
+export function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -119,7 +119,7 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-function req<T>(r: IDBRequest<T>): Promise<T> {
+export function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
@@ -127,7 +127,7 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 }
 
 /** Una escritura vale recién cuando termina la transacción: sin espacio, falla ahí y no en el `put` */
-function done(tx: IDBTransaction): Promise<void> {
+export function done(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Se cortó el guardado.'));
@@ -532,14 +532,14 @@ export async function deletePhoto(id: string): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 // Copia de un proyecto en un archivo (.achero) para pasarlo entre el teléfono y la PC
 
-interface ProjectBundle {
+export interface ProjectBundle {
   format: 'achero-project';
   version: 1;
   project: ProjectRecord;
   photos: { id: string; width: number; height: number; createdAt: number; type: string; data: string }[];
 }
 
-const blobToBase64 = (b: Blob) =>
+export const blobToBase64 = (b: Blob) =>
   new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).split(',')[1] ?? '');

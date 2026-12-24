@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Modal } from './Modal';
 import { useProjectStore } from '../store/useProjectStore';
 import { usePwaStore } from '../pwa/pwa';
+import { backupDue } from '../persistence/projectBackup';
 
 const when = (t: number) => {
   const d = new Date(t);
@@ -23,6 +24,10 @@ export const ProjectsModal: React.FC = () => {
   const removeProject = useProjectStore((s) => s.removeProject);
   const exportBundle = useProjectStore((s) => s.exportBundle);
   const importFiles = useProjectStore((s) => s.importFiles);
+  const backupAll = useProjectStore((s) => s.backupAll);
+  const backupBusy = useProjectStore((s) => s.backupBusy);
+  const backupMessage = useProjectStore((s) => s.backupMessage);
+  const lastBackupAt = useProjectStore((s) => s.lastBackupAt);
   const online = usePwaStore((s) => s.online);
   const offlineReady = usePwaStore((s) => s.offlineReady);
   const canInstall = usePwaStore((s) => s.canInstall);
@@ -70,11 +75,32 @@ export const ProjectsModal: React.FC = () => {
             onClick={() => inputRef.current?.click()}
             className="h-11 rounded bg-amber-500/20 border border-amber-500/70 text-amber-200 font-bold text-xs"
           >
-            📂 Abrir PCF o copia (.achero)
+            📂 Abrir PCF, copia o respaldo
           </button>
           <button type="button" onClick={() => newProject()} className="h-11 rounded bg-[#2b313d] border border-[#3e4656] text-slate-200 font-bold text-xs">
             + Proyecto vacío
           </button>
+          <button
+            type="button"
+            onClick={() => void backupAll()}
+            disabled={backupBusy || !projects.length}
+            className="col-span-2 min-h-11 py-1.5 rounded bg-emerald-500/15 border border-emerald-600/70 text-emerald-200 font-bold text-xs disabled:opacity-50"
+          >
+            {backupBusy ? 'Armando el respaldo…' : 'Respaldar todos los proyectos'}
+            <span className={`block text-[11px] font-normal ${backupDue(projects, lastBackupAt) ? 'text-amber-300' : 'text-slate-400'}`}>
+              {lastBackupAt ? `Último respaldo: ${when(lastBackupAt)}` : 'Todavía no hiciste ninguno'}
+            </span>
+          </button>
+          {backupMessage && (
+            <p
+              role="status"
+              className={`col-span-2 text-[11px] leading-snug rounded border p-2 break-words ${
+                backupMessage.error ? 'bg-amber-950/50 border-amber-600/60 text-amber-200' : 'bg-emerald-950/40 border-emerald-700/60 text-emerald-100'
+              }`}
+            >
+              {backupMessage.text}
+            </p>
+          )}
           {canInstall && !installed && (
             <button
               type="button"
