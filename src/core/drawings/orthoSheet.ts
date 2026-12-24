@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { EquipmentRecord } from '../equipment/equipmentCatalog';
 import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCatalog';
-import { SupportKind } from '../../types/piping';
+import type { ComponentType, SupportKind } from '../../types/piping';
 import { drawDimLine } from './isoDimensions';
 import { lineTags } from './orthoLabels';
-import { buildBom, fmtNd, table } from './isoTables';
-import { Body, ClipBox, elbowVertex, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
+import { dimPoints } from './dimPoints';
+import { buildBom, fmtNd, table, VALVE_TITLE, valveRows } from './isoTables';
+import { Body, ClipBox, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
 import { Obb, add, obb, obbOverlap } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
@@ -639,7 +640,7 @@ function drawRightColumn(
       : o.pipeStyle === 'mixed'
         ? ['Mixto: <=2" unifilar, >2" doble línea.']
         : []),
-    o.showBop ? 'Cotas en mm. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm. Elevaciones y cotas al eje de cañería.',
+    o.showBop ? 'Cotas en mm a centro de accesorio y válvula. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm a centro de accesorio y válvula. Elevaciones al eje.',
     'Proyección primer diedro (ISO-E).'
   ];
 
@@ -732,6 +733,27 @@ function drawRightColumn(
       ],
       sts.map((s) => [s.tag, STRUCTURE_PRESETS[s.kind].label, String(Math.round(s.position[2]))]),
       maxSt
+    );
+  }
+
+  const valves = valveRows([...graph.components.values()].filter((c) => shown.has(c.id)));
+  if (valves.length && y - notesTopY > 18) {
+    y = table(
+      b,
+      tx,
+      y - 1.8,
+      rightW,
+      VALVE_TITLE,
+      [
+        { h: 'Cant', w: 11, align: 'r' },
+        { h: 'ND', w: 13, align: 'c' },
+        { h: 'Largo mm', w: 18, align: 'r' },
+        { h: 'Descripción', w: rightW - 42, align: 'l' }
+      ],
+      valves.map((r) => [String(r.qty), r.nd, r.length, r.description]),
+      // Usa el lugar libre de la columna; con lista de materiales, le deja el suyo
+      Math.max(1, Math.min(o.showBom ? (small ? 6 : 12) : Infinity, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3)),
+      'ver los isométricos'
     );
   }
 
@@ -1396,17 +1418,18 @@ interface KeyPoint {
   rank: number;
 }
 
-/** Puntos que se acotan: equipos, cambios de dirección, derivaciones y puntas de línea */
+/** Orden en que se conservan las cotas cuando no entran todas en el papel */
+const DIM_RANK: Partial<Record<ComponentType, number>> = { ELBOW: 1, TEE: 2, CROSS: 2, OLET: 3, VALVE: 3, INSTRUMENT: 4, COUPLING: 5, REDUCER: 5, FLANGE: 5, CAP: 2 };
+
+/** Puntos que se acotan: equipos y piezas, con el mismo criterio que el isométrico, y puntas de línea */
 function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[]): KeyPoint[] {
   const ids = new Set(view.bodies.map((x) => x.id));
   const out: KeyPoint[] = [];
   for (const e of equipment) if (ids.has(e.id)) out.push({ p: new THREE.Vector3(...e.position), rank: 0 });
   for (const c of graph.components.values()) {
     if (!ids.has(c.id)) continue;
-    if (c.type === 'ELBOW' && c.ports.length >= 2) out.push({ p: elbowVertex(c), rank: 1 });
-    else if ((c.type === 'TEE' || c.type === 'CROSS') && c.ports.length >= 2) {
-      out.push({ p: c.ports[0].position.clone().lerp(c.ports[1].position, 0.5), rank: 2 });
-    } else if (c.type === 'OLET' && c.centerline.length) out.push({ p: c.centerline[0], rank: 3 });
+    const rank = DIM_RANK[c.type];
+    if (rank !== undefined) for (const p of dimPoints(graph, c, (id) => ids.has(id))) out.push({ p, rank });
     for (const q of c.ports) if (!q.connectedJointId) out.push({ p: q.position, rank: 2 });
   }
   return out;

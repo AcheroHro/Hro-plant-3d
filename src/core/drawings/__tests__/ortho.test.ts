@@ -7,6 +7,7 @@ import { listFixtures, loadSpec, readFixtureText } from '../../../__tests__/fixt
 import { buildOrthoSheets, convexHull, pickScale } from '../orthoSheet';
 import { clipSegment, cylinder, elbowVertex, pipingBodies } from '../orthoSolids';
 import { Sheet } from '../sheet';
+import { valveRows, VALVE_TITLE } from '../isoTables';
 import { countOverlaps } from './overlapAudit';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -95,6 +96,9 @@ describe('Planos ortogonales', () => {
       }
     }
     const tags = texts(buildOrthoSheets(g)[0]);
+    // En A3 entran todas las válvulas en su tabla
+    expect(tags).toContain(VALVE_TITLE);
+    expect(tags.filter((t) => t.startsWith('VALV'))).toHaveLength(valveRows([...g.components.values()]).length);
     for (const c of g.components.values()) if (c.type === 'PIPE') expect(tags.some((t) => t.startsWith(`${c.parameters.lineNumber} ·`))).toBe(true);
   });
 

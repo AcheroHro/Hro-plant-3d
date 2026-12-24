@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
-import { isFaceEnd } from '../graph/PipingGraph';
 import { fittingCenter } from '../graph/fittingCenter';
-import { Component, ComponentType, Port, SupportMark } from '../../types/piping';
+import { Component, ComponentType, SupportMark } from '../../types/piping';
 import { Obb, add, len, mul, norm, obb, obbOverlap, perp, segmentInObb, sub } from './paperGeometry';
 import { Pt, textWidth } from './sheet';
 import { SheetBuilder } from './sheetBuilder';
+import { dimPoints } from './dimPoints';
 import { filledArrow, instrumentBubble } from './isoSymbols';
 import { reducerShape } from './reducerShape';
 
@@ -14,55 +14,6 @@ import { reducerShape } from './reducerShape';
  * por afuera; las líneas de referencia salen por otro eje isométrico, como en Plant 3D. El lado y
  * la distancia se eligen mirando lo que ya está dibujado. Ninguna cota se omite.
  */
-
-/**
- * Puntos de cota de una pieza, con el mismo criterio que la medida al trazar: centro de codos, tes,
- * derivaciones, válvulas, instrumentos y cuplas; cara de las bridas; final de las reducciones. Lo que
- * ocupa cada pieza ya está descontado en la lista de cortes.
- * `dir`: sentido del tramo. `onSheet`: si esa pieza está en la hoja (contra una que no está se acota la boca).
- */
-function dimPoints(graph: PipingGraph, c: Component, dir: THREE.Vector3, onSheet: (id: string) => boolean): THREE.Vector3[] {
-  const mateOf = (p: Port): Component | undefined => {
-    const j = p.connectedJointId ? graph.joints.get(p.connectedJointId) : undefined;
-    const other = j ? graph.ports.get(j.portAId === p.id ? j.portBId : j.portAId) : undefined;
-    const mate = other ? graph.components.get(other.componentId) : undefined;
-    return mate && onSheet(mate.id) ? mate : undefined;
-  };
-  /** Bocas libres o que siguen en otra hoja: ahí termina lo que se ve */
-  const ends = () => c.ports.filter((p) => !mateOf(p)).map((p) => p.position);
-  switch (c.type) {
-    case 'ELBOW':
-    case 'TEE':
-    case 'CROSS': {
-      const center = fittingCenter(c);
-      return center ? [center] : [];
-    }
-    case 'OLET':
-    case 'VALVE':
-    case 'INSTRUMENT':
-    case 'COUPLING': {
-      const center = fittingCenter(c);
-      return center ? [center, ...ends()] : c.ports.map((p) => p.position);
-    }
-    case 'REDUCER':
-      return c.ports[1] ? [c.ports[1].position, ...ends()] : c.ports.map((p) => p.position);
-    case 'FLANGE':
-      return c.ports
-        .filter((p) => {
-          if (!isFaceEnd(p)) return !p.connectedJointId;
-          const mate = mateOf(p);
-          // La brida de una válvula no lleva cota: el tramo llega al centro de la válvula
-          if (fittingCenter(mate)) return false;
-          // Dos bridas enfrentadas: una sola cota, en la primera cara (la junta queda en el tramo que sigue)
-          return mate?.type !== 'FLANGE' || p.direction.dot(dir) > 0;
-        })
-        .map((p) => p.position);
-    case 'PIPE':
-      return c.ports.filter((p) => !p.connectedJointId || !!graph.joints.get(p.connectedJointId)?.fieldWeld).map((p) => p.position);
-    default:
-      return c.ports.map((p) => p.position);
-  }
-}
 
 /** Piezas que van en línea recta (sus dos bocas sobre el mismo eje) */
 const INLINE = new Set<ComponentType>(['PIPE', 'VALVE', 'FLANGE', 'REDUCER', 'COUPLING', 'INSTRUMENT', 'CAP', 'MISC']);
@@ -144,7 +95,7 @@ export function drawDimensions(
     for (const c of candidates) {
       // La referencia sale del borde del círculo de un instrumento, sin tachar sus letras
       const center = c.type === 'INSTRUMENT' ? fittingCenter(c) : null;
-      for (const p of dimPoints(graph, c, leg.d, onSheet)) {
+      for (const p of dimPoints(graph, c, onSheet)) {
         if (onLeg(leg, p)) pts.push({ p, clear: center && center.distanceTo(p) < 0.5 ? instrumentBubble(c, P).r + 0.5 : REF_GAP });
       }
     }

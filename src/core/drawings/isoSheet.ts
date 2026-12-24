@@ -12,7 +12,7 @@ import { cutDiamond, drawBranchCallout, drawContinuation, drawEquipmentContinuat
 import { buildLayout, straightRuns } from './isoLayout';
 import { drawComponent, drawFilletPair, drawNorth, drawSkewBox, drawSupport, instrumentBubble, midPoint, SkewLegLabel, symSize } from './isoSymbols';
 import { computeRevisionClusters, drawRevisionClouds } from './revisionCloud';
-import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock } from './isoTables';
+import { buildBom, fmtNd, ROW as TABLE_ROW, table, titleBlock, VALVE_TITLE, valveRows } from './isoTables';
 import { add, len, mul, norm, sub } from './paperGeometry';
 import { fitText, IsoTheme, PAPER, PaperSize, Pt, Sheet, textWidth } from './sheet';
 import { drawQr, spoolUrl } from './qrSymbol';
@@ -501,6 +501,8 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
   const weldRows = Math.ceil(spoolWelds.length / weldCols);
   const rest = spool ? 'ver el CSV' : 'ver la hoja de cada spool o el CSV';
   const supportsBlock = block(sheetSupports.length);
+  const valves = valveRows(main).sort((a, z) => (itemOf.get(a.componentId) ?? 0) - (itemOf.get(z.componentId) ?? 0));
+  const valvesBlock = block(valves.length);
   const lastTable = spool ? (weldRows ? (Math.min(weldRows, weldCap) + 3) * TABLE_ROW : 0) + 8.5 : block(sheetSpools.length);
   y = table(
     b,
@@ -516,7 +518,7 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
       { h: 'Descripción', w: tableW - 33 - schW, align: 'l' }
     ],
     bom.map((r) => [String(r.item), r.qty, r.nd, r.schClass, r.description]),
-    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + supportsBlock + lastTable),
+    fit(options.paper === 'A4' ? 15 : 22, block(cuts.length) + valvesBlock + supportsBlock + lastTable),
     rest
   );
 
@@ -544,8 +546,28 @@ function buildSheet(graph: PipingGraph, model: ModelData, scope: Scope, options:
           `${c.endFinish1} / ${c.endFinish2}`
         ];
       }),
-      fit(options.paper === 'A4' ? 10 : 14, supportsBlock + lastTable),
+      fit(options.paper === 'A4' ? 10 : 14, valvesBlock + supportsBlock + lastTable),
       rest
+    );
+  }
+
+  if (valves.length) {
+    y = table(
+      b,
+      tx,
+      y - 1.8,
+      tableW,
+      VALVE_TITLE,
+      [
+        { h: 'It', w: 7, align: 'c' },
+        { h: 'Cant', w: 13, align: 'r' },
+        { h: 'ND', w: 13, align: 'c' },
+        { h: 'Largo mm', w: 18, align: 'r' },
+        { h: 'Descripción', w: tableW - 51, align: 'l' }
+      ],
+      valves.map((v) => [String(itemOf.get(v.componentId) ?? ''), String(v.qty), v.nd, v.length, v.description]),
+      fit(options.paper === 'A4' ? 6 : 10, supportsBlock + lastTable),
+      'ver la hoja de cada spool'
     );
   }
 

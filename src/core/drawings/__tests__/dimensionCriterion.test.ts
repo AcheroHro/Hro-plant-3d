@@ -6,6 +6,9 @@ import type { PipingGraph } from '../../graph/PipingGraph';
 import { PcfImporter } from '../../importers/PcfImporter';
 import { computeSpools } from '../../spools/spoolEngine';
 import { buildIsoSheets } from '../isoSheet';
+import { valveRows, VALVE_TITLE } from '../isoTables';
+import { buildOrthoSheets } from '../orthoSheet';
+import type { Sheet } from '../sheet';
 
 /** El isométrico acota con el mismo criterio que la medida al trazar, y el corte trae los descuentos */
 const S = () => usePipingStore.getState();
@@ -77,6 +80,45 @@ describe('Cotas del isométrico: lo mismo que se escribió al trazar', () => {
   it('en los PCF reales, cada corte es el largo del caño del modelo', () => {
     for (const f of listFixtures('pcf/acido', '.pcf')) {
       expect({ f, bad: cutErrors(PcfImporter.importFromPcf(readFixtureText('pcf/acido', f)).graph) }).toEqual({ f, bad: [] });
+    }
+  });
+});
+
+describe('Vistas 2D: mismo criterio que el isométrico', () => {
+  const texts = (s: Sheet, layer?: string) => s.prims.flatMap((p) => (p.k === 'text' && (!layer || p.layer === layer) ? [p.s] : []));
+  const plan = () => {
+    const [s] = buildOrthoSheets(S().graph, { views: ['PLANTA'] });
+    return texts(s, 'DIM').map(Number).sort((a, b) => a - b);
+  };
+
+  it('la planta acota la válvula al centro y la reducción a su final', () => {
+    trace(X, 1500);
+    S().insertFitting('VALVE');
+    trace(X, 1000);
+    S().insertFitting('REDUCER', { targetNd: 3 });
+    trace(X, 800);
+    trace(Y, 900);
+    expect(plan()).toEqual([800, 900, 1000, 1500, 3300]);
+  });
+
+  it('bridas enfrentadas: una sola cota por unión', () => {
+    trace(X, 1000);
+    S().insertFitting('FLANGE');
+    trace(X, 1200);
+    trace(Y, 700);
+    expect(plan()).toEqual([700, 1000, 1200, 2200]);
+  });
+
+  it('el largo de la válvula va en su tabla, en el isométrico y en las vistas 2D', () => {
+    trace(X, 1500);
+    S().insertFitting('VALVE');
+    trace(X, 1000);
+    const valve = [...S().graph.components.values()].find((c) => c.type === 'VALVE')!;
+    const mm = String(Math.round(valve.ports[0].position.distanceTo(valve.ports[1].position)));
+    expect(valveRows([valve])).toMatchObject([{ qty: 1, nd: '4"', length: mm }]);
+    for (const s of [buildIsoSheets(S().graph)[0], buildOrthoSheets(S().graph)[0]]) {
+      expect(texts(s)).toContain(VALVE_TITLE);
+      expect(texts(s, 'TABLE_TEXT')).toContain(mm);
     }
   });
 });
