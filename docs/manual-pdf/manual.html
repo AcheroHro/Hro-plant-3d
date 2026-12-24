@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Achero Plant 3D · Manual de usuario</title>
+<!-- Fuente del manual en PDF. Se arma con: node scripts/manual-pdf.cjs -->
+<style>
+@page { size: A4; margin: 16mm 16mm 17mm }
+@page :first { margin-bottom: 17mm }
+:root { --line: #d9e0e9; --soft: #f3f6fa; --text: #1c2431; --muted: #56617a; --accent: #1360b5 }
+* { box-sizing: border-box }
+body { margin: 0; color: var(--text); font: 400 10.4pt/1.5 Inter, "Segoe UI", Arial, sans-serif }
+h1, h2, h3 { line-height: 1.2; margin: 0; break-after: avoid }
+h1 { font-size: 34pt; letter-spacing: -.02em }
+h2 { font-size: 20pt; letter-spacing: -.01em; padding-bottom: 3mm; border-bottom: 1.5pt solid var(--accent); margin-bottom: 4mm }
+h3 { font-size: 12.5pt; margin: 6mm 0 1.5mm }
+p { margin: 0 0 2.6mm }
+ol, ul { margin: 0 0 3mm; padding-left: 5.5mm }
+li { margin: 0 0 1.3mm; break-inside: avoid }
+ol > li::marker { color: var(--accent); font-weight: 700 }
+b.k { font-weight: 600; background: var(--soft); border: .5pt solid var(--line); border-radius: 1mm; padding: 0 1.2mm; white-space: nowrap; font-size: .94em }
+section { break-before: page }
+.row { display: grid; grid-template-columns: 1fr 54mm; gap: 8mm; align-items: start; break-inside: avoid }
+.row + .row, .row + h3 { margin-top: 5mm }
+.row h3:first-child { margin-top: 0 }
+figure { margin: 0; break-inside: avoid }
+figure img { display: block; width: 100%; border-radius: 2mm; border: .5pt solid var(--line) }
+figcaption { font-size: 8.4pt; line-height: 1.35; color: var(--muted); margin-top: 1.4mm }
+.wide { margin: 3mm 0 4mm }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; margin: 4mm 0; break-inside: avoid }
+h3.new { break-before: page; margin-top: 0 }
+.crop img { aspect-ratio: 412 / 460; object-fit: cover; object-position: center 47% }
+table { width: 100%; border-collapse: collapse; font-size: 9.6pt; margin: 1.5mm 0 4mm }
+th, td { text-align: left; vertical-align: top; padding: 1.5mm 2.2mm; border-bottom: .5pt solid var(--line) }
+th { background: var(--soft); font-weight: 600 }
+tr { break-inside: avoid }
+td:first-child { width: 34% }
+.note { background: var(--soft); border-radius: 1.5mm; padding: 2.6mm 3.5mm; margin: 3mm 0 4mm; break-inside: avoid }
+.note.warn { background: #fdf1df }
+.cover { padding-top: 22mm }
+.cover p.lead { font-size: 13.5pt; line-height: 1.45; color: var(--muted); max-width: 135mm; margin: 5mm 0 9mm }
+.cover .date { color: var(--muted); margin-top: 7mm }
+.toc ol { list-style: none; padding: 0; margin-top: 3mm }
+.toc li { border-bottom: .5pt solid var(--line); padding: 2mm 0; margin: 0 }
+.toc a { color: var(--text); text-decoration: none; display: grid; grid-template-columns: 9mm 1fr; }
+.toc b { color: var(--accent) }
+.toc span { display: block; color: var(--muted); font-size: 9.4pt }
+dl { display: grid; grid-template-columns: 34mm 1fr; gap: 1.6mm 4mm; margin: 0 }
+dt { font-weight: 600 } dd { margin: 0 }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>Achero Plant 3D</h1>
+  <p class="lead">Manual de usuario. Corregir la cañería en obra desde el teléfono, sacar los planos y devolver la línea a AutoCAD Plant 3D.</p>
+  <img src="img/pc.jpg" alt="Línea de cañería con tres válvulas abierta en la app" style="width:100%;border-radius:2mm">
+  <p class="date">Diciembre de 2026 · La app está en achero-plant-3d.vercel.app</p>
+</div>
+
+<section class="toc">
+  <h2>Contenido</h2>
+  <ol>
+    <li><a href="#c1"><b>1</b><div>Empezar<span>Instalar la app, la pantalla, mover la vista, proyectos y specs</span></div></a></li>
+    <li><a href="#c2"><b>2</b><div>Trazar cañería<span>Medidas de centro a centro, codos, pendientes, diámetros y piezas</span></div></a></li>
+    <li><a href="#c3"><b>3</b><div>Corregir<span>Largo, partir, derivar, sustituir, elevación, soportes y revisión del modelo</span></div></a></li>
+    <li><a href="#c4"><b>4</b><div>Ida y vuelta con Plant 3D<span>Abrir un PCF, comparar revisiones y cargarlo de vuelta con PCF to Pipe</span></div></a></li>
+    <li><a href="#c5"><b>5</b><div>Planos<span>Isométricos, planos 2D y elección de tablas</span></div></a></li>
+    <li><a href="#c6"><b>6</b><div>Taller<span>Spools, soldaduras, avance, pesos, cortes y plan de corte</span></div></a></li>
+    <li><a href="#c7"><b>7</b><div>En obra<span>Cambios, notas con fotos, informe, código QR y cámara</span></div></a></li>
+    <li><a href="#c8"><b>8</b><div>Cuidar los datos<span>Respaldo, pasar un proyecto a otro equipo y trabajo sin señal</span></div></a></li>
+    <li><a href="#c9"><b>9</b><div>Problemas frecuentes y glosario</div></a></li>
+  </ol>
+  <div class="note" style="margin-top:8mm">Los pasos están escritos para el teléfono. En la PC las funciones son las mismas: lo que en el teléfono está en <b class="k">Archivo</b> aparece en la barra de arriba, y mantener apretada una pieza equivale al clic derecho.</div>
+  <p>Dentro de la app, el signo de pregunta abre la ayuda con todos los gestos y repite el recorrido guiado.</p>
+</section>
+
+<section id="c1">
+  <h2>1. Empezar</h2>
+  <h3>Instalar la app</h3>
+  <ol>
+    <li>Abrí la dirección de la app en Chrome, con señal.</li>
+    <li>Tocá <b class="k">Archivo</b>, después <b class="k">Proyectos</b> y después <b class="k">Instalar la app en este equipo</b>. Si el botón no aparece, usá el menú de Chrome y elegí instalar o agregar a la pantalla principal. En iPhone, abrila en Safari, tocá Compartir y elegí Agregar a inicio.</li>
+    <li>Esperá el aviso «Lista para usar sin señal en obra». Desde ahí funciona sin conexión.</li>
+  </ol>
+  <div class="row">
+    <div>
+      <h3>La pantalla</h3>
+      <table>
+        <tr><th>Dónde</th><th>Qué hay</th></tr>
+        <tr><td>Archivo</td><td>Proyecto, spec y número de línea. Traer y exportar archivos, planos, spools, cortes e informe de campo.</td></tr>
+        <tr><td>Flechas de arriba</td><td>Deshacer y rehacer, hasta 50 pasos.</td></tr>
+        <tr><td>El cubo de arriba (Vistas)</td><td>Medir, caja de corte, etiquetas con cotas, colores por línea, aislación, plano DXF de fondo, equipos y estructuras.</td></tr>
+        <tr><td>Franja de mensajes</td><td>Dice lo último que hizo la app o por qué no pudo hacerlo. A la derecha: diámetro, spec y línea activos; tocalos para cambiarlos.</td></tr>
+        <tr><td>Signo de pregunta</td><td>Ayuda y recorrido guiado.</td></tr>
+        <tr><td>Triángulo o tilde</td><td>Revisión del modelo, con la cantidad de avisos.</td></tr>
+        <tr><td>Barra de abajo</td><td>Cambia según lo que elijas: con una boca libre sirve para trazar; con una pieza, para corregirla.</td></tr>
+      </table>
+    </div>
+    <figure><img src="img/linea.jpg" alt="Pantalla del teléfono con una línea abierta"><figcaption>Una línea recién abierta, con el caño elegido.</figcaption></figure>
+  </div>
+
+  <h3>Mover la vista</h3>
+  <table>
+    <tr><th>Querés</th><th>Hacé esto</th></tr>
+    <tr><td>Girar o correr con un dedo</td><td>Arrastrá. El botón <b class="k">Girar</b> cambia entre girar el modelo y desplazar la vista.</td></tr>
+    <tr><td>Acercar o alejar</td><td>Pellizcá con dos dedos. En la PC, la rueda del mouse.</td></tr>
+    <tr><td>Encuadrar</td><td>Doble toque en una pieza la acerca; en el fondo, encuadra todo el modelo.</td></tr>
+    <tr><td>Recorrer la línea</td><td>Las flechas <b class="k">‹</b> y <b class="k">›</b> saltan pieza por pieza. La mira acerca a la pieza o boca activa.</td></tr>
+    <tr><td>Ver de frente, de costado o en planta</td><td>Tocá una cara del cubo de vistas. La casita vuelve a la isométrica.</td></tr>
+  </table>
+
+  <div class="row">
+    <div>
+      <h3>Proyectos</h3>
+      <p>Cada trabajo va en su proyecto y se guarda solo en el equipo cada vez que cambiás algo. En <b class="k">Archivo</b>, <b class="k">Proyectos</b>:</p>
+      <ul>
+        <li><b class="k">+ Proyecto vacío</b> empieza un modelo nuevo.</li>
+        <li>Tocar una tarjeta abre ese proyecto. Al cambiar de proyecto no se pierde nada.</li>
+        <li><b class="k">Renombrar</b> cambia el nombre.</li>
+        <li><b class="k">Borrar</b> pide confirmación. Borra también las notas y las fotos, y no se puede deshacer.</li>
+      </ul>
+      <h3>Spec y número de línea</h3>
+      <p>La spec decide qué piezas podés poner. Se elige en <b class="k">Archivo</b>. La primera vez abre CS150; también vienen SS150, AES-CS150-A53, AES-CS150-HRL, AES-THD3000, AES-CPVC80, Grooved_Class_150 y las genéricas de Plant 3D.</p>
+      <p>Para usar otra, tocá <b class="k">Cargar spec</b> y elegí juntos la <b>.pspc</b>, su <b>.pspx</b> y el <b>DefaultConnectorsConfig.xml</b> del proyecto de Plant.</p>
+    </div>
+    <figure><img src="img/archivo.jpg" alt="Menú Archivo"><figcaption>El menú Archivo: lo que traés arriba, lo que entregás abajo.</figcaption></figure>
+  </div>
+  <div class="note warn">Trabajá con la misma spec con que se modeló la línea en Plant. Una pieza con una spec que el proyecto de Plant no tiene entra como pieza provisoria.</div>
+</section>
+
+<section id="c2">
+  <h2>2. Trazar cañería</h2>
+  <div class="row">
+    <div>
+      <h3>Un tramo</h3>
+      <ol>
+        <li>Tocá la boca libre desde donde sigue la línea.</li>
+        <li>Elegí hacia dónde va, con la fila X, Y, Z o con las flechas que aparecen sobre la boca. X es el Este, Y es el Norte y Z es arriba.</li>
+        <li>Escribí el largo en milímetros y tocá <b class="k">TRAZAR</b>. También podés arrastrar la manija del caño fantasma.</li>
+      </ol>
+      <p>Si cambiaste de rumbo, el codo se pone solo.</p>
+      <h3>La medida es de centro a centro</h3>
+      <p>Como en Plant 3D, escribís la distancia entre centros y la app le descuenta al caño lo que ocupan los accesorios.</p>
+      <ul>
+        <li>Codos, tes, derivaciones y válvulas: se miden al centro.</li>
+        <li>Bridas: se miden hasta la cara.</li>
+        <li>Reducciones: entran completas en la medida.</li>
+      </ul>
+      <p>El largo que ves al elegir un caño, y el de la lista de cortes, es el del niple ya descontado.</p>
+    </div>
+    <figure><img src="img/trazar.jpg" alt="Barra de trazado con ejes, largo y botón Trazar"><figcaption>Una boca elegida, el caño fantasma y la barra para trazar.</figcaption></figure>
+  </div>
+  <h3>Lo que no sale a 90°</h3>
+  <table>
+    <tr><th>Botón</th><th>Para qué</th></tr>
+    <tr><td>Giro</td><td>Ángulos libres.</td></tr>
+    <tr><td>Pend.</td><td>Trazar con pendiente.</td></tr>
+    <tr><td>Desvío</td><td>Correr la línea para esquivar algo.</td></tr>
+    <tr><td>Elev.</td><td>Llegar a una elevación.</td></tr>
+    <tr><td>Boca</td><td>Muestra las coordenadas y la elevación de la boca, de eje y de fondo de caño. Si escribís X, Y y Z, la línea va hasta ese punto.</td></tr>
+    <tr><td>Alinear</td><td>Tocás otra boca o pieza y el largo se calcula solo hasta quedar en línea con ella.</td></tr>
+    <tr><td>Conectar a boca</td><td>Une la boca activa con otra. Las dos tienen que ser del mismo diámetro; si no, poné antes una reducción.</td></tr>
+    <tr><td>Otra boca</td><td>Salta a la siguiente boca libre.</td></tr>
+  </table>
+  <div class="row">
+    <div>
+      <h3>Cambiar de diámetro</h3>
+      <p>Con la boca elegida, cambiá el diámetro en la franja de arriba. La app pone la reducción de la spec y seguís trazando en el diámetro nuevo. Si la spec no tiene esa reducción, lo avisa y la boca queda como estaba.</p>
+      <h3>Poner una pieza</h3>
+      <ol>
+        <li>Con una boca elegida, tocá <b class="k">Poner pieza</b>. Aparece lo que la spec tiene en ese diámetro.</li>
+        <li>Tocá la pieza: entra en la boca activa. Las válvulas bridadas y las bridas ciegas entran con sus bridas y juntas.</li>
+        <li>Si el botón tiene una flechita, mantenelo apretado para ver las variantes: otra familia, otra medida, plano abajo o arriba.</li>
+      </ol>
+      <p>La medida de centro a centro vale también acá: al caño donde ponés la pieza se le descuenta lo que ocupa, y el centro de la válvula, la cara de la brida o el final de la reducción queda donde estaba la punta.</p>
+      <h3>Instrumentos</h3>
+      <p>Los caudalímetros van en línea, con sus bridas. Los manómetros y transmisores van en una boca de 3/8" a 1". Se ofrecen los que se pueden unir a esa boca, con cualquier spec.</p>
+    </div>
+    <figure><img src="img/poner-pieza.jpg" alt="Panel de piezas"><figcaption>Las piezas de la spec para el diámetro de la boca.</figcaption></figure>
+  </div>
+</section>
+
+<section id="c3">
+  <h2>3. Corregir</h2>
+  <div class="row">
+    <div>
+      <p>Tocá una pieza y la barra de abajo muestra lo que se le puede hacer. Si mantenés apretada la pieza, se abre su menú completo.</p>
+      <h3>Cambiar el largo de un caño</h3>
+      <p>Tocá el caño, escribí el largo real en <b class="k">Largo</b> y confirmá. Lo que sigue en la línea se corre lo mismo. También podés arrastrar la punta del caño.</p>
+      <h3>Con un caño elegido</h3>
+      <table>
+        <tr><th>Botón</th><th>Qué hace</th></tr>
+        <tr><td>Partir</td><td>Intercala una te, una válvula, una brida o un instrumento.</td></tr>
+        <tr><td>Derivar</td><td>Saca un ramal con olet o injerto.</td></tr>
+        <tr><td>Purga</td><td>Arma la derivación con su niple, válvula y tapa: la purga hacia abajo, el venteo hacia arriba.</td></tr>
+        <tr><td>Soporte</td><td>Abre los tipos de soporte.</td></tr>
+        <tr><td>Diámetro</td><td>Cambia los caños y accesorios del tramo por los de otro diámetro de la spec, sin mover los ejes.</td></tr>
+        <tr><td>Datos</td><td>Muestra las propiedades.</td></tr>
+      </table>
+      <p>Derivar, purga y soporte van en el medio del caño. Para otro punto, mantené apretado el caño justo ahí.</p>
+    </div>
+    <figure><img src="img/cano.jpg" alt="Caño elegido con su barra de acciones"><figcaption>Un caño elegido: 346 mm es el largo del niple.</figcaption></figure>
+  </div>
+  <h3>En el menú de la pieza</h3>
+  <ul>
+    <li><b>Dar vuelta o girar:</b> da vuelta una brida o el sentido de una válvula, pasa una reducción excéntrica de plano abajo a plano arriba y gira el volante.</li>
+    <li><b>Elevación de eje:</b> sube o baja el tramo hasta la elevación que escribas.</li>
+    <li><b>Sustituir por:</b> cambia un codo, una válvula o una brida (WN, SO, SW) por otra de la spec.</li>
+    <li><b>Cara a cara:</b> escribís la medida de obra de una válvula y el caño que sigue a la brida compensa. Plant la trae con el largo de su spec; por eso queda un aviso en la revisión.</li>
+    <li><b>Seleccionar varias:</b> para mover, copiar o borrar un grupo.</li>
+    <li><b>Aislar esta línea:</b> esconde el resto.</li>
+  </ul>
+  <div class="row">
+    <div>
+      <h3>Soportes</h3>
+      <ol>
+        <li>Con nada elegido, tocá <b class="k">Soportes</b> y elegí el tipo.</li>
+        <li>Tocá el caño: cada toque pone uno y los numera solos. <b class="k">Listo</b> termina. El dummy leg también va en los codos.</li>
+        <li>Con un soporte elegido, escribí la elevación del punto de apoyo o tocá <b class="k">Al piso</b> o <b class="k">A la viga</b>. Queda fija: si el caño sube o baja, el soporte se alarga o se acorta.</li>
+      </ol>
+      <p>Al tocar un soporte se ven las cotas hasta lo que tiene a cada lado. Escribí una y el soporte se corre; la otra se ajusta sola.</p>
+      <div class="note warn">Las medidas de los soportes son típicas, para dibujarlos. No salen de un estándar ni de un cálculo de carga.</div>
+      <h3>Revisar el modelo</h3>
+      <p>El botón al lado del signo de pregunta avisa de choques, uniones mal armadas y caños demasiado cortos. Tocá un aviso para ir a la pieza. Miralo siempre antes de exportar el PCF.</p>
+    </div>
+    <figure><img src="img/soporte.jpg" alt="Menú de un caño con los tipos de soporte"><figcaption>El menú de un caño, con los soportes desplegados.</figcaption></figure>
+  </div>
+</section>
+
+<section id="c4">
+  <h2>4. Ida y vuelta con Plant 3D</h2>
+  <div class="row">
+    <div>
+      <h3>Abrir un PCF</h3>
+      <ol>
+        <li>En Plant 3D, exportá la línea a PCF y mandate el archivo al teléfono.</li>
+        <li>En la app, tocá <b class="k">Archivo</b> y <b class="k">Abrir PCF</b>. Podés elegir varios archivos. En Android, con la app instalada, también podés usar Compartir desde WhatsApp o Drive y elegir Plant 3D.</li>
+        <li>Elegí qué hacer con el archivo.</li>
+      </ol>
+      <table>
+        <tr><th>Opción</th><th>Cuándo</th></tr>
+        <tr><td>Crear un proyecto nuevo</td><td>Para empezar a corregir una línea. El PCF como llegó queda guardado como base para comparar los cambios.</td></tr>
+        <tr><td>Integrar al proyecto activo</td><td>Para sumar otra línea al modelo que ya tenés abierto.</td></tr>
+        <tr><td>Comparar como revisión nueva</td><td>La oficina mandó una revisión: muestra qué cambió en piezas, materiales, cortes y spools, sin modificar el modelo.</td></tr>
+      </table>
+    </div>
+    <figure><img src="img/importar.jpg" alt="Ventana Cargar archivo PCF"><figcaption>Las tres opciones al abrir un PCF.</figcaption></figure>
+  </div>
+  <div class="row">
+    <div>
+      <h3>Devolver el PCF corregido</h3>
+      <ol>
+        <li>Mirá la revisión del modelo y corregí lo que haga falta.</li>
+        <li>Tocá <b class="k">Archivo</b> y <b class="k">Exportar PCF</b>. En el teléfono se abre para compartir; si no se puede, se descarga. Sale un archivo por línea.</li>
+      </ol>
+      <p>Las piezas que vinieron del PCF y no tocaste salen igual que en el archivo original. Las que se movieron cambian solo sus coordenadas.</p>
+      <h3>Cargarlo en Plant 3D 2027</h3>
+      <ol>
+        <li>Abrí o creá el dibujo <b>desde el Project Manager</b> del proyecto. Si el dibujo no es del proyecto, PCF to Pipe no importa nada.</li>
+        <li>En la pestaña Home, panel Part Insertion, usá <b>PCF to Pipe</b>. Podés elegir varios PCF a la vez.</li>
+        <li>Si en Status dice <b>spec unavailable</b>, tocá Settings y asigná a cada spec del PCF una spec del proyecto.</li>
+        <li>Tocá <b>Create Piping</b>. Después revisá con Validate, en el Project Manager, y con Toggle Disconnect Markers.</li>
+      </ol>
+      <div class="note">En <b class="k">Archivo</b>, <b class="k">Planos</b>, pestaña <b>Archivo .PCF</b>, también está <b>Isogen completo</b>, con soldaduras, juntas y bulones. Es para Isogen o para volver a abrirlo en la app; para Plant 3D usá <b>Volver a Plant 3D</b>.</div>
+    </div>
+    <figure><img src="img/pcf.jpg" alt="Pestaña Archivo PCF"><figcaption>La pestaña Archivo .PCF, con los pasos para Plant.</figcaption></figure>
+  </div>
+</section>
+
+<section id="c5">
+  <h2>5. Planos</h2>
+  <p>Están en <b class="k">Archivo</b>, <b class="k">Planos</b>. Los isométricos y los planos 2D se bajan en PDF o DXF. En los dos, las cotas siguen el criterio de centro a centro y el largo de cada válvula va en su propia tabla.</p>
+  <h3>Isométricos y spools</h3>
+  <figure class="wide"><img src="img/lamina-iso.png" alt="Isométrico de línea con sus tablas"><figcaption>Isométrico de línea en A3. No está a escala: las cotas dicen la medida real en milímetros.</figcaption></figure>
+  <div class="row">
+    <div>
+      <ol>
+        <li>Completá proyecto, dibujó y revisión, y elegí la hoja: A4, A3, A2 o A1.</li>
+        <li>Marcá <b>Línea completa</b>, <b>Un plano por spool</b> o las dos. El plano de cada spool lleva un código QR que lo abre en la app.</li>
+        <li>Con <b>Repartir líneas largas</b>, una línea con muchas piezas sale en varias hojas para que se lea.</li>
+        <li><b>Nubes de revisión</b> marca lo que cambió respecto de la base.</li>
+        <li>Mirá cada hoja en la vista previa y bajala.</li>
+      </ol>
+      <h3>Tablas: cuáles y dónde</h3>
+      <ul>
+        <li>En <b>Tablas a incluir</b> elegís cuáles van: materiales, cortes, válvulas, soportes, soldaduras y datos de spools. Sin materiales, el dibujo no lleva los recuadros con número de ítem.</li>
+        <li>Si las tablas no entran completas al lado del dibujo, el plano sale en dos hojas: la <b>A</b> con el dibujo y la <b>B</b> con todas las tablas.</li>
+        <li>Con <b>Tablas siempre en hoja aparte</b> sale así en todos los planos.</li>
+        <li>Si las soldaduras no entran en el isométrico de línea, una nota remite al plano de cada spool.</li>
+      </ul>
+    </div>
+    <figure><img src="img/isometricos.jpg" alt="Opciones de los planos isométricos"><figcaption>Las opciones del isométrico.</figcaption></figure>
+  </div>
+  <h3 class="new">Planos 2D</h3>
+  <figure class="wide"><img src="img/lamina-2d.png" alt="Lámina de disposición general con alzado, perfil, planta y vista 3D"><figcaption>Disposición general en A3, a escala 1:10.</figcaption></figure>
+  <table>
+    <tr><th>Tipo de plano</th><th>Qué sale</th></tr>
+    <tr><td>Disposición general</td><td>Planta, alzado, perfil y vista 3D en una lámina.</td></tr>
+    <tr><td>Planta</td><td>Vista superior a escala.</td></tr>
+    <tr><td>Cortes y elevaciones</td><td>Secciones con rayado.</td></tr>
+    <tr><td>Detalles</td><td>Una vista base con la ampliación de una zona.</td></tr>
+  </table>
+  <p>Podés elegir escala, hoja, color o blanco y negro, y dibujar los caños con doble línea, unifilar o mixto. Los soportes salen con sus cotas y su tabla. Las tablas se eligen igual que en el isométrico; la de materiales viene sin marcar. <b class="k">Guardar vista</b> recuerda la configuración para la próxima.</p>
+</section>
+
+<section id="c6">
+  <h2>6. Taller</h2>
+  <div class="row">
+    <div>
+      <h3>Spools</h3>
+      <p>En <b class="k">Archivo</b>, <b class="k">Spools</b>, la línea aparece partida en spools. Tocá uno para ver sus cortes, accesorios, soldaduras, peso y centro de gravedad.</p>
+      <p>Al lado de cada soldadura elegís dónde se hace:</p>
+      <table>
+        <tr><th>Botón</th><th>Qué es</th></tr>
+        <tr><td>Taller</td><td>Soldadura de taller (SW).</td></tr>
+        <tr><td>FW</td><td>Soldadura de campo. Corta el spool en ese punto.</td></tr>
+        <tr><td>FFW</td><td>De campo, con 100 mm de sobrelargo en el caño para ajustar en obra.</td></tr>
+      </table>
+      <p>Las válvulas e instrumentos que no van en ningún spool están en la pestaña <b>Montaje</b>. <b>Colorear en 3D</b> pinta cada spool de un color.</p>
+      <h3>Otras pestañas</h3>
+      <ul>
+        <li><b>Avance QA:</b> cada spool pasa por pendiente, cortado, soldado, RX y montado. Se ve el avance total y se baja a Excel.</li>
+        <li><b>Pesos:</b> vacío y lleno de agua. <b class="k">Ver CG</b> marca el centro de gravedad en el modelo. Ahí se carga el peso real de válvulas e instrumentos.</li>
+        <li><b>Soldaduras:</b> registro con soldador, fecha, WPS, coladas, control visual, ensayo y reparaciones. Podés elegir varias y cargarles los mismos datos. Se baja a Excel.</li>
+      </ul>
+    </div>
+    <figure><img src="img/spool.jpg" alt="Detalle de un spool"><figcaption>Un spool abierto, con los botones Taller, FW y FFW.</figcaption></figure>
+  </div>
+  <div class="note warn">El peso y el centro de gravedad son orientativos: no cuentan bulones, juntas, revestimientos ni aislación. Verificá el peso con los datos del fabricante antes de izar.</div>
+  <h3 class="new">Piezas, cortes y materiales</h3>
+  <p>En <b class="k">Archivo</b>, <b class="k">Piezas y cortes</b>:</p>
+  <ul>
+    <li><b>Piezas:</b> todas las piezas del modelo, con filtros. Podés marcar varias y cambiarles la línea o la descripción, o numerar los caños.</li>
+    <li><b>Cortes:</b> cada niple con su número, diámetro, largo y extremos (plano, bisel o roscado).</li>
+    <li><b>Plan de corte:</b> reparte los niples en las tiras. Cargás el largo de tira, el ancho de corte y los sobrantes que ya tenés, y dice cuántas tiras hacen falta y qué sobra.</li>
+    <li><b>Materiales:</b> el cómputo de la línea.</li>
+  </ul>
+  <p><b class="k">Exportar Excel</b> baja una planilla con tres hojas: piezas, materiales y cortes. El plan de corte tiene su propio Excel.</p>
+  <div class="three">
+    <figure><img src="img/soldaduras.jpg" alt="Registro de soldaduras"><figcaption>Registro de soldaduras.</figcaption></figure>
+    <figure><img src="img/cortes.jpg" alt="Lista de cortes"><figcaption>Lista de cortes.</figcaption></figure>
+    <figure><img src="img/plan-corte.jpg" alt="Plan de corte"><figcaption>Plan de corte por tira.</figcaption></figure>
+  </div>
+</section>
+
+<section id="c7">
+  <h2>7. En obra</h2>
+  <p>En <b class="k">Archivo</b>, <b class="k">Informe de campo</b>, hay tres pestañas.</p>
+  <div class="three crop">
+    <figure><img src="img/campo.jpg" alt="Lista de cambios"><figcaption><b>Cambios:</b> lo que corregiste respecto del PCF que llegó de Plant.</figcaption></figure>
+    <figure><img src="img/notas.jpg" alt="Notas de campo"><figcaption><b>Notas:</b> texto y fotos, de una pieza o generales.</figcaption></figure>
+    <figure><img src="img/informe.jpg" alt="Informe PDF"><figcaption><b>Informe PDF:</b> lo que se manda a la oficina.</figcaption></figure>
+  </div>
+  <h3>El recorrido completo</h3>
+  <ol>
+    <li>Corregí la línea. Los cambios se anotan solos; las piezas que solo se corrieron van juntas en un renglón. <b>Colorear en 3D</b> los muestra en el modelo: agregadas en verde, movidas en amarillo, editadas en celeste y soldaduras en naranja.</li>
+    <li>Para una interferencia o una duda, elegí la pieza y cargá una nota con <b class="k">Sacar foto</b> o <b class="k">Galería</b>.</li>
+    <li>En <b>Informe PDF</b> escribí quién relevó y dejá marcado el isométrico si querés que vaya al final. Tocá <b class="k">Descargar informe</b> o <b class="k">Compartir</b>.</li>
+    <li>Mandá el informe junto con el PCF corregido.</li>
+    <li>Cuando la oficina ya lo cargó, tocá <b class="k">Tomar el modelo actual como nueva base</b>. La lista de cambios vuelve a cero.</li>
+  </ol>
+  <div class="note warn">No tomes una base nueva antes de mandar el informe: se pierde la lista de cambios.</div>
+  <h3>Código QR y cámara</h3>
+  <ul>
+    <li><b>Escanear QR:</b> apuntá al código del plano del spool y se abre su ficha, para ver o actualizar el avance. También lee una foto de la galería. El proyecto tiene que estar guardado en ese teléfono.</li>
+    <li><b>Avance QA 3D:</b> pinta los spools según su etapa.</li>
+    <li><b>Cámara AR:</b> superpone el modelo sobre la cámara. La foto se puede guardar como nota de campo.</li>
+  </ul>
+</section>
+
+<section id="c8">
+  <h2>8. Cuidar los datos</h2>
+  <div class="row">
+    <div>
+      <p>Los proyectos viven en el equipo donde trabajaste, no en internet. Si se pierde el teléfono, se pierden con él. Por eso conviene respaldar seguido.</p>
+      <h3>Respaldar todos los proyectos</h3>
+      <ol>
+        <li>Tocá <b class="k">Archivo</b>, <b class="k">Proyectos</b> y <b class="k">Respaldar todos los proyectos</b>. Baja un solo archivo, con las notas y las fotos.</li>
+        <li>Guardalo fuera del teléfono: Drive, correo o la PC.</li>
+        <li>Para recuperarlo, abrilo con <b class="k">Abrir PCF, copia o respaldo</b>. No pisa ni borra lo que ya tengas.</li>
+      </ol>
+      <p>Si pasan dos semanas con cambios sin respaldar, la app lo recuerda.</p>
+      <h3>Pasar un proyecto a otro equipo</h3>
+      <p><b class="k">Copia .achero</b> baja un archivo con ese proyecto completo: modelo, equipos, soldaduras, base, notas y fotos. En el otro equipo se abre con el mismo botón.</p>
+      <div class="note warn">El respaldo no incluye las specs que cargaste vos. Guardá aparte los archivos .pspc y .pspx.</div>
+      <h3>Sin señal</h3>
+      <p>Todo funciona sin conexión: trazar, corregir, planos, notas e informe. Solo hace falta señal para mandar los archivos. Cuando hay una versión nueva, la app avisa; al tocar <b class="k">Actualizar</b> los proyectos no se tocan.</p>
+    </div>
+    <figure><img src="img/proyectos.jpg" alt="Ventana de proyectos"><figcaption>Los proyectos guardados y el botón de respaldo.</figcaption></figure>
+  </div>
+</section>
+
+<section id="c9">
+  <h2>9. Problemas frecuentes y glosario</h2>
+  <table>
+    <tr><th>Pasa esto</th><th>Hacé esto</th></tr>
+    <tr><td>No veo el modelo</td><td>Doble toque en el fondo, o la casita del cubo de vistas.</td></tr>
+    <tr><td>No aparece la barra para trazar</td><td>Tocá una boca libre. Con una pieza elegida, usá <b class="k">Seguir</b>.</td></tr>
+    <tr><td>El caño sale de otro lado</td><td>La boca activa era otra. Tocá la correcta o usá <b class="k">Otra boca</b>.</td></tr>
+    <tr><td>El niple mide menos de lo que escribí</td><td>Es lo esperado: escribiste de centro a centro y se descuentan los accesorios.</td></tr>
+    <tr><td>La spec no tiene la pieza</td><td>Probá otro diámetro, otra variante u otra spec.</td></tr>
+    <tr><td>PCF to Pipe no importa nada</td><td>Abrí el dibujo desde el Project Manager del proyecto.</td></tr>
+    <tr><td>En Plant las piezas entran provisorias</td><td>Asigná la spec en Settings antes de Create Piping.</td></tr>
+    <tr><td>Al plano le faltan tablas</td><td>Fijate qué está marcado en <b>Tablas a incluir</b> y si hay una hoja B.</td></tr>
+    <tr><td>El QR no encuentra el spool</td><td>Ese proyecto no está en el teléfono: abrí antes su copia .achero.</td></tr>
+  </table>
+  <h3>Glosario</h3>
+  <dl>
+    <dt>Boca libre</dt><dd>Extremo de una pieza que no está unido a nada. Desde ahí se sigue trazando.</dd>
+    <dt>Boca activa</dt><dd>La boca libre elegida: de ahí sale lo próximo que pongas.</dd>
+    <dt>Base</dt><dd>El modelo como llegó de Plant. Contra ella se miden los cambios.</dd>
+    <dt>BOP</dt><dd>Elevación del fondo del caño.</dd>
+    <dt>Niple</dt><dd>El tramo de caño a cortar, ya descontados los accesorios.</dd>
+    <dt>PCF</dt><dd>Archivo de texto con la línea pieza por pieza. Es lo que va y vuelve entre Plant 3D y la app.</dd>
+    <dt>PCF to Pipe</dt><dd>Comando de Plant 3D que convierte un PCF en cañería del modelo.</dd>
+    <dt>Spec</dt><dd>La lista de piezas permitidas para una clase de cañería.</dd>
+    <dt>Spool</dt><dd>Tramo que se arma en taller y viaja entero a la obra.</dd>
+    <dt>SW, FW, FFW</dt><dd>Soldadura de taller, de campo, y de campo con sobrelargo para ajustar.</dd>
+  </dl>
+</section>
+</body>
+</html>
