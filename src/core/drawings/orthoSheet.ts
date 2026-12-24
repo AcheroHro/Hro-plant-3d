@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { EquipmentRecord } from '../equipment/equipmentCatalog';
 import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCatalog';
-import type { ComponentType, SupportKind } from '../../types/piping';
+import type { ComponentType, SupportKind, SupportMark } from '../../types/piping';
 import { drawDimLine } from './isoDimensions';
 import { lineTags } from './orthoLabels';
 import { dimPoints } from './dimPoints';
@@ -640,7 +640,7 @@ function drawRightColumn(
       : o.pipeStyle === 'mixed'
         ? ['Mixto: <=2" unifilar, >2" doble línea.']
         : []),
-    o.showBop ? 'Cotas en mm a centro de accesorio y válvula. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm a centro de accesorio y válvula. Elevaciones al eje.',
+    o.showBop ? 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones al eje.',
     'Proyección primer diedro (ISO-E).'
   ];
 
@@ -1168,13 +1168,7 @@ function drawView(
   drawCutMarks(b, view, all, at, o);
 
   // 5) Símbolos 2D diferenciados por tipo de soporte
-  for (const m of graph.liveSupports()) {
-    const host = graph.supportHost(m);
-    if (!host || !view.bodies.some((x) => x.id === host.id)) continue;
-    const [x, y] = P(m.position);
-    if (x < corner0[0] - 0.1 || x > corner1[0] + 0.1 || y < corner0[1] - 0.1 || y > corner1[1] + 0.1) continue;
-    drawSupportSymbol2D(b, m.kind, [x, y]);
-  }
+  for (const m of viewSupports(graph, view)) drawSupportSymbol2D(b, m.kind, P(m.position));
 
   // 6) Título principal (size 2.9), medallón, subtítulo ESC. 1:XX y barra gráfica
   const label = meta.titleOverride ?? viewTitle(view.view, o);
@@ -1418,10 +1412,24 @@ interface KeyPoint {
   rank: number;
 }
 
-/** Orden en que se conservan las cotas cuando no entran todas en el papel */
-const DIM_RANK: Partial<Record<ComponentType, number>> = { ELBOW: 1, TEE: 2, CROSS: 2, OLET: 3, VALVE: 3, INSTRUMENT: 4, COUPLING: 5, REDUCER: 5, FLANGE: 5, CAP: 2 };
+/** Soportes que se ven en la vista: los de sus caños, dentro de la ventana */
+function viewSupports(graph: PipingGraph, view: View): SupportMark[] {
+  const { u, v } = PROJ[view.view];
+  const { u0, u1, v0, v1 } = view.ext;
+  const ids = new Set(view.bodies.map((x) => x.id));
+  return graph.liveSupports().filter((m) => {
+    const host = graph.supportHost(m);
+    const [x, y] = [u(m.position), v(m.position)];
+    return !!host && ids.has(host.id) && x >= u0 - 1 && x <= u1 + 1 && y >= v0 - 1 && y <= v1 + 1;
+  });
+}
 
-/** Puntos que se acotan: equipos y piezas, con el mismo criterio que el isométrico, y puntas de línea */
+/** Orden en que se conservan las cotas cuando no entran todas en el papel */
+const DIM_RANK: Partial<Record<ComponentType, number>> = { ELBOW: 1, TEE: 2, CROSS: 2, OLET: 3, VALVE: 5, INSTRUMENT: 6, COUPLING: 7, REDUCER: 7, FLANGE: 7, CAP: 2 };
+/** Los soportes van antes que las válvulas: la planta es la que dice dónde van */
+const SUPPORT_RANK = 4;
+
+/** Puntos que se acotan: equipos, piezas y soportes, con el mismo criterio que el isométrico, y puntas de línea */
 function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[]): KeyPoint[] {
   const ids = new Set(view.bodies.map((x) => x.id));
   const out: KeyPoint[] = [];
@@ -1432,6 +1440,7 @@ function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[])
     if (rank !== undefined) for (const p of dimPoints(graph, c, (id) => ids.has(id))) out.push({ p, rank });
     for (const q of c.ports) if (!q.connectedJointId) out.push({ p: q.position, rank: 2 });
   }
+  for (const m of viewSupports(graph, view)) out.push({ p: m.position, rank: SUPPORT_RANK });
   return out;
 }
 

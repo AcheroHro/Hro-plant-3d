@@ -109,6 +109,19 @@ describe('Vistas 2D: mismo criterio que el isométrico', () => {
     expect(plan()).toEqual([700, 1000, 1200, 2200]);
   });
 
+  it('los soportes se acotan sobre el eje del caño, y con el corte solo los que se ven', () => {
+    trace(X, 3000);
+    const pipe = [...S().graph.components.values()][0];
+    S().graph.addSupport(pipe.id, 500, 'APOYO');
+    S().graph.addSupport(pipe.id, 2000, 'GUIA');
+    expect(plan()).toEqual([500, 1000, 1500, 3000]);
+    const [alzado] = buildOrthoSheets(S().graph, { views: ['ALZADO'] });
+    expect(texts(alzado, 'DIM')).toEqual(expect.arrayContaining(['500', '1500', '1000', '3000']));
+    const box = { min: [0, -500, -500], max: [1200, 500, 500] } as const;
+    const [cut] = buildOrthoSheets(S().graph, { views: ['PLANTA'], box } as never);
+    expect(texts(cut, 'DIM')).not.toContain('1500');
+  });
+
   it('el largo de la válvula va en su tabla, en el isométrico y en las vistas 2D', () => {
     trace(X, 1500);
     S().insertFitting('VALVE');
