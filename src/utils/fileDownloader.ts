@@ -27,6 +27,18 @@ export function downloadBytes(filename: string, bytes: Uint8Array, mimeType: str
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Descarga un archivo ya armado; puede ser grande, así que la dirección se suelta recién después de un minuto */
+export function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 /** Comparte un archivo con las apps del teléfono (WhatsApp, mail); false si el navegador no puede */
 export async function shareBytes(filename: string, bytes: Uint8Array, mimeType: string, title: string): Promise<boolean> {
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };

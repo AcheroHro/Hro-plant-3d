@@ -61,6 +61,7 @@ export class FakeIndexedDb {
         transaction: tx,
         get: (k: string) => run(() => structuredClone(data.get(k))),
         getAll: () => run(() => structuredClone([...data.values()])),
+        getAllKeys: () => run(() => [...data.keys()]),
         put: (v: { id: string }, k?: string) => run(() => set(k ?? v.id, v)),
         delete: (k: string) => run(() => set(k, undefined)),
         index: () => ({ getAllKeys: (id: string) => run(() => [...data].filter(([, v]) => (v as { projectId: string }).projectId === id).map(([k]) => k)) })

@@ -247,7 +247,7 @@ export function buildBom(graph: PipingGraph, comps: Component[], supports: Suppo
   }));
 }
 
-interface Col {
+export interface Col {
   h: string;
   w: number;
   align: 'l' | 'c' | 'r';
@@ -290,6 +290,49 @@ export function table(b: SheetBuilder, x: number, yTop: number, width: number, t
   return y;
 }
 
+type TitleOptions = Pick<IsoSheetOptions, 'project' | 'drawnBy' | 'date' | 'revision' | 'insulationMm'>;
+
+const titleCell = (b: SheetBuilder, x: number, y: number, w: number, h: number, label: string, value: string, big = false) => {
+  b.rect(x, y, w, h, 0.18, 'FRAME');
+  b.text([x + 1, y + h - 1.9], label, 1.5, 'FADED');
+  b.text([x + 1, y + 1.15], fitText(value, big ? 2.9 : 2.25, w - 2, big), big ? 2.9 : 2.25, 'TEXT', { bold: big });
+};
+
+/** Datos del rótulo; línea, spec y diámetros salen de `comps` */
+function titleValues(graph: PipingGraph, comps: Component[], spool: Spool | null, o: TitleOptions) {
+  const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
+  return {
+    specs: Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec,
+    nds: Array.from(new Set(comps.map((c) => c.parameters.nominalDiameter)))
+      .sort((a, z) => z - a)
+      .map(fmtNd)
+      .join(', '),
+    line: spool?.lineNumber ?? (lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber),
+    insul: o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación',
+    drawnBy: o.drawnBy || 'Achero Plant 3D',
+    date: o.date || new Date().toLocaleDateString('es-AR')
+  };
+}
+
+/** Rótulo en franja, de lado a lado: para las hojas sin columna de tablas */
+export function titleStrip(b: SheetBuilder, x: number, y: number, w: number, h: number, graph: PipingGraph, comps: Component[], spool: Spool | null, title: string, o: TitleOptions) {
+  const v = titleValues(graph, comps, spool, o);
+  const rowH = h / 3;
+  const row = (k: number, cells: [string, string, number, boolean?][]) => {
+    const sum = cells.reduce((n, c) => n + c[2], 0);
+    let cx = x;
+    for (const [label, value, share, big] of cells) {
+      const cw = (w * share) / sum;
+      titleCell(b, cx, y + rowH * k, cw, rowH, label, value, big);
+      cx += cw;
+    }
+  };
+  b.rect(x, y, w, h, 0.5, 'FRAME');
+  row(2, [['PROYECTO', o.project || '—', 2, true], ['PLANO', title, 3, true]]);
+  row(1, [['LÍNEA', v.line, 3], ['SPEC', v.specs, 3], ['DIÁMETROS', v.nds, 2], ['AISLACIÓN', v.insul, 2]]);
+  row(0, [['DIBUJÓ', v.drawnBy, 3], ['FECHA', v.date, 2], ['ESCALA', 'S/E (N.T.S.)', 2], ['REVISIÓN', o.revision || '0', 1.3], ['HOJA', '#HOJA#', 1.7]]);
+}
+
 export function titleBlock(
   b: SheetBuilder,
   x: number,
@@ -301,24 +344,13 @@ export function titleBlock(
   comps: Component[],
   spool: Spool | null,
   title: string,
-  o: Pick<IsoSheetOptions, 'project' | 'drawnBy' | 'date' | 'revision' | 'insulationMm'>,
+  o: TitleOptions,
   scale = 'S/E (N.T.S.)'
 ) {
   b.rect(x, y, w, h, 0.5, 'FRAME');
-  const specs = Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec;
-  const nds = Array.from(new Set(comps.map((c) => c.parameters.nominalDiameter)))
-    .sort((a, z) => z - a)
-    .map(fmtNd)
-    .join(', ');
-  const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
-  const line = spool?.lineNumber ?? (lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber);
-  const insul = o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación';
+  const { specs, nds, line, insul, drawnBy, date } = titleValues(graph, comps, spool, o);
   const rowH = h / 6;
-  const cell = (cx: number, cy: number, cw: number, label: string, value: string, big = false) => {
-    b.rect(cx, cy, cw, rowH, 0.18, 'FRAME');
-    b.text([cx + 1, cy + rowH - 1.9], label, 1.5, 'FADED');
-    b.text([cx + 1, cy + 1.15], fitText(value, big ? 2.9 : 2.25, cw - 2, big), big ? 2.9 : 2.25, 'TEXT', { bold: big });
-  };
+  const cell = (cx: number, cy: number, cw: number, label: string, value: string, big = false) => titleCell(b, cx, cy, cw, rowH, label, value, big);
   const half = w / 2;
   const third = w / 3;
   cell(x, y + rowH * 5, w, 'PROYECTO', o.project || '—', true);
@@ -328,8 +360,8 @@ export function titleBlock(
   cell(x, y + rowH * 2, third, 'DIÁMETROS', nds);
   cell(x + third, y + rowH * 2, third, 'AISLACIÓN', insul);
   cell(x + third * 2, y + rowH * 2, third, 'ESCALA', scale);
-  cell(x, y + rowH, half, 'DIBUJÓ', o.drawnBy || 'Achero Plant 3D');
-  cell(x + half, y + rowH, half, 'FECHA', o.date || new Date().toLocaleDateString('es-AR'));
+  cell(x, y + rowH, half, 'DIBUJÓ', drawnBy);
+  cell(x + half, y + rowH, half, 'FECHA', date);
   cell(x, y, half, 'REVISIÓN', o.revision || '0');
   b.rect(x + half, y, half, rowH, 0.18, 'FRAME');
   b.text([x + half + 1, y + rowH - 1.9], 'HOJA', 1.5, 'FADED');
