@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { PipingGraph } from '../graph/PipingGraph';
 import { EquipmentRecord } from '../equipment/equipmentCatalog';
 import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCatalog';
+import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
 import type { ComponentType, SupportKind, SupportMark } from '../../types/piping';
 import { drawDimLine } from './isoDimensions';
 import { lineTags } from './orthoLabels';
@@ -737,6 +738,32 @@ function drawRightColumn(
   }
 
   const valves = valveRows([...graph.components.values()].filter((c) => shown.has(c.id)));
+  const labels = supportLabels(graph);
+  const seen = new Set(views.flatMap((v) => viewSupports(graph, v).map((m) => m.id)));
+  const sups = [...labels.keys()].filter((m) => seen.has(m.id));
+  if (sups.length && y - notesTopY > 18) {
+    // La única tabla con E y N de cada soporte: usa todo el lugar, menos el de las primeras filas de las de abajo
+    const forValves = valves.length ? Math.min(valves.length, 4) + 4 : 0;
+    const free = Math.floor((y - 1.8 - notesTopY) / 3.9) - 3 - forValves - (o.showBom ? 8 : 0);
+    y = table(
+      b,
+      tx,
+      y - 1.8,
+      rightW,
+      SUPPORT_TITLE,
+      [
+        { h: 'Marca', w: small ? 15 : 20, align: 'l' },
+        { h: 'Tipo', w: rightW - (small ? 54 : 68), align: 'l' },
+        { h: 'E', w: small ? 13 : 16, align: 'r' },
+        { h: 'N', w: small ? 13 : 16, align: 'r' },
+        { h: 'EL', w: small ? 13 : 16, align: 'r' }
+      ],
+      sups.map((m) => [labels.get(m)!, SUPPORT_SHAPES[shapeOf(m)].name, ...m.position.toArray().map((n) => String(Math.round(n) || 0))]),
+      Math.max(1, free),
+      'usar un papel más grande'
+    );
+  }
+
   if (valves.length && y - notesTopY > 18) {
     y = table(
       b,
@@ -752,18 +779,18 @@ function drawRightColumn(
       ],
       valves.map((r) => [String(r.qty), r.nd, r.length, r.description]),
       // Usa el lugar libre de la columna; con lista de materiales, le deja el suyo
-      Math.max(1, Math.min(o.showBom ? (small ? 6 : 12) : Infinity, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3)),
+      Math.max(1, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3 - (o.showBom ? 8 : 0)),
       'ver los isométricos'
     );
   }
 
   if (o.showBom && y - notesTopY > 20) {
     const comps = Array.from(graph.components.values()).filter((c) => shown.has(c.id));
-    const sups = graph.liveSupports().filter((m) => {
+    const bomSupports = graph.liveSupports().filter((m) => {
       const h = graph.supportHost(m);
       return !!h && shown.has(h.id);
     });
-    const bom = buildBom(graph, comps, sups, (a, z) => shown.has(a) || shown.has(z));
+    const bom = buildBom(graph, comps, bomSupports, (a, z) => shown.has(a) || shown.has(z));
     if (bom.length) {
       const maxBom = Math.max(1, Math.min(small ? 6 : 16, Math.floor((y - 1.8 - notesTopY) / 3.9) - 3));
       y = table(
@@ -1424,6 +1451,27 @@ function viewSupports(graph: PipingGraph, view: View): SupportMark[] {
   });
 }
 
+export const SUPPORT_TITLE = 'SOPORTES (coordenadas al eje del caño)';
+
+/** Marca de cada soporte en las vistas 2D: su tag o, si no tiene, S1, S2… de oeste a este. Es la misma en todas las vistas */
+function supportLabels(graph: PipingGraph): Map<SupportMark, string> {
+  const marks = graph.liveSupports().sort((a, z) => {
+    const [p, q] = [a.position, z.position];
+    return Math.round(p.x - q.x) || Math.round(p.y - q.y) || p.z - q.z;
+  });
+  const used = new Set(marks.map((m) => m.tag?.trim()));
+  let n = 0;
+  return new Map(
+    marks.map((m) => {
+      const tag = m.tag?.trim();
+      if (tag) return [m, tag];
+      do n++;
+      while (used.has(`S${n}`));
+      return [m, `S${n}`];
+    })
+  );
+}
+
 /** Orden en que se conservan las cotas cuando no entran todas en el papel */
 const DIM_RANK: Partial<Record<ComponentType, number>> = { ELBOW: 1, TEE: 2, CROSS: 2, OLET: 3, VALVE: 5, INSTRUMENT: 6, COUPLING: 7, REDUCER: 7, FLANGE: 7, CAP: 2 };
 /** Los soportes van antes que las válvulas: la planta es la que dice dónde van */
@@ -1657,6 +1705,19 @@ function drawViewLabels(
 
   for (const { key, text, at } of lineTags(graph, view.bodies, P, { showBop: o.showBop })) {
     if (tagged(key)) label(at, text, 2.2, true);
+  }
+
+  // Marca de cada soporte; si en esta vista no hay lugar, sus coordenadas están en la tabla
+  const marks = supportLabels(graph);
+  const size = 1.8;
+  for (const m of viewSupports(graph, view)) {
+    const text = marks.get(m);
+    if (!text) continue;
+    const p = P(m.position);
+    const spot = b.placeIfFits(p, textWidth(text, size, true) / 2 + 0.4, size / 2 + 0.3, { gaps: [2.4, 3.5, 5, 7, 10, 14], leaderFrom: 3, prefer: [-60, -120, 60, 120] });
+    if (!spot) continue;
+    if (spot.leader) b.line(spot.edge, p, 0.12, 'SUPPORT');
+    b.text([spot.c[0], spot.c[1] - size * 0.36], text, size, 'SUPPORT', { align: 'c', bold: true });
   }
 }
 

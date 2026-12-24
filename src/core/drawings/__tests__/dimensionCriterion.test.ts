@@ -7,7 +7,7 @@ import { PcfImporter } from '../../importers/PcfImporter';
 import { computeSpools } from '../../spools/spoolEngine';
 import { buildIsoSheets } from '../isoSheet';
 import { valveRows, VALVE_TITLE } from '../isoTables';
-import { buildOrthoSheets } from '../orthoSheet';
+import { buildOrthoSheets, SUPPORT_TITLE } from '../orthoSheet';
 import type { Sheet } from '../sheet';
 
 /** El isométrico acota con el mismo criterio que la medida al trazar, y el corte trae los descuentos */
@@ -120,6 +120,24 @@ describe('Vistas 2D: mismo criterio que el isométrico', () => {
     const box = { min: [0, -500, -500], max: [1200, 500, 500] } as const;
     const [cut] = buildOrthoSheets(S().graph, { views: ['PLANTA'], box } as never);
     expect(texts(cut, 'DIM')).not.toContain('1500');
+  });
+
+  it('la tabla de soportes trae marca, tipo y coordenadas, y la marca va también en el dibujo', () => {
+    trace(X, 3000);
+    const pipe = [...S().graph.components.values()][0];
+    S().graph.addSupport(pipe.id, 2000, 'GUIA');
+    S().graph.addSupport(pipe.id, 500, 'APOYO');
+    const tagged = S().graph.addSupport(pipe.id, 1200, 'APOYO');
+    S().graph.updateSupport(tagged.id, { tag: 'S1' });
+    const [sheet] = buildOrthoSheets(S().graph, { views: ['PLANTA'] });
+    expect(texts(sheet)).toContain(SUPPORT_TITLE);
+    const cells = texts(sheet, 'TABLE_TEXT');
+    // Sin tag se numeran de oeste a este, sin repetir un tag que ya existe
+    for (const [mark, e] of [['S2', '500'], ['S1', '1200'], ['S3', '2000']]) {
+      const i = cells.indexOf(mark);
+      expect(cells.slice(i + 2, i + 5)).toEqual([e, '0', '0']);
+      expect(texts(sheet, 'SUPPORT')).toContain(mark);
+    }
   });
 
   it('el largo de la válvula va en su tabla, en el isométrico y en las vistas 2D', () => {
