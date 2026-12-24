@@ -1,7 +1,8 @@
 /**
- * Manual en PDF.
+ * Manual web (docs/manual), su zip y el manual en PDF. Las capturas son las mismas para los dos.
  *   node scripts/manual-pdf.cjs capturas   saca las capturas de la app (antes: npm run build && npx vite preview --port 4173)
  *   node scripts/manual-pdf.cjs            arma public/MANUAL_USUARIO_ACHERO_PLANT_3D.pdf desde docs/manual-pdf/manual.html
+ *   node scripts/manual-pdf.cjs zip        arma «Manual Achero Plant 3D.zip» desde docs/manual
  * Necesita Playwright con Chromium; las láminas de ejemplo, también pdftoppm (poppler-utils).
  */
 const { chromium } = require('playwright');
@@ -12,7 +13,9 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const SRC = path.join(ROOT, 'docs/manual-pdf');
-const IMG = path.join(SRC, 'img');
+const WEB = path.join(ROOT, 'docs/manual');
+const IMG = path.join(WEB, 'img');
+const ZIP = path.join(ROOT, 'Manual Achero Plant 3D.zip');
 const OUT = path.join(ROOT, 'public/MANUAL_USUARIO_ACHERO_PLANT_3D.pdf');
 const APP = process.env.APP_URL || 'http://localhost:4173/';
 const PCF = path.join(ROOT, 'test-fixtures/pcf/acido/L10.pcf');
@@ -38,6 +41,13 @@ async function pdf() {
   });
   await browser.close();
   console.log(OUT, Math.round(fs.statSync(OUT).size / 1024) + ' KB');
+}
+
+/** El zip se abre sin conexión: lleva la página y sus imágenes */
+function zip() {
+  fs.rmSync(ZIP, { force: true });
+  execFileSync('zip', ['-qrX', ZIP, 'index.html', 'img'], { cwd: WEB });
+  console.log(ZIP, Math.round(fs.statSync(ZIP).size / 1024) + ' KB');
 }
 
 async function captures() {
@@ -111,6 +121,8 @@ async function captures() {
       await longPipe(page);
       await page.waitForTimeout(700);
       await shot(page, 'cano');
+      await tap(page, 'Datos');
+      await shot(page, 'datos');
     },
     campo: async () => {
       const page = await open();
@@ -120,6 +132,12 @@ async function captures() {
       await page.waitForTimeout(600);
       await file(page, /^Informe de campo/);
       await shot(page, 'campo');
+      await page.getByText('Colorear en 3D').first().click();
+      await page.getByRole('button', { name: '✕' }).first().click();
+      await page.waitForTimeout(400);
+      await tap(page, 'Encuadrar todo el modelo', 1200);
+      await shot(page, 'campo-3d');
+      await file(page, /^Informe de campo/);
       await tap(page, /^Notas/);
       await shot(page, 'notas');
       await tap(page, /^Informe PDF/);
@@ -131,6 +149,16 @@ async function captures() {
       await tap(page, 'Soporte', 900);
       await shot(page, 'soporte');
     },
+    vistas: async () => {
+      const page = await open();
+      await tap(page, 'Vistas', 800);
+      await shot(page, 'vistas');
+    },
+    revisar: async () => {
+      const page = await open();
+      await file(page, /^Revisar/);
+      await shot(page, 'revisar');
+    },
     proyectos: async () => {
       const page = await open();
       await file(page, /^Proyectos/);
@@ -139,6 +167,7 @@ async function captures() {
     planos: async () => {
       const page = await open();
       await file(page, /^Planos/, 2500);
+      await shot(page, 'planos-2d');
       await sheet(page, page.getByRole('button', { name: /DESCARGAR PDF/ }).first(), 'lamina-2d');
       await page.getByText('Isométricos y Spools').first().click();
       await page.waitForTimeout(2500);
@@ -154,6 +183,10 @@ async function captures() {
       await page.locator('button', { hasText: 'SP03' }).first().click();
       await page.waitForTimeout(500);
       await shot(page, 'spool');
+      await tap(page, /^Avance QA/);
+      await shot(page, 'qa');
+      await tap(page, /^Pesos/);
+      await shot(page, 'pesos');
       await tap(page, /^Soldaduras/);
       await shot(page, 'soldaduras');
     },
@@ -184,7 +217,8 @@ async function captures() {
   if (failed) process.exit(1);
 }
 
-(process.argv[2] === 'capturas' ? captures() : pdf()).catch((e) => {
+const task = { capturas: captures, zip: async () => zip() }[process.argv[2]] || pdf;
+task().catch((e) => {
   console.error(e.message);
   process.exit(1);
 });

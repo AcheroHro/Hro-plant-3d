@@ -1,3 +1,6 @@
+<!doctype html>
+<html lang="es">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Manual Achero Plant 3D</title>
@@ -36,7 +39,7 @@
   --warn: #2f1a1c; --warn-ink: #f19a9a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3); color-scheme: dark }
 
 * { box-sizing: border-box }
-body { background: var(--bg); color: var(--text); font: 400 17px/1.65 var(--sans) }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 17px/1.65 var(--sans) }
 a { color: var(--accent); text-underline-offset: 3px }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px }
 h1, h2, h3 { text-wrap: balance; letter-spacing: -.01em }
@@ -126,6 +129,10 @@ figcaption { font-size: 14px; color: var(--muted); margin-top: 8px }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; max-width: 760px; align-items: start }
 .pair figure { margin: 0 }
 
+.shot { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 32px; align-items: start }
+.shot figure { margin-top: 4px }
+@media (max-width: 760px) { .shot { grid-template-columns: minmax(0, 1fr); gap: 0 } .shot figure { max-width: 300px } }
+
 .tbl { overflow-x: auto; margin: 14px 0 20px; max-width: 760px; border: 1px solid var(--line); border-radius: 12px }
 table { border-collapse: collapse; width: 100%; font-size: 15.5px }
 th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top }
@@ -165,6 +172,8 @@ dialog button { position: absolute; top: 10px; right: 10px; font: 600 15px var(-
 @media (prefers-reduced-motion: reduce) { nav.toc, nav.toc.open { transition: none } }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth } }
 </style>
+</head>
+<body>
 
 <header class="bar">
   <div class="bar-in">
@@ -182,18 +191,18 @@ dialog button { position: absolute; top: 10px; right: 10px; font: 600 15px var(-
 <div class="hero" id="inicio">
   <small>Centro de ayuda</small>
   <h1>¿Qué querés hacer?</h1>
-  <p>31 guías cortas para corregir cañerías en obra y devolverlas a Plant 3D. Si es tu primera vez, empezá por las cuatro de Primeros pasos.</p>
+  <p>37 guías cortas para corregir cañerías en obra, sacar los planos y devolver la línea a Plant 3D. Si es tu primera vez, empezá por las cuatro de Primeros pasos.</p>
   <label class="search" for="q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Buscá: codo, spool, foto, exportar PCF…" autocomplete="off" aria-label="Buscar en la ayuda"></label>
-  <div class="chips"><span>Más buscado:</span><button type="button" data-q="trazar">Trazar</button><button type="button" data-q="paletas">Paletas</button><button type="button" data-q="exportar">Exportar PCF</button><button type="button" data-q="foto">Fotos</button></div>
+  <div class="chips"><span>Más buscado:</span><button type="button" data-q="trazar">Trazar</button><button type="button" data-q="soportes">Soportes</button><button type="button" data-q="exportar">Exportar PCF</button><button type="button" data-q="foto">Fotos</button></div>
 </div>
 
 <div class="cats">
   <a href="#b-empezar"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div><strong>Primeros pasos</strong><span>Instalar, conocer la pantalla, paletas y moverse en 3D</span><em>4 guías</em></a>
-  <a href="#b-modelar"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9a5 5 0 0 1 5-5h11"/><path d="M4 20h4M16 4v4"/></svg></div><strong>Modelar desde cero</strong><span>Proyecto nuevo, trazar, codos, accesorios y catálogo</span><em>9 guías</em></a>
-  <a href="#b-corregir"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg></div><strong>Corregir</strong><span>Propiedades, largos, intercalar piezas, girar y borrar</span><em>7 guías</em></a>
-  <a href="#b-plant"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg></div><strong>Ida y vuelta con Plant 3D</strong><span>Abrir el PCF, devolverlo a Plant y pasar proyectos</span><em>3 guías</em></a>
-  <a href="#b-taller"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div><strong>Taller</strong><span>Lista de cortes, spools, planos PDF y DXF</span><em>4 guías</em></a>
-  <a href="#b-obra"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16h16v3H4zM6 16a6 6 0 0 1 12 0M12 7V5"/></svg></div><strong>En obra</strong><span>Qué cambió, notas con fotos, informe y sin señal</span><em>4 guías</em></a>
+  <a href="#b-modelar"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9a5 5 0 0 1 5-5h11"/><path d="M4 20h4M16 4v4"/></svg></div><strong>Trazar cañería</strong><span>Tramos, medidas de centro a centro, diámetros, piezas e instrumentos</span><em>8 guías</em></a>
+  <a href="#b-corregir"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg></div><strong>Corregir</strong><span>Largos, derivaciones, soportes, elevaciones y revisión</span><em>10 guías</em></a>
+  <a href="#b-plant"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg></div><strong>Ida y vuelta con Plant</strong><span>Abrir, comparar y exportar PCF</span><em>3 guías</em></a>
+  <a href="#b-taller"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div><strong>Planos y taller</strong><span>Isométricos, planos 2D, spools, soldaduras y cortes</span><em>6 guías</em></a>
+  <a href="#b-obra"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16h16v3H4zM6 16a6 6 0 0 1 12 0M12 7V5"/></svg></div><strong>En obra</strong><span>Cambios, notas con fotos, informe, QR y respaldo</span><em>6 guías</em></a>
 </div>
 
 <p class="empty" id="empty">No encontramos guías con esa palabra. Probá con otra, por ejemplo “caño”, “brida” o “exportar”.</p>
@@ -201,443 +210,506 @@ dialog button { position: absolute; top: 10px; right: 10px; font: 600 15px var(-
 <h2 class="block" id="b-empezar">Primeros pasos</h2>
 
 <section class="t" id="t01" data-title="Instalar la app en el celular y en la PC">
-  <div class="thead"><span class="num">01</span><h3>Instalar la app en el celular y en la PC</h3><span class="meta">3 min</span></div>
-  <p class="goal">Instalada, la app abre como cualquier otra, sin barra del navegador, y funciona sin señal en la obra.</p>
+  <div class="thead"><span class="num">01</span><h3>Instalar la app en el celular y en la PC</h3><span class="meta">2 min</span></div>
+  <p class="goal">Instalada, la app abre como cualquier otra y funciona sin señal en la obra.</p>
   <ol class="steps">
-    <li><div>Abrí en Chrome (Android o PC) la dirección de la app que te pasó la oficina técnica.</div></li>
-    <li><div>Esperá unos segundos a que termine de cargar. La primera vez se baja todo lo necesario para trabajar sin señal, incluidas las specs y el motor de base de datos.</div></li>
-    <li><div>Tocá <span class="k">Proyecto ▾</span> arriba a la izquierda y después <span class="k">⤓ Instalar la app en este equipo</span>. Si ese botón no aparece, abrí el menú <span class="k">⋮</span> de Chrome y elegí <span class="k">Instalar app</span> o <span class="k">Agregar a pantalla principal</span>.</div></li>
-    <li><div>Buscá el ícono azul con el codo y las bridas naranjas en la pantalla de inicio, y abrila desde ahí.</div></li>
+    <li><div>Abrí la dirección de la app en Chrome, con señal.</div></li>
+    <li><div>Tocá <span class="k">Archivo</span>, <span class="k">Proyectos</span> y <span class="k">⤓ Instalar la app en este equipo</span>. Si el botón no aparece, abrí el menú de Chrome y elegí instalar o agregar a la pantalla principal.</div></li>
+    <li><div>Esperá el aviso «✓ Lista para usar sin señal en obra». Desde ahí funciona sin conexión.</div></li>
   </ol>
-  <div class="note tip"><b>iPhone</b><span>En Safari tocá Compartir y después <span class="k">Agregar a inicio</span>. Todo funciona igual, salvo abrir un PCF con “Compartir” desde otra app (en iPhone abrilo con el botón de la app).</span></div>
-  <div class="note obra"><b>En obra</b><span>Abrila una vez con señal antes de ir. Cuando abajo aparece “✓ Lista para usar sin señal en obra”, ya podés trabajar sin conexión.</span></div>
+  <div class="note tip"><b>iPhone</b><span>En Safari tocá Compartir y después <span class="k">Agregar a inicio</span>. Los PCF se abren con el botón de la app, no con Compartir desde otra app.</span></div>
+  <div class="note obra"><b>En obra</b><span>Abrila una vez con señal antes de ir, con la spec que vas a usar.</span></div>
 </section>
 
 <section class="t" id="t02" data-title="Conocer la pantalla">
-  <div class="thead"><span class="num">02</span><h3>Conocer la pantalla</h3><span class="meta">4 min</span></div>
-  <p class="goal">La pantalla imita a Plant 3D: una cinta de botones arriba, el modelo 3D en el centro y paletas flotantes que podés mover.</p>
-  <figure><img src="img/pantalla.jpg" alt="Pantalla principal con la cinta superior, el modelo 3D, la paleta Piezas a la izquierda, el ViewCube a la derecha y la Línea de comando abajo" loading="lazy" width="800" height="600"><figcaption>Pantalla principal con un proyecto de ejemplo.</figcaption></figure>
-  <figure><img src="img/barra.png" alt="Cinta superior: Proyecto, Campo, Line Number, Spec, Size, Propiedades, +SPEC, Abrir PCF, Exportar PCF y Vista libre" loading="lazy" width="800" height="72"><figcaption>La cinta superior. En el celular se desliza de costado para ver todos los botones.</figcaption></figure>
+  <div class="thead"><span class="num">02</span><h3>Conocer la pantalla</h3><span class="meta">3 min</span></div>
+  <p class="goal">Arriba lo que entra y sale, en el medio el modelo y abajo una barra que cambia según lo que elijas.</p>
+  <div class="shot"><div>
   <div class="tbl"><table>
-    <tr><th>Zona</th><th>Para qué sirve</th></tr>
-    <tr><td><span class="k">Proyecto ▾</span></td><td>Proyectos guardados en el equipo (guía 23).</td></tr>
-    <tr><td><span class="k amber">Campo</span></td><td>Cambios respecto de Plant, notas con fotos e informe (bloque En obra).</td></tr>
-    <tr><td>Line Number, Spec, Size</td><td>Línea, especificación y diámetro con que se traza lo próximo.</td></tr>
-    <tr><td><span class="k">Propiedades</span></td><td>Despliega los datos de la pieza seleccionada.</td></tr>
-    <tr><td><span class="k">+SPEC</span> <span class="k">ABRIR PCF</span> <span class="k">EXPORTAR PCF</span></td><td>Cargar una spec de Plant, abrir un PCF y bajar el PCF corregido.</td></tr>
-    <tr><td><span class="k">Vista Libre</span> / <span class="k">Route Pipe</span></td><td>Si la cámara sigue o no a la boca donde estás trazando.</td></tr>
-    <tr><td><span class="k">↩</span> <span class="k">↪</span> <span class="k">EXT</span></td><td>Deshacer, rehacer y encuadrar todo el modelo.</td></tr>
-    <tr><td><span class="k">Spools</span> <span class="k">Lista de Cortes</span> <span class="k">Iso / DXF</span></td><td>Salidas para taller: spools, cortes y planos.</td></tr>
-    <tr><td><span class="k">↺</span></td><td>Vacía el modelo del proyecto abierto (se puede deshacer).</td></tr>
-    <tr><td>Línea de estado</td><td>La franja debajo de la cinta. Muestra lo último que hizo la app, o por qué no pudo hacerlo. A la derecha: línea, spec y diámetro activos.</td></tr>
+    <tr><th>Dónde</th><th>Qué hay</th></tr>
+    <tr><td><span class="k">Archivo</span></td><td>Proyecto, spec y número de línea. Abrir y exportar PCF, planos, spools, cortes e informe de campo.</td></tr>
+    <tr><td>Flechas de arriba</td><td>Deshacer y rehacer.</td></tr>
+    <tr><td>El cubo de arriba (Vistas)</td><td>Medir, caja de corte, etiquetas, colores por línea, plano DXF de fondo, equipos y estructuras.</td></tr>
+    <tr><td>Franja de mensajes</td><td>Lo último que hizo la app, o por qué no pudo hacerlo. A la derecha están el diámetro, la spec y la línea activos: tocalos para cambiarlos.</td></tr>
+    <tr><td>Signo de pregunta</td><td>Ayuda con todos los gestos y recorrido guiado.</td></tr>
+    <tr><td>Triángulo o tilde</td><td>Revisión del modelo, con la cantidad de avisos.</td></tr>
+    <tr><td>Barra de abajo</td><td>Con una boca libre elegida sirve para trazar. Con una pieza, para corregirla. Deslizala hacia abajo para ver más modelo.</td></tr>
   </table></div>
-  <div class="note tip"><b>Consejo</b><span>Si algo no pasa como esperabas, leé la línea de estado: casi siempre dice el motivo, por ejemplo “La spec no tiene esta pieza en este diámetro”.</span></div>
+  <div class="note tip"><b>Consejo</b><span>Si algo no pasa como esperabas, leé la franja de mensajes: casi siempre dice el motivo.</span></div>
+  </div><figure><img src="img/linea.jpg" alt="Pantalla del teléfono con una línea abierta y un caño elegido" loading="lazy" width="824" height="1720"><figcaption>Una línea recién abierta, con un caño elegido.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t03" data-title="Mostrar, ocultar y acomodar las paletas">
-  <div class="thead"><span class="num">03</span><h3>Mostrar, ocultar y acomodar las paletas</h3><span class="meta">3 min</span></div>
-  <p class="goal">Hay cinco paletas flotantes. En el celular conviene dejar a la vista solo las que estás usando.</p>
-  <div class="tbl"><table>
-    <tr><th>Paleta</th><th>Qué tiene</th></tr>
-    <tr><td>Piezas</td><td>Botones para insertar caño, codos, tes, brida, válvula, reducción y tapa, y el catálogo completo.</td></tr>
-    <tr><td>Propiedades</td><td>Datos y acciones de la pieza seleccionada.</td></tr>
-    <tr><td>ViewCube</td><td>Vistas (TOP, FRONT, RIGHT, ISO) y la dirección en que se traza.</td></tr>
-    <tr><td>Línea de comando</td><td>El largo a trazar y el botón TRAZAR.</td></tr>
-    <tr><td>Bocas libres</td><td>Cuántos extremos abiertos tiene el modelo y el botón para saltar entre ellos. Aparece sola cuando hay bocas libres.</td></tr>
-  </table></div>
-  <ol class="steps">
-    <li><div><strong>Mostrar u ocultar:</strong> en la fila de arriba a la derecha, tocá <span class="k">Piezas</span>, <span class="k">Propiedades</span>, <span class="k">ViewCube</span> o <span class="k">Comando</span>. Encendido es que está a la vista.</div></li>
-    <li><div><strong>Mover:</strong> arrastrá la paleta tomándola del título (la zona con los puntitos <span class="v">⠿</span>).</div></li>
-    <li><div><strong>Plegar:</strong> el botón <span class="k">—</span> del título la deja solo con el encabezado. Tocalo de nuevo para desplegarla.</div></li>
-    <li><div><strong>Cerrar:</strong> el botón <span class="k">✕</span>. Se vuelve a abrir desde la fila de arriba.</div></li>
-    <li><div><strong>Ordenar todo:</strong> <span class="k amber">⊞ Reset Vista</span> devuelve todas las paletas a su lugar y las vuelve a mostrar, incluida Bocas libres.</div></li>
-  </ol>
-  <figure class="narrow"><img src="img/piezas.png" alt="Paleta Piezas en una columna con el botón 1C en el título" loading="lazy" width="134" height="392" style="max-width:150px"><figcaption>El botón <span class="k">1C</span> del título de Piezas cambia entre una columna, dos columnas (2C) y fila horizontal (⇄).</figcaption></figure>
-  <div class="note tip"><b>Consejo</b><span>La app recuerda dónde dejaste cada paleta, también después de cerrarla. En el celular, una buena disposición es Piezas en fila horizontal arriba, Comando abajo y ViewCube plegado hasta que lo necesites.</span></div>
+<section class="t" id="t03" data-title="Usar la app en la PC">
+  <div class="thead"><span class="num">03</span><h3>Usar la app en la PC</h3><span class="meta">2 min</span></div>
+  <p class="goal">Las funciones son las mismas; cambia dónde están los botones.</p>
+  <figure><img src="img/pc.jpg" alt="Pantalla de la PC con la barra superior y las paletas flotantes" loading="lazy" width="2160" height="1290"><figcaption>La barra de arriba reemplaza al menú Archivo. Piezas, Vistas y Trazar son paletas que se pueden mover.</figcaption></figure>
+  <ul class="plain">
+    <li><strong>Menú de una pieza:</strong> clic derecho, en lugar de mantener apretado.</li>
+    <li><strong>Paletas:</strong> se prenden y apagan con <span class="k">Piezas</span>, <span class="k">Propiedades</span>, <span class="k">ViewCube</span> y <span class="k">Comando</span>. Se arrastran del título, <span class="k">—</span> las pliega y <span class="k">✕</span> las cierra.</li>
+    <li><strong><span class="k">Reset Vista</span></strong> devuelve todas las paletas a su lugar.</li>
+    <li><strong><span class="k">Vista libre</span></strong> deja la cámara quieta; <span class="k">Seguir boca</span> la lleva sola a la boca activa.</li>
+    <li><strong>Trazar:</strong> escribí el largo y apretá Enter.</li>
+  </ul>
 </section>
 
 <section class="t" id="t04" data-title="Moverse en 3D">
   <div class="thead"><span class="num">04</span><h3>Moverse en 3D</h3><span class="meta">3 min</span></div>
-  <p class="goal">Girar, acercarse y encuadrar el modelo sin tocar nada por error.</p>
+  <p class="goal">Girar, acercarse y encuadrar el modelo.</p>
   <div class="tbl"><table>
     <tr><th>Querés</th><th>Celular o tablet</th><th>PC</th></tr>
-    <tr><td>Girar alrededor del modelo</td><td>Arrastrar con un dedo</td><td>Arrastrar con el botón izquierdo</td></tr>
-    <tr><td>Acercar o alejar</td><td>Pellizcar con dos dedos</td><td>Rueda del mouse</td></tr>
-    <tr><td>Desplazar la vista</td><td>Arrastrar con dos dedos</td><td>—</td></tr>
-    <tr><td>Seleccionar una pieza o una boca</td><td>Tocarla sin arrastrar</td><td>Clic sin arrastrar</td></tr>
-    <tr><td>Soltar la selección</td><td>Tocar el fondo vacío</td><td>Clic en el fondo</td></tr>
+    <tr><td>Girar</td><td>Arrastrar con un dedo</td><td>Arrastrar</td></tr>
+    <tr><td>Desplazar la vista</td><td>Arrastrar con dos dedos, o con uno en modo <span class="k">Mover</span></td><td>Shift o botón medio y arrastrar</td></tr>
+    <tr><td>Acercar o alejar</td><td>Pellizcar</td><td>Rueda del mouse</td></tr>
+    <tr><td>Encuadrar una pieza</td><td>Doble toque en la pieza</td><td>Doble clic</td></tr>
+    <tr><td>Encuadrar todo</td><td>Doble toque en el fondo</td><td>Doble clic en el fondo</td></tr>
   </table></div>
-  <ol class="steps">
-    <li><div>Si te perdiste, tocá <span class="k">EXT</span>: encuadra todo el modelo.</div></li>
-    <li><div>Para una vista exacta usá los botones del ViewCube: <span class="k">TOP</span> (planta), <span class="k">FRONT</span>, <span class="k">RIGHT</span> o <span class="k">ISO</span>.</div></li>
-    <li><div>Con <span class="k">Route Pipe</span> encendido, la cámara se centra sola en la boca donde estás trazando. Con <span class="k">Vista Libre</span> la cámara se queda donde la dejaste.</div></li>
-  </ol>
-  <div class="note tip"><b>Consejo</b><span>Las bocas libres se ven como anillos. Al acercar el dedo a una, la mira se pega a ella y aparece el cartel “PUERTO ANCLADO”, así es fácil tocarla con precisión.</span></div>
+  <ul class="plain">
+    <li>El botón <span class="k">Girar</span> cambia entre girar el modelo y desplazar la vista.</li>
+    <li>Las flechas <span class="k">‹</span> y <span class="k">›</span> recorren la línea pieza por pieza. La mira acerca a la pieza o boca activa.</li>
+    <li>Cada cara del cubo lleva a su vista. La casita vuelve a la isométrica.</li>
+  </ul>
 </section>
 
-<h2 class="block" id="b-modelar">Modelar desde cero</h2>
+<h2 class="block" id="b-modelar">Trazar cañería</h2>
 
 <section class="t" id="t05" data-title="Empezar un proyecto nuevo">
   <div class="thead"><span class="num">05</span><h3>Empezar un proyecto nuevo</h3><span class="meta">2 min</span></div>
-  <p class="goal">Cada trabajo va en su propio proyecto. Se guarda solo en el equipo cada vez que cambiás algo.</p>
+  <p class="goal">Cada trabajo va en su propio proyecto. Se guarda solo cada vez que cambiás algo.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>Tocá <span class="k">Proyecto ▾</span> y después <span class="k">+ Proyecto vacío</span>. Se abre un modelo en blanco llamado “Proyecto 2”, “Proyecto 3”…</div></li>
-    <li><div>Para ponerle nombre, en la misma ventana tocá <span class="k">Renombrar</span> en su tarjeta, escribí el nombre (por ejemplo “Skid ácido · línea 300”) y <span class="k">OK</span>.</div></li>
-    <li><div>Cerrá la ventana con <span class="k">✕</span>. En el campo <strong>Line Number</strong> de la cinta escribí el número de línea, como en Plant: <span class="v">300-CS150-2"</span>.</div></li>
-    <li><div>Revisá que la <strong>Spec</strong> sea la del proyecto (guía 06) y elegí el diámetro en <strong>Size (ND)</strong>.</div></li>
+    <li><div>Tocá <span class="k">Archivo</span>, <span class="k">Proyectos</span> y <span class="k">+ Proyecto vacío</span>.</div></li>
+    <li><div>En la tarjeta del proyecto, tocá <span class="k">Renombrar</span> y ponele un nombre.</div></li>
+    <li><div>En <span class="k">Archivo</span> elegí la spec y escribí el número de línea, como en Plant.</div></li>
+    <li><div>Tocá la franja de la derecha para elegir el diámetro.</div></li>
   </ol>
-  <figure class="mid"><img src="img/proyectos.jpg" alt="Ventana Proyectos en este equipo con los botones Abrir PCF y Proyecto vacío y la lista de proyectos" loading="lazy" width="800" height="600"><figcaption>Ventana de proyectos. El abierto se marca en azul.</figcaption></figure>
-  <div class="note tip"><b>Consejo</b><span>No hace falta guardar. Si cerrás la app o se apaga el celular, al volver a abrirla aparece el último proyecto como lo dejaste.</span></div>
+  </div><figure><img src="img/proyectos.jpg" alt="Ventana Proyectos en este equipo" loading="lazy" width="824" height="1720"><figcaption>Los proyectos guardados en el equipo.</figcaption></figure></div>
 </section>
 
 <section class="t" id="t06" data-title="Elegir o cargar la spec">
-  <div class="thead"><span class="num">06</span><h3>Elegir o cargar la spec</h3><span class="meta">3 min</span></div>
-  <p class="goal">La spec decide qué caños, codos, bridas y válvulas puede usar la app, igual que en Plant 3D.</p>
+  <div class="thead"><span class="num">06</span><h3>Elegir o cargar la spec</h3><span class="meta">2 min</span></div>
+  <p class="goal">La spec decide qué piezas podés poner, igual que en Plant 3D.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div><strong>Spec integrada:</strong> en el selector <strong>Spec</strong> de la cinta elegí una de las que vienen con la app (CS150, SS150, las AES, Grooved y las genéricas de Plant).</div></li>
-    <li><div><strong>Spec de tu proyecto de Plant:</strong> tocá <span class="k">+SPEC</span> y elegí juntos, en el mismo paso, estos archivos de la carpeta de specs del proyecto de Plant:
-      <ul class="plain"><li>la <span class="v">.pspc</span> de la spec (obligatoria),</li><li>su <span class="v">.pspx</span> (para respetar las prioridades de Plant),</li><li>el <span class="v">DefaultConnectorsConfig.xml</span> del proyecto (para las uniones y juntas).</li></ul></div></li>
-    <li><div>Leé la línea de estado: dice cuántas piezas y diámetros tiene la spec y si falta algún archivo.</div></li>
+    <li><div><strong>Spec integrada:</strong> en <span class="k">Archivo</span>, elegila en <strong>Spec</strong>. La primera vez abre CS150. También vienen SS150, AES-CS150-A53, AES-CS150-HRL, AES-THD3000, AES-CPVC80, Grooved_Class_150 y las genéricas de Plant 3D.</div></li>
+    <li><div><strong>Spec de tu proyecto:</strong> tocá <span class="k">Cargar spec</span> y elegí juntos la <span class="v">.pspc</span>, su <span class="v">.pspx</span> y el <span class="v">DefaultConnectorsConfig.xml</span> del proyecto de Plant.</div></li>
+    <li><div>Leé la franja de mensajes: dice cuántas piezas tiene la spec.</div></li>
   </ol>
-  <div class="note warn"><b>Ojo</b><span>Usá la misma spec con que se modeló en Plant. Si la spec de la app no coincide, Plant puede rechazar piezas al cargar el PCF de vuelta.</span></div>
-  <div class="note obra"><b>En obra</b><span>La última spec usada queda guardada en el equipo y se abre sin señal. Cargala con conexión antes de salir.</span></div>
+  <div class="note warn"><b>Ojo</b><span>Trabajá con la misma spec con que se modeló la línea en Plant. Una pieza con una spec que el proyecto de Plant no tiene entra como provisoria.</span></div>
+  </div><figure><img src="img/archivo.jpg" alt="Menú Archivo con spec, número de línea y botones" loading="lazy" width="824" height="1720"><figcaption>El menú Archivo.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t07" data-title="Trazar el primer tramo de caño">
-  <div class="thead"><span class="num">07</span><h3>Trazar el primer tramo de caño</h3><span class="meta">3 min</span></div>
-  <p class="goal">Se traza como en Plant: elegís hacia dónde, cuánto, y tocás TRAZAR. Las medidas son de eje a eje.</p>
+<section class="t" id="t07" data-title="Trazar un tramo de caño">
+  <div class="thead"><span class="num">07</span><h3>Trazar un tramo de caño</h3><span class="meta">2 min</span></div>
+  <p class="goal">Elegís desde dónde, hacia dónde y cuánto. Si cambia el rumbo, el codo se pone solo.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>En el ViewCube, en <strong>Dirección de trazado</strong>, tocá hacia dónde va el caño. La dirección elegida queda en celeste.
-      <div class="compass" aria-hidden="true"><span>NO</span><span>+Y<small>Norte</small></span><span>NE</span><span>−X<small>Oeste</small></span><span>WCS</span><span>+X<small>Este</small></span><span>SO</span><span>−Y<small>Sur</small></span><span>SE</span></div>
-      Igual que en Plant: X es el Este, Y es el Norte y Z es arriba.</div></li>
-    <li><div>En la <strong>Línea de comando</strong> poné el largo en milímetros: tocá un preset (<span class="k">250</span> a <span class="k">6000</span>), escribilo en <strong>Largo</strong>, o sumá con <span class="k">+100</span> y <span class="k">+500</span>.</div></li>
-    <li><div>Tocá <span class="k">📐 TRAZAR</span> (en la PC también sirve Enter). El caño aparece desde el origen y su extremo queda como boca activa.</div></li>
-    <li><div>Para seguir derecho, poné otro largo y volvé a tocar TRAZAR.</div></li>
+    <li><div>Tocá la boca libre desde donde sigue la línea.</div></li>
+    <li><div>Elegí hacia dónde va, con la fila X, Y, Z o con las flechas que aparecen sobre la boca. X es el Este, Y es el Norte y Z es arriba.</div></li>
+    <li><div>Escribí el largo en milímetros y tocá <span class="k">TRAZAR</span>. También podés arrastrar la manija del caño fantasma.</div></li>
   </ol>
-  <div class="pair">
-    <figure><img src="img/comando.png" alt="Línea de comando con presets, el campo Largo en 900 mm, los botones +100 y +500, TRAZAR y el teclado numérico desplegado" loading="lazy" width="427" height="242"><figcaption>Línea de comando con el teclado desplegado (botón <span class="k">Teclado</span>).</figcaption></figure>
-    <figure class="narrow"><img src="img/viewcube.png" alt="Paleta ViewCube con TOP, FRONT, RIGHT, ISO, la rosa de direcciones y los botones +Z y −Z" loading="lazy" width="128" height="194" style="max-width:190px"><figcaption>ViewCube: vistas arriba, dirección de trazado abajo.</figcaption></figure>
-  </div>
-  <div class="note tip"><b>Consejo</b><span>El botón <span class="k">Teclado</span> despliega números grandes para usar con guantes. <span class="k">C</span> borra todo, <span class="k">⌫</span> borra el último número y <span class="k">+1000</span> suma un metro.</span></div>
+  <div class="note tip"><b>Consejo</b><span><span class="k">Teclado</span> despliega números grandes, para usar con guantes.</span></div>
+  </div><figure><img src="img/trazar.jpg" alt="Barra de trazado con ejes, largo y botón Trazar" loading="lazy" width="824" height="1720"><figcaption>Una boca elegida y la barra para trazar.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t08" data-title="Doblar con codos automáticos">
-  <div class="thead"><span class="num">08</span><h3>Doblar con codos automáticos</h3><span class="meta">2 min</span></div>
-  <p class="goal">Para doblar no hace falta poner el codo a mano: elegís la nueva dirección y la app lo pone.</p>
-  <ol class="steps">
-    <li><div>Con la boca activa al final de un caño, tocá en el ViewCube la nueva dirección. Por ejemplo, venías al Este (<span class="k">+X</span>) y ahora vas al Norte (<span class="k">+Y</span>).</div></li>
-    <li><div>Poné el largo del tramo nuevo y tocá <span class="k">TRAZAR</span>.</div></li>
-    <li><div>La app pone el codo de 90° de la spec en el vértice y descuenta del caño anterior lo que ocupa el codo. Las medidas siguen siendo de eje a eje, al vértice.</div></li>
-    <li><div>Para un codo de 45°, elegí una diagonal (<span class="k">NE</span>, <span class="k">NO</span>, <span class="k">SE</span>, <span class="k">SO</span>).</div></li>
-  </ol>
-  <div class="note warn"><b>Ojo</b><span>No se puede volver sobre el mismo eje (180°): la app avisa “Dirección opuesta”. Tampoco deja tramos más cortos que el niple mínimo (el doble del diámetro exterior, y nunca menos de 50 mm).</span></div>
-  <div class="note tip"><b>Otra forma</b><span>Los botones <span class="k">Codo 90°</span> y <span class="k">Codo 45°</span> de la paleta Piezas ponen solo el codo en la boca activa, girado hacia la dirección elegida en el ViewCube. Después seguís trazando desde el codo.</span></div>
-</section>
-
-<section class="t" id="t09" data-title="Subir y bajar de cota">
-  <div class="thead"><span class="num">09</span><h3>Subir y bajar de cota</h3><span class="meta">1 min</span></div>
-  <p class="goal">Para subir o bajar se usan los dos botones de abajo del ViewCube.</p>
-  <ol class="steps">
-    <li><div>Tocá <span class="k">▲ +Z</span> para subir o <span class="k">▼ −Z</span> para bajar.</div></li>
-    <li><div>Poné cuánto sube o baja (de eje a eje) y tocá <span class="k">TRAZAR</span>. El codo se pone solo, como en cualquier giro.</div></li>
-    <li><div>Para ver a qué altura quedó un caño, seleccionalo y mirá en Propiedades <strong>Eje Z</strong> (altura del eje) y <strong>BOP</strong> (fondo del caño).</div></li>
-  </ol>
-</section>
-
-<section class="t" id="t10" data-title="Insertar accesorios con la paleta Piezas">
-  <div class="thead"><span class="num">10</span><h3>Insertar accesorios con la paleta Piezas</h3><span class="meta">3 min</span></div>
-  <p class="goal">Cada botón pone la pieza de la spec en la boca activa, con sus juntas y espárragos cuando corresponde.</p>
+<section class="t" id="t08" data-title="Entender la medida de centro a centro">
+  <div class="thead"><span class="num">08</span><h3>Entender la medida de centro a centro</h3><span class="meta">2 min</span></div>
+  <p class="goal">Como en Plant 3D, escribís la distancia entre centros y la app le descuenta al caño lo que ocupan los accesorios.</p>
   <div class="tbl"><table>
-    <tr><th>Botón</th><th>Qué hace</th></tr>
-    <tr><td><span class="k">Caño</span></td><td>Tramo recto en la dirección de la boca, con el largo de la Línea de comando.</td></tr>
-    <tr><td><span class="k">Codo 90°</span> <span class="k">Codo 45°</span></td><td>Codo hacia la dirección elegida en el ViewCube.</td></tr>
-    <tr><td><span class="k">Te Línea</span></td><td>Te igual, y seguís por la línea principal.</td></tr>
-    <tr><td><span class="k">Te Ramal</span></td><td>Te igual, y seguís por el ramal a 90°.</td></tr>
-    <tr><td><span class="k">Brida</span></td><td>Brida de la spec con su junta y espárragos.</td></tr>
-    <tr><td><span class="k">Válvula</span></td><td>Válvula bridada con dos juntas y dos juegos de espárragos.</td></tr>
-    <tr><td><span class="k">Reducc.</span></td><td>Reducción concéntrica al diámetro siguiente más chico que tenga la spec.</td></tr>
-    <tr><td><span class="k">Tapa</span></td><td>Casquete (cap) que cierra la boca.</td></tr>
-    <tr><td><span class="k amber">Catálogo</span></td><td>Abre todas las piezas de la spec (guía 13).</td></tr>
+    <tr><th>Pieza</th><th>Hasta dónde se mide</th></tr>
+    <tr><td>Codos, tes, derivaciones y válvulas</td><td>Hasta el centro.</td></tr>
+    <tr><td>Bridas</td><td>Hasta la cara.</td></tr>
+    <tr><td>Reducciones</td><td>Entran completas en la medida.</td></tr>
   </table></div>
-  <ol class="steps">
-    <li><div>Asegurate de que la boca activa sea la correcta: es la que se ve resaltada. Si no, tocá la boca que querés en 3D.</div></li>
-    <li><div>Tocá el botón de la pieza. La pieza aparece y la boca activa pasa a su otro extremo.</div></li>
-    <li><div>Leé la línea de estado: dice qué pieza exacta de la spec se usó.</div></li>
-  </ol>
-  <div class="note tip"><b>Brida automática</b><span>Si trazás un caño desde la cara de una brida o una válvula, la app pone antes la brida de la spec con su junta, igual que AutoFlange en Plant.</span></div>
-  <div class="note warn"><b>Ojo</b><span>Si la línea de estado dice “Geometría aproximada”, esa pieza no está verificada contra Plant: revisala al cargar el PCF en Plant.</span></div>
+  <p>El largo que ves al elegir un caño, y el de la lista de cortes, es el del niple a cortar, ya descontado.</p>
+  <div class="note tip"><b>Consejo</b><span>Vale también al poner una pieza en la punta de un caño: el centro de la válvula, la cara de la brida o el final de la reducción queda donde estaba la punta.</span></div>
 </section>
 
-<section class="t" id="t11" data-title="Tees, ramales y bocas libres">
-  <div class="thead"><span class="num">11</span><h3>Tees, ramales y bocas libres</h3><span class="meta">3 min</span></div>
-  <p class="goal">Cada te deja una boca abierta. Esto es cómo pasar de una boca a otra para terminar todas las ramas.</p>
-  <ol class="steps">
-    <li><div>Para elegir hacia dónde sale el ramal antes de ponerla, abrí <span class="k amber">Catálogo</span>, buscá la Te y tocá la dirección en <strong>Ramal hacia</strong> (<span class="k">+Z</span>, <span class="k">−Z</span>, <span class="k">+Y</span>, <span class="k">−Y</span>…). Después <span class="k">Seguir</span> o <span class="k">Ramal</span>.</div></li>
-    <li><div>La paleta <strong>Bocas libres</strong> muestra cuántas bocas abiertas hay. Tocá <span class="k">⇄ Cambiar Boca/Ramal</span> para saltar a la siguiente.</div></li>
-    <li><div>También podés tocar directamente el anillo de una boca en 3D.</div></li>
-    <li><div>Con una te seleccionada, en Propiedades tenés <span class="k">Seguir Línea (#2)</span> y <span class="k">Salir Ramal (#3)</span> para elegir desde qué boca seguir.</div></li>
-  </ol>
-  <div class="note tip"><b>Consejo</b><span>Antes de exportar, mirá que en Bocas libres queden solo los extremos que de verdad van abiertos, como los empalmes con otras líneas o los equipos.</span></div>
+<section class="t" id="t09" data-title="Ángulos, pendientes y elevaciones">
+  <div class="thead"><span class="num">09</span><h3>Ángulos, pendientes y elevaciones</h3><span class="meta">2 min</span></div>
+  <p class="goal">Para lo que no sale a 90° o tiene que llegar justo a un lugar.</p>
+  <div class="tbl"><table>
+    <tr><th>Botón</th><th>Para qué</th></tr>
+    <tr><td><span class="k">Giro</span></td><td>Ángulos libres.</td></tr>
+    <tr><td><span class="k">Pend.</span></td><td>Trazar con pendiente.</td></tr>
+    <tr><td><span class="k">Desvío</span></td><td>Correr la línea para esquivar algo.</td></tr>
+    <tr><td><span class="k">Elev.</span></td><td>Llegar a una elevación.</td></tr>
+    <tr><td><span class="k">Boca</span></td><td>Ver las coordenadas y la elevación de la boca, de eje y de fondo de caño. Si escribís X, Y y Z, la línea va hasta ese punto.</td></tr>
+    <tr><td><span class="k">Alinear</span></td><td>Tocás otra boca o pieza y el largo se calcula solo.</td></tr>
+    <tr><td><span class="k">Conectar a boca</span></td><td>Une la boca activa con otra del mismo diámetro.</td></tr>
+    <tr><td><span class="k">Otra boca</span></td><td>Salta a la siguiente boca libre.</td></tr>
+  </table></div>
 </section>
 
-<section class="t" id="t12" data-title="Cambiar de diámetro con una reducción">
-  <div class="thead"><span class="num">12</span><h3>Cambiar de diámetro con una reducción</h3><span class="meta">1 min</span></div>
-  <p class="goal">Para pasar de 3" a 2", la reducción se pone sola al cambiar el diámetro.</p>
+<section class="t" id="t10" data-title="Cambiar de diámetro con una reducción">
+  <div class="thead"><span class="num">10</span><h3>Cambiar de diámetro con una reducción</h3><span class="meta">1 min</span></div>
+  <p class="goal">La reducción se pone sola al cambiar el diámetro.</p>
   <ol class="steps">
-    <li><div>Con la boca activa en el extremo donde cambia el diámetro, elegí el nuevo valor en <strong>Size (ND)</strong> de la cinta.</div></li>
-    <li><div>La app pone la reducción de la spec entre los dos diámetros y deja la boca activa del lado nuevo.</div></li>
-    <li><div>Seguí trazando: todo lo que viene ya sale en el diámetro nuevo.</div></li>
+    <li><div>Elegí la boca donde cambia el diámetro.</div></li>
+    <li><div>Tocá la franja de arriba y elegí el diámetro nuevo.</div></li>
+    <li><div>La app pone la reducción de la spec y seguís trazando en ese diámetro.</div></li>
   </ol>
-  <div class="note warn"><b>Ojo</b><span>Si la spec no tiene esa reducción (por ejemplo 3" × 1-1/2"), la línea de estado lo avisa. Pasá por un diámetro intermedio o cambiá la spec.</span></div>
+  <div class="note warn"><b>Ojo</b><span>Si la spec no tiene esa reducción, la app lo avisa y la boca queda como estaba.</span></div>
 </section>
 
-<section class="t" id="t13" data-title="Usar el catálogo completo y fijar familias">
-  <div class="thead"><span class="num">13</span><h3>Usar el catálogo completo y fijar familias</h3><span class="meta">3 min</span></div>
-  <p class="goal">El catálogo muestra qué pieza exacta va a usar la app en cada tipo, y te deja elegir otra familia de la spec.</p>
-  <figure><img src="img/catalogo.jpg" alt="Ventana Paleta de piezas con selector de Size, y bloques Caño, Codo, Tee y Brida con su pieza de la spec y las familias para elegir" loading="lazy" width="800" height="600"></figure>
+<section class="t" id="t11" data-title="Poner codos, tes, bridas y válvulas">
+  <div class="thead"><span class="num">11</span><h3>Poner codos, tes, bridas y válvulas</h3><span class="meta">2 min</span></div>
+  <p class="goal">Cada botón pone en la boca activa la pieza que la spec tiene en ese diámetro.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>Tocá <span class="k amber">Catálogo</span> en la paleta Piezas.</div></li>
-    <li><div>Arriba elegí el diámetro (<strong>Size</strong>). Cada bloque muestra la pieza que se va a usar. La marca de adelante dice cuánto se confía en su geometría: <span class="v">✓</span> verificada con Plant, <span class="v">≈</span> según norma, <span class="v">!</span> aproximada.</div></li>
-    <li><div>Si la spec tiene varias familias (por ejemplo, brida slip-on o socket-weld), tocá la que quieras. <span class="k">Auto (spec)</span> vuelve al orden de prioridad de Plant.</div></li>
-    <li><div>Insertá con los botones de cada bloque: <span class="k">Insertar</span>, <span class="k">90°</span> o <span class="k">45°</span>, <span class="k">Seguir</span> o <span class="k">Ramal</span>, y en reducciones elegí a qué diámetro en <strong>Reduce a</strong>.</div></li>
+    <li><div>Con una boca elegida, tocá <span class="k">Poner pieza</span>.</div></li>
+    <li><div>Tocá la pieza. Las válvulas bridadas y las bridas ciegas entran con sus bridas y juntas.</div></li>
+    <li><div>Si el botón tiene una flechita, mantenelo apretado para ver las variantes: otra familia, otra medida, plano abajo o arriba.</div></li>
   </ol>
-  <div class="note tip"><b>Consejo</b><span>La familia que fijás queda recordada para esa spec, también la próxima vez que abras la app.</span></div>
+  <div class="note tip"><b>Consejo</b><span><strong>Te línea</strong> sigue derecho por la te; <strong>Te ramal</strong> sigue por la derivación.</span></div>
+  </div><figure><img src="img/poner-pieza.jpg" alt="Panel de piezas de la spec" loading="lazy" width="824" height="1720"><figcaption>Las piezas de la spec para el diámetro de la boca.</figcaption></figure></div>
+</section>
+
+<section class="t" id="t12" data-title="Poner instrumentos">
+  <div class="thead"><span class="num">12</span><h3>Poner instrumentos</h3><span class="meta">1 min</span></div>
+  <p class="goal">Caudalímetros, manómetros y transmisores, con cualquier spec de cañería.</p>
+  <ul class="plain">
+    <li><strong>Caudalímetros:</strong> van en línea, con sus bridas.</li>
+    <li><strong>Manómetros y transmisores:</strong> van en una boca de 3/8" a 1".</li>
+    <li><strong>Manómetro completo:</strong> mantené apretado un caño y, en <strong>Derivación</strong>, lo armás de un toque.</li>
+  </ul>
+  <p>Se ofrecen solo los que se pueden unir a la boca elegida.</p>
 </section>
 
 <h2 class="block" id="b-corregir">Corregir</h2>
 
-<section class="t" id="t14" data-title="Seleccionar una pieza y ver sus propiedades">
-  <div class="thead"><span class="num">14</span><h3>Seleccionar una pieza y ver sus propiedades</h3><span class="meta">2 min</span></div>
-  <p class="goal">Seleccionar una pieza es el primer paso para corregirla.</p>
+<section class="t" id="t13" data-title="Elegir una pieza y ver sus datos">
+  <div class="thead"><span class="num">13</span><h3>Elegir una pieza y ver sus datos</h3><span class="meta">2 min</span></div>
+  <p class="goal">Elegir la pieza es el primer paso para corregirla.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>Tocá la pieza en 3D. Se pinta de celeste y la línea de estado dice cuál es.</div></li>
-    <li><div>Tocá <span class="k">Propiedades</span> en la cinta (o en el título de la paleta Propiedades) para desplegar sus datos.</div></li>
-    <li><div>Lo que vas a ver, por secciones: <strong>Identificación</strong> (marca, línea, spec, descripción y extremos), <strong>Geometría</strong> (diámetro, schedule, diámetro exterior, espesor, largo), <strong>Extremos y uniones</strong>, <strong>Coordenadas</strong> (Eje Z y BOP) y <strong>Acciones</strong>.</div></li>
-    <li><div><span class="k">Plegar</span> la achica de nuevo sin perder la selección.</div></li>
+    <li><div>Tocá la pieza. La barra de abajo muestra lo que se le puede hacer.</div></li>
+    <li><div>Mantenela apretada para ver el menú completo.</div></li>
+    <li><div>Tocá <span class="k">Datos</span> para ver sus propiedades: identificación, medidas, extremos y coordenadas.</div></li>
+    <li><div>El engranaje <span class="k">⚙</span> elige qué campos se ven: <span class="k">Compacto</span>, <span class="k">Taller</span> o <span class="k">Completo</span>.</div></li>
   </ol>
-  <figure class="mid"><img src="img/propiedades.jpg" alt="Paleta Propiedades desplegada sobre un caño de 2 pulgadas con marca, line number, spec, largo neto 1462 mm y extremos Plano" loading="lazy" width="800" height="600"></figure>
-  <div class="note warn"><b>Ojo</b><span>Una pieza que se choca con otra se pinta de rojo. Revisá esa zona antes de exportar.</span></div>
+  </div><figure><img src="img/datos.jpg" alt="Panel Propiedades de un caño" loading="lazy" width="824" height="1720"><figcaption>Las propiedades de un caño.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t15" data-title="Elegir qué datos muestra Propiedades">
-  <div class="thead"><span class="num">15</span><h3>Elegir qué datos muestra Propiedades</h3><span class="meta">1 min</span></div>
-  <p class="goal">En el celular conviene ver solo lo justo. Cada uno arma su paleta.</p>
+<section class="t" id="t14" data-title="Cambiar el largo de un caño">
+  <div class="thead"><span class="num">14</span><h3>Cambiar el largo de un caño</h3><span class="meta">1 min</span></div>
+  <p class="goal">La corrección más común en obra: el caño mide distinto de lo que dice el modelo.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>Con Propiedades desplegada, tocá el engranaje <span class="k">⚙</span> del título.</div></li>
-    <li><div>Elegí un preset: <span class="k">Compacto</span> (lo esencial para campo), <span class="k">Taller</span> (cortes y extremos) o <span class="k">Completo</span> (todo, con coordenadas).</div></li>
-    <li><div>O marcá y desmarcá cada campo en la lista. Tocá <span class="k">Listo</span> para cerrar.</div></li>
+    <li><div>Tocá el caño.</div></li>
+    <li><div>Escribí el largo real en <strong>Largo</strong> y confirmá. También podés usar <span class="k">−</span> y <span class="k">+</span>, o arrastrar la punta del caño.</div></li>
+    <li><div>Lo que sigue en la línea se corre lo mismo, con sus accesorios.</div></li>
   </ol>
-  <figure class="narrow"><img src="img/propiedades-campos.png" alt="Panel Configurar campos visibles con los presets Compacto, Taller y Completo y la lista de campos con casillas" loading="lazy" width="260" height="350" style="max-width:300px"></figure>
+  <div class="note obra"><b>En obra</b><span>El largo es el del niple, sin los accesorios. Medí entre caras de las piezas, no entre ejes.</span></div>
+  </div><figure><img src="img/cano.jpg" alt="Caño elegido con el campo Largo en 346 milímetros" loading="lazy" width="824" height="1720"><figcaption>Un caño elegido: 346 mm es el largo del niple.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t16" data-title="Cambiar el largo de un caño">
-  <div class="thead"><span class="num">16</span><h3>Cambiar el largo de un caño</h3><span class="meta">1 min</span></div>
-  <p class="goal">La corrección más común en obra: el caño medía 234 y en realidad mide 334.</p>
+<section class="t" id="t15" data-title="Partir un caño y sacar derivaciones">
+  <div class="thead"><span class="num">15</span><h3>Partir un caño y sacar derivaciones</h3><span class="meta">2 min</span></div>
+  <p class="goal">Agregar una pieza en medio de una línea, sin redibujarla.</p>
   <ol class="steps">
-    <li><div>Seleccioná el caño y desplegá Propiedades.</div></li>
-    <li><div>En <strong>Largo Neto del Niple (mm)</strong> escribí la medida real y tocá <span class="k">Aplicar</span>. O usá <span class="k">−100</span> y <span class="k">+100</span>.</div></li>
-    <li><div>Todo lo que sigue aguas abajo se corre lo mismo, con sus accesorios. Lo de aguas arriba no se mueve.</div></li>
+    <li><div>Mantené apretado el caño justo donde va la pieza.</div></li>
+    <li><div>Para intercalar, elegí <span class="k">Te</span>, <span class="k">Válvula</span>, <span class="k">Brida</span> o <span class="k">Instrumento</span>. El caño se parte en dos.</div></li>
+    <li><div>Para un ramal, abrí <strong>Derivación</strong> y elegí olet o injerto.</div></li>
+    <li><div>Para una purga o un venteo, elegilo ahí mismo: se arma con su niple, válvula y tapa. La purga va hacia abajo y el venteo hacia arriba.</div></li>
   </ol>
-  <div class="note obra"><b>En obra</b><span>El largo neto es el del niple a cortar, sin los accesorios. Medí entre caras de las piezas, no entre ejes.</span></div>
+  <div class="note tip"><b>Consejo</b><span>Los botones <span class="k">Partir</span>, <span class="k">Derivar</span> y <span class="k">Purga</span> de la barra trabajan en el medio del caño.</span></div>
 </section>
 
-<section class="t" id="t17" data-title="Intercalar una te, válvula o brida en un caño">
-  <div class="thead"><span class="num">17</span><h3>Intercalar una te, válvula o brida en un caño</h3><span class="meta">2 min</span></div>
-  <p class="goal">Para agregar una pieza en medio de un caño que ya existe, sin redibujar la línea.</p>
-  <ol class="steps">
-    <li><div>Seleccioná el caño y desplegá Propiedades. Bajá hasta <strong>Acciones en pieza 3D</strong>.</div></li>
-    <li><div>En <strong>Partir caño a (mm)</strong> poné a qué distancia del inicio del caño va el centro de la pieza. Si lo dejás vacío, va al medio.</div></li>
-    <li><div>Tocá <span class="k">+ Te</span>, <span class="k">+ Válvula</span> o <span class="k">+ Brida</span>. El caño se parte en dos niples, cada uno con su largo, y conservan la descripción y la spec.</div></li>
-  </ol>
-  <figure class="narrow"><img src="img/propiedades-acciones.png" alt="Sección Acciones en pieza 3D con Partir caño a 731 mm y los botones + Te, + Válvula y + Brida" loading="lazy" width="260" height="450" style="max-width:300px"></figure>
+<section class="t" id="t16" data-title="Girar, dar vuelta y sustituir">
+  <div class="thead"><span class="num">16</span><h3>Girar, dar vuelta y sustituir</h3><span class="meta">2 min</span></div>
+  <p class="goal">Cuando la pieza está bien puesta pero no es así como quedó.</p>
+  <ul class="plain">
+    <li><strong>Dar vuelta:</strong> una brida, el sentido de una válvula o una reducción excéntrica, de plano abajo a plano arriba.</li>
+    <li><strong>Girar:</strong> un codo o una te, de a 90°, o el volante de una válvula.</li>
+    <li><strong>Sustituir por:</strong> cambia un codo, una válvula o una brida (WN, SO, SW) por otra de la spec.</li>
+    <li><strong>Cara a cara:</strong> escribís la medida de obra de la válvula y el caño que sigue a la brida compensa. Plant la trae con el largo de su spec, por eso queda un aviso en la revisión.</li>
+  </ul>
+  <p>Todo está en el menú de la pieza: mantenela apretada, o clic derecho en la PC.</p>
 </section>
 
-<section class="t" id="t18" data-title="Girar una te o un codo">
-  <div class="thead"><span class="num">18</span><h3>Girar una te o un codo</h3><span class="meta">1 min</span></div>
-  <p class="goal">Si el ramal o el codo quedó para el lado equivocado, se gira sobre su eje.</p>
+<section class="t" id="t17" data-title="Cambiar elevación o diámetro de un tramo">
+  <div class="thead"><span class="num">17</span><h3>Cambiar elevación o diámetro de un tramo</h3><span class="meta">1 min</span></div>
+  <p class="goal">Sin borrar ni volver a trazar.</p>
+  <ul class="plain">
+    <li><strong>Elevación de eje:</strong> en el menú de la pieza, escribí la elevación nueva o usá los botones de −100 a +100.</li>
+    <li><strong>Cambiar diámetro del tramo:</strong> cambia caños y accesorios por los de otro diámetro de la spec, sin mover los ejes.</li>
+  </ul>
+</section>
+
+<section class="t" id="t18" data-title="Poner y ajustar soportes">
+  <div class="thead"><span class="num">18</span><h3>Poner y ajustar soportes</h3><span class="meta">3 min</span></div>
+  <p class="goal">Apoyos, patines, guías, abrazaderas, anclajes y colgantes sobre el caño.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>Seleccioná la te o el codo y desplegá Propiedades.</div></li>
-    <li><div>En <strong>Girar</strong> tocá <span class="k">+90°</span> o <span class="k">−90°</span>. Para una te también está <span class="k">180°</span> y para un codo <span class="k">+45°</span>.</div></li>
-    <li><div>Lo que estaba conectado a esa pieza gira con ella.</div></li>
+    <li><div>Con nada elegido, tocá <span class="k">Soportes</span> y elegí el tipo.</div></li>
+    <li><div>Tocá el caño: cada toque pone uno y los numera solos. <span class="k">Listo</span> termina. El dummy leg también va en los codos.</div></li>
+    <li><div>Con un soporte elegido, escribí la elevación del punto de apoyo o tocá <span class="k">Al piso</span> o <span class="k">A la viga</span>. Queda fija: si el caño sube o baja, el soporte se alarga o se acorta.</div></li>
+    <li><div>Para correrlo, escribí una de las cotas hasta lo que tiene a cada lado. La otra se ajusta sola.</div></li>
+  </ol>
+  <div class="note warn"><b>Ojo</b><span>Las medidas son típicas, para dibujarlos. No salen de un estándar ni de un cálculo de carga.</span></div>
+  </div><figure><img src="img/soporte.jpg" alt="Menú de un caño con los tipos de soporte" loading="lazy" width="824" height="1720"><figcaption>Los soportes, desde el menú de un caño.</figcaption></figure></div>
+</section>
+
+<section class="t" id="t19" data-title="Medir, ver cotas y ubicarse">
+  <div class="thead"><span class="num">19</span><h3>Medir, ver cotas y ubicarse</h3><span class="meta">2 min</span></div>
+  <p class="goal">Las ayudas del botón Vistas, el cubo de arriba a la derecha.</p>
+  <div class="shot"><div>
+  <div class="tbl"><table>
+    <tr><th>Botón</th><th>Qué hace</th></tr>
+    <tr><td><span class="k">Medir</span></td><td>Distancia entre dos puntos del modelo.</td></tr>
+    <tr><td><span class="k">Corte</span></td><td>Muestra solo lo que está cerca de la pieza elegida.</td></tr>
+    <tr><td><span class="k">Etiquetas</span></td><td>Largo de cada caño, elevaciones y número de línea. Si tocás una cota, escribís el largo nuevo.</td></tr>
+    <tr><td><span class="k">Líneas</span></td><td>Un color por línea.</td></tr>
+    <tr><td><span class="k">Rayos X</span> y <span class="k">Alambre</span></td><td>Para ver lo que queda tapado.</td></tr>
+    <tr><td><span class="k">DXF</span></td><td>Un plano de ejes y columnas de fondo. Un DWG hay que guardarlo antes como DXF.</td></tr>
+  </table></div>
+  <p>Más abajo están los equipos, los racks, las estructuras y las bases, y los botones para ocultar o aislar una línea.</p>
+  </div><figure><img src="img/vistas.jpg" alt="Panel Vistas y dirección" loading="lazy" width="824" height="1720"><figcaption>El panel de Vistas.</figcaption></figure></div>
+</section>
+
+<section class="t" id="t20" data-title="Mover, copiar o borrar varias piezas">
+  <div class="thead"><span class="num">20</span><h3>Mover, copiar o borrar varias piezas</h3><span class="meta">1 min</span></div>
+  <p class="goal">Para trabajar con un grupo de una vez.</p>
+  <ol class="steps">
+    <li><div>Mantené apretada una pieza y elegí <span class="k">Seleccionar varias</span>, o <span class="k">Toda la línea conectada</span>.</div></li>
+    <li><div>Tocá las demás piezas para sumarlas.</div></li>
+    <li><div>Elegí mover o copiar, escribí la distancia y tocá hacia dónde. O borrá el grupo.</div></li>
   </ol>
 </section>
 
-<section class="t" id="t19" data-title="Marca, número de línea y extremos del niple">
-  <div class="thead"><span class="num">19</span><h3>Marca, número de línea y extremos del niple</h3><span class="meta">2 min</span></div>
-  <p class="goal">Para que la lista de cortes y el taller hablen el mismo idioma.</p>
-  <ol class="steps">
-    <li><div><strong>Marca:</strong> en Propiedades, campo <strong>Tag / ID Pieza</strong>, escribí la marca del niple (por ejemplo <span class="v">N-01</span>) y confirmá con Enter o tocando afuera.</div></li>
-    <li><div><strong>Línea:</strong> en <strong>Line Number</strong> podés cambiar la línea de esa pieza sola. El campo de la cinta cambia la línea de lo que traces de ahí en adelante.</div></li>
-    <li><div><strong>Extremos:</strong> en <strong>Extremo 1</strong> y <strong>Extremo 2</strong> elegí <span class="k">Plano</span>, <span class="k">Bisel</span> o <span class="k">Roscado</span>. Salen así en la lista de cortes y en los planos.</div></li>
-  </ol>
-  <div class="note tip"><b>Consejo</b><span>La app propone el extremo según la pieza vecina: bisel contra soldadura a tope, plano contra brida slip-on o encastre. Cambialo solo si en obra es distinto.</span></div>
+<section class="t" id="t21" data-title="Borrar, deshacer y rehacer">
+  <div class="thead"><span class="num">21</span><h3>Borrar, deshacer y rehacer</h3><span class="meta">1 min</span></div>
+  <p class="goal">Si te equivocaste, se vuelve atrás.</p>
+  <ul class="plain">
+    <li><strong>Borrar una pieza:</strong> elegila y tocá <span class="k">Borrar</span>. Queda una boca libre.</li>
+    <li><strong>Deshacer y rehacer:</strong> las flechas de arriba. Guardan los últimos 50 pasos.</li>
+    <li><strong>Vaciar el modelo:</strong> <span class="k">Vaciar</span>, en <span class="k">Archivo</span>. También se puede deshacer.</li>
+  </ul>
 </section>
 
-<section class="t" id="t20" data-title="Borrar, deshacer y rehacer">
-  <div class="thead"><span class="num">20</span><h3>Borrar, deshacer y rehacer</h3><span class="meta">1 min</span></div>
-  <p class="goal">Todo se puede deshacer.</p>
+<section class="t" id="t22" data-title="Revisar el modelo antes de entregar">
+  <div class="thead"><span class="num">22</span><h3>Revisar el modelo antes de entregar</h3><span class="meta">1 min</span></div>
+  <p class="goal">La app avisa de choques, uniones mal armadas y caños demasiado cortos.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div><strong>Borrar una pieza:</strong> seleccionala, desplegá Propiedades y tocá <span class="k">🗑 Borrar Pieza</span>. Queda una boca libre donde estaba.</div></li>
-    <li><div><strong>Deshacer y rehacer:</strong> <span class="k">↩</span> y <span class="k">↪</span> en la cinta. Guarda los últimos 50 pasos del proyecto abierto.</div></li>
-    <li><div><strong>Empezar de cero el modelo:</strong> <span class="k">↺</span> vacía el proyecto abierto. Si fue sin querer, tocá <span class="k">↩</span> enseguida.</div></li>
+    <li><div>Tocá el triángulo de al lado del signo de pregunta. El número es la cantidad de avisos.</div></li>
+    <li><div>Tocá un aviso para ir a la pieza.</div></li>
+    <li><div>Corregí lo que haga falta. Los datos en celeste son para tener en cuenta, no errores.</div></li>
   </ol>
-  <div class="note warn"><b>Ojo</b><span>Al abrir otro proyecto o un PCF se borra la lista de deshacer. Lo que hiciste queda guardado, pero ya no se puede deshacer paso a paso.</span></div>
+  </div><figure><img src="img/revisar.jpg" alt="Revisión del modelo con cuatro advertencias" loading="lazy" width="824" height="1720"><figcaption>La revisión de una línea de ejemplo.</figcaption></figure></div>
 </section>
 
 <h2 class="block" id="b-plant">Ida y vuelta con Plant 3D</h2>
 
-<section class="t" id="t21" data-title="Abrir un PCF de Plant 3D">
-  <div class="thead"><span class="num">21</span><h3>Abrir un PCF de Plant 3D</h3><span class="meta">2 min</span></div>
-  <p class="goal">El PCF es el archivo con que la línea va y vuelve entre Plant y la app. Cada PCF que abrís crea un proyecto nuevo.</p>
+<section class="t" id="t23" data-title="Abrir un PCF de Plant 3D">
+  <div class="thead"><span class="num">23</span><h3>Abrir un PCF de Plant 3D</h3><span class="meta">2 min</span></div>
+  <p class="goal">El PCF es el archivo con que la línea va y vuelve entre Plant y la app.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div><strong>En la oficina:</strong> en Plant 3D 2027 exportá la línea a PCF y mandá el archivo al celular (WhatsApp, mail, Drive).</div></li>
-    <li><div><strong>Desde la app:</strong> tocá <span class="k amber">📂 ABRIR PCF</span> en la cinta, o <span class="k">Proyecto ▾ → Abrir PCF</span>, y elegí el archivo. Podés elegir varios PCF a la vez: se crea un proyecto por cada uno.</div></li>
-    <li><div><strong>Desde WhatsApp o Drive (Android, con la app instalada):</strong> mantené apretado el archivo, tocá <span class="k">Compartir</span> y elegí <span class="k">Plant 3D</span>.</div></li>
-    <li><div>Leé la línea de estado: cuántas piezas y caños tiene, cuántas bocas libres y qué bloques omitió (soldaduras, juntas y espárragos, que Plant vuelve a generar).</div></li>
+    <li><div>En Plant 3D exportá la línea a PCF y mandate el archivo al teléfono.</div></li>
+    <li><div>Tocá <span class="k">Archivo</span> y <span class="k">Abrir PCF</span>. Podés elegir varios. En Android, con la app instalada, también podés usar Compartir desde WhatsApp o Drive y elegir Plant 3D.</div></li>
+    <li><div>Elegí <span class="k">Crear</span> para empezar un proyecto nuevo, o <strong>Integrar al proyecto activo</strong> para sumar la línea a lo que ya tenés.</div></li>
   </ol>
-  <div class="note tip"><b>Base de comparación</b><span>El PCF como llegó queda guardado como “base”. Todo lo que cambies se compara contra esa base (guía 28).</span></div>
-  <div class="note warn"><b>Ojo</b><span>Antes de abrir el PCF, elegí la misma spec con que se modeló en Plant (guía 06). Así cada pieza conserva su código y Plant la reconoce de vuelta.</span></div>
+  <div class="note tip"><b>Base de comparación</b><span>En un proyecto nuevo, el PCF como llegó queda guardado como base. Contra ella se miden los cambios.</span></div>
+  </div><figure><img src="img/importar.jpg" alt="Ventana Cargar archivo PCF con tres opciones" loading="lazy" width="824" height="1720"><figcaption>Las tres opciones al abrir un PCF.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t22" data-title="Exportar el PCF corregido y cargarlo en Plant 3D 2027">
-  <div class="thead"><span class="num">22</span><h3>Exportar el PCF corregido y cargarlo en Plant 3D 2027</h3><span class="meta">4 min</span></div>
-  <p class="goal">La vuelta: el PCF con tus correcciones entra a Plant con el comando PCF to Pipe.</p>
+<section class="t" id="t24" data-title="Comparar una revisión nueva">
+  <div class="thead"><span class="num">24</span><h3>Comparar una revisión nueva</h3><span class="meta">1 min</span></div>
+  <p class="goal">La oficina mandó otra revisión y querés saber qué cambió.</p>
   <ol class="steps">
-    <li><div>Tocá <span class="k">Iso / DXF</span> en la cinta y bajá hasta <strong>Archivo de Tubería (.PCF)</strong>.</div></li>
-    <li><div>Dejá elegido <span class="k">Volver a Plant 3D</span>. Es el formato que acepta PCF to Pipe: una spec por pieza, sin soldaduras ni juntas, que Plant agrega solo.</div></li>
-    <li><div>Tocá <span class="k">⬇ DESCARGAR ARCHIVO .PCF</span>. <span class="k">Ver Código</span> muestra el texto y <span class="k">Copiar</span> lo copia.</div></li>
-    <li><div>En Plant 3D 2027, con el proyecto y la spec correctos abiertos, ejecutá <span class="v">PCF to Pipe</span> y elegí el archivo.</div></li>
-  </ol>
-  <figure><img src="img/exportar.jpg" alt="Sección Archivo de Tubería PCF con los botones Volver a Plant 3D e Isogen completo, la unidad de diámetro y Descargar archivo PCF, y debajo la sección del plano DXF" loading="lazy" width="800" height="600"></figure>
-  <div class="note tip"><b>Qué cambia en el archivo</b><span>Las piezas que no tocaste salen igual que en el PCF original. Las que moviste cambian solo sus coordenadas. Si el PCF vino de Plant, se respeta su cabecera y su unidad de diámetro.</span></div>
-  <div class="note tip"><b>Atajo</b><span><span class="k">⬇ EXPORTAR PCF</span> en la cinta baja directamente el PCF para Plant, sin abrir la ventana.</span></div>
-  <div class="note warn"><b>Isogen completo</b><span>Usalo solo si el PCF va a Isogen para hacer isométricos: lleva soldaduras, juntas, espárragos, spools y tabla de materiales. Ese formato no es para PCF to Pipe.</span></div>
-</section>
-
-<section class="t" id="t23" data-title="Administrar proyectos y pasarlos a otro equipo">
-  <div class="thead"><span class="num">23</span><h3>Administrar proyectos y pasarlos a otro equipo</h3><span class="meta">2 min</span></div>
-  <p class="goal">Todo vive en el equipo donde trabajaste. Para pasarlo a la PC o a un compañero se usa una copia.</p>
-  <ol class="steps">
-    <li><div>Tocá <span class="k">Proyecto ▾</span>. Cada tarjeta muestra la línea, cuántas piezas y notas tiene, cuándo se cambió y de qué PCF vino.</div></li>
-    <li><div><strong>Abrir:</strong> tocá la tarjeta. <strong>Renombrar:</strong> <span class="k">Renombrar</span>.</div></li>
-    <li><div><strong>Pasar a otro equipo:</strong> <span class="k">Copia .achero</span> baja un archivo con el modelo, la base, las notas y las fotos. En el otro equipo, ábrilo con <span class="k">Abrir PCF, copia o respaldo</span>.</div></li>
-    <li><div><strong>Respaldar todo:</strong> <span class="k">Respaldar todos los proyectos</span> baja un solo archivo. Guardalo fuera del equipo. Para recuperarlo, ábrilo con <span class="k">Abrir PCF, copia o respaldo</span>: no pisa ni borra lo que ya tengas.</div></li>
-    <li><div><strong>Borrar:</strong> <span class="k">Borrar</span> y después <span class="k">Borrar definitivamente</span>.</div></li>
-  </ol>
-  <div class="note warn"><b>Ojo</b><span>Borrar un proyecto borra también sus notas y fotos, y no se puede deshacer. Si dudás, hacé antes una copia .achero.</span></div>
-</section>
-
-<h2 class="block" id="b-taller">Taller</h2>
-
-<section class="t" id="t24" data-title="Lista de cortes y materiales">
-  <div class="thead"><span class="num">24</span><h3>Lista de cortes y materiales</h3><span class="meta">2 min</span></div>
-  <p class="goal">Para el cañista: qué niples cortar, de qué largo y con qué extremos. Y el cómputo de materiales.</p>
-  <figure><img src="img/cortes.jpg" alt="Ventana Lista de cortes de niples con identificación N-01 a N-12, diámetro, largo en milímetros, extremos y botón Ver en 3D" loading="lazy" width="800" height="600"></figure>
-  <ol class="steps">
-    <li><div>Tocá <span class="k">Lista de Cortes</span> en la cinta.</div></li>
-    <li><div>En <strong>Lista de Cortes de Niples</strong> está cada niple con su marca, diámetro, largo y extremos. Podés cambiar los extremos desde ahí, y <span class="k">Ver en 3D</span> te lleva al niple.</div></li>
-    <li><div>En <strong>Lista de Materiales BOM</strong> está el cómputo de caño, accesorios, juntas y espárragos.</div></li>
-    <li><div><span class="k">Exportar CSV (Excel)</span> baja la planilla. <span class="k">Compartir / Copiar Lista</span> la manda por WhatsApp o la copia como texto.</div></li>
+    <li><div>Abrí el proyecto con la revisión que tenés.</div></li>
+    <li><div>Abrí el PCF nuevo y elegí <strong>Comparar como revisión nueva</strong>.</div></li>
+    <li><div>Mirá qué cambió en piezas, materiales, cortes y spools. Comparar no modifica el modelo.</div></li>
   </ol>
 </section>
 
-<section class="t" id="t25" data-title="Spools y soldaduras de campo">
-  <div class="thead"><span class="num">25</span><h3>Spools y soldaduras de campo</h3><span class="meta">4 min</span></div>
-  <p class="goal">La app parte la línea en spools como Isogen: cada spool termina en una brida o en una soldadura de campo.</p>
+<section class="t" id="t25" data-title="Exportar el PCF corregido y cargarlo en Plant 3D 2027">
+  <div class="thead"><span class="num">25</span><h3>Exportar el PCF corregido y cargarlo en Plant 3D 2027</h3><span class="meta">4 min</span></div>
+  <p class="goal">La vuelta: el PCF con tus correcciones entra a Plant con PCF to Pipe.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>Tocá <span class="k">Spools</span> en la cinta. Cada renglón es un spool con sus cortes, soldaduras, tamaño para transporte y peso aproximado.</div></li>
-    <li><div>Tocá un spool para ver sus cortes de caño, accesorios y soldaduras numeradas (<span class="v">W-01</span>, <span class="v">W-02</span>…).</div></li>
-    <li><div>Para marcar una soldadura como de campo, tocá al lado de ella <span class="k">FW</span> (soldadura de campo) o <span class="k">FFW</span> (de campo con sobrelargo de 100 mm en el caño para ajustar en obra). El spool se parte ahí. <span class="k">Taller</span> la vuelve a taller.</div></li>
-    <li><div>Prendé <strong>Colorear en 3D</strong> para ver cada spool de un color. Lo gris son materiales de montaje.</div></li>
-    <li><div>En <strong>Materiales de montaje</strong> están las válvulas e instrumentos bridados, que no van en ningún spool.</div></li>
+    <li><div>Mirá la revisión del modelo.</div></li>
+    <li><div>Tocá <span class="k">Archivo</span> y <span class="k">Exportar PCF</span>. En el teléfono se abre para compartir; si no se puede, se descarga. Sale un archivo por línea.</div></li>
+    <li><div>En Plant, abrí o creá el dibujo <strong>desde el Project Manager</strong>. Si el dibujo no es del proyecto, PCF to Pipe no importa nada.</div></li>
+    <li><div>En la pestaña Home, panel Part Insertion, usá <span class="v">PCF to Pipe</span> y elegí los archivos.</div></li>
+    <li><div>Si en Status dice <strong>spec unavailable</strong>, tocá Settings y asigná a cada spec del PCF una del proyecto.</div></li>
+    <li><div>Tocá <span class="v">Create Piping</span>. Después revisá con Validate y con Toggle Disconnect Markers.</div></li>
+  </ol>
+  <div class="note tip"><b>Qué cambia en el archivo</b><span>Las piezas que vinieron del PCF y no tocaste salen igual. Las que se movieron cambian solo sus coordenadas.</span></div>
+  <div class="note warn"><b>Isogen completo</b><span>Está en <span class="k">Planos</span>, pestaña Archivo .PCF. Lleva soldaduras, juntas y bulones, y es para Isogen. Para Plant usá <span class="k">Volver a Plant 3D</span>.</span></div>
+  </div><figure><img src="img/pcf.jpg" alt="Pestaña Archivo PCF con los pasos para Plant" loading="lazy" width="824" height="1720"><figcaption>La pestaña Archivo .PCF.</figcaption></figure></div>
+</section>
+
+<h2 class="block" id="b-taller">Planos y taller</h2>
+
+<section class="t" id="t26" data-title="Planos isométricos en PDF y DXF">
+  <div class="thead"><span class="num">26</span><h3>Planos isométricos en PDF y DXF</h3><span class="meta">3 min</span></div>
+  <p class="goal">Isométrico de la línea y uno por spool, con cotas, soldaduras, materiales, cortes y rótulo.</p>
+  <div class="shot"><div>
+  <ol class="steps">
+    <li><div>Tocá <span class="k">Archivo</span>, <span class="k">Planos</span> y la pestaña <strong>Isométricos y Spools</strong>.</div></li>
+    <li><div>Completá proyecto, dibujó y revisión, y elegí la hoja: A4, A3, A2 o A1.</div></li>
+    <li><div>Marcá <strong>Línea completa</strong>, <strong>Un plano por spool</strong> o las dos. El plano de cada spool lleva un código QR que lo abre en la app.</div></li>
+    <li><div><strong>Repartir líneas largas</strong> divide en varias hojas una línea con muchas piezas. <strong>Nubes de revisión</strong> marca lo que cambió respecto de la base.</div></li>
+    <li><div>Mirá cada hoja en la vista previa y descargala o compartila.</div></li>
+  </ol>
+  </div><figure><img src="img/isometricos.jpg" alt="Opciones de los planos isométricos" loading="lazy" width="824" height="1720"><figcaption>Las opciones del isométrico.</figcaption></figure></div>
+  <figure><img src="img/lamina-iso.png" alt="Isométrico de línea con sus tablas" loading="lazy" width="2481" height="1754"><figcaption>Isométrico de línea en A3. No está a escala: las cotas dicen la medida real en milímetros.</figcaption></figure>
+</section>
+
+<section class="t" id="t27" data-title="Elegir las tablas y la hoja aparte">
+  <div class="thead"><span class="num">27</span><h3>Elegir las tablas y la hoja aparte</h3><span class="meta">2 min</span></div>
+  <p class="goal">Vale para los isométricos y para los planos 2D.</p>
+  <ul class="plain">
+    <li>En <strong>Tablas a incluir</strong> elegís cuáles van. En el isométrico: materiales, cortes, válvulas, soportes, soldaduras y datos de spools.</li>
+    <li>Sin materiales, el isométrico no lleva los recuadros con número de ítem.</li>
+    <li>Si las tablas no entran completas al lado del dibujo, el plano sale en dos hojas: la <strong>A</strong> con el dibujo y la <strong>B</strong> con todas las tablas.</li>
+    <li>Con <strong>Tablas siempre en hoja aparte</strong> sale así en todos.</li>
+    <li>Si las soldaduras no entran en el isométrico de línea, una nota remite al plano de cada spool.</li>
+  </ul>
+</section>
+
+<section class="t" id="t28" data-title="Planos 2D en PDF y DXF">
+  <div class="thead"><span class="num">28</span><h3>Planos 2D en PDF y DXF</h3><span class="meta">3 min</span></div>
+  <p class="goal">Planta, alzados, cortes y detalles a escala, para imprimir o abrir en AutoCAD.</p>
+  <div class="shot"><div>
+  <div class="tbl"><table>
+    <tr><th>Tipo</th><th>Qué sale</th></tr>
+    <tr><td>Disposición General</td><td>Planta, alzado, perfil y vista 3D en una lámina.</td></tr>
+    <tr><td>Planta</td><td>Vista superior a escala.</td></tr>
+    <tr><td>Cortes y Elevaciones</td><td>Secciones con rayado.</td></tr>
+    <tr><td>Detalles (D1)</td><td>Una vista base con la ampliación de una zona.</td></tr>
+  </table></div>
+  <ol class="steps">
+    <li><div>Tocá <span class="k">Archivo</span> y <span class="k">Planos</span>. Es la primera pestaña.</div></li>
+    <li><div>Elegí el tipo, la hoja y la escala, y si va en color o en blanco y negro.</div></li>
+    <li><div>Elegí las tablas. La de materiales viene sin marcar.</div></li>
+    <li><div>Tocá <span class="k">DESCARGAR PDF</span> o <span class="k">DESCARGAR .DXF</span>.</div></li>
+  </ol>
+  <div class="note tip"><b>Consejo</b><span><span class="k">Guardar vista</span> recuerda la configuración para la próxima.</span></div>
+  </div><figure><img src="img/planos-2d.jpg" alt="Pestaña Planos 2D" loading="lazy" width="824" height="1720"><figcaption>La pestaña Planos 2D.</figcaption></figure></div>
+  <figure><img src="img/lamina-2d.png" alt="Lámina de disposición general" loading="lazy" width="2481" height="1754"><figcaption>Disposición general en A3, a escala 1:10.</figcaption></figure>
+</section>
+
+<section class="t" id="t29" data-title="Spools y soldaduras de campo">
+  <div class="thead"><span class="num">29</span><h3>Spools y soldaduras de campo</h3><span class="meta">3 min</span></div>
+  <p class="goal">La línea partida en tramos para armar en taller.</p>
+  <div class="shot"><div>
+  <ol class="steps">
+    <li><div>Tocá <span class="k">Archivo</span> y <span class="k">Spools</span>. Tocá un spool para ver sus cortes, accesorios, soldaduras y peso.</div></li>
+    <li><div>Al lado de cada soldadura elegí <span class="k">Taller</span>, <span class="k">FW</span> (de campo) o <span class="k">FFW</span> (de campo con 100 mm de sobrelargo para ajustar). Una soldadura de campo parte el spool ahí.</div></li>
+    <li><div><strong>Colorear en 3D</strong> pinta cada spool de un color.</div></li>
+    <li><div>En <strong>Montaje</strong> están las válvulas e instrumentos que no van en ningún spool.</div></li>
+  </ol>
+  </div><figure><img src="img/spool.jpg" alt="Detalle de un spool con los botones Taller, FW y FFW" loading="lazy" width="824" height="1720"><figcaption>Un spool abierto.</figcaption></figure></div>
+</section>
+
+<section class="t" id="t30" data-title="Avance, pesos y registro de soldaduras">
+  <div class="thead"><span class="num">30</span><h3>Avance, pesos y registro de soldaduras</h3><span class="meta">3 min</span></div>
+  <p class="goal">El seguimiento del taller, en las otras pestañas de Spools.</p>
+  <ul class="plain">
+    <li><strong>Avance QA:</strong> cada spool pasa por pendiente, cortado, soldado, RX y montado. <span class="k">Ver QA en 3D</span> los pinta según la etapa.</li>
+    <li><strong>Pesos:</strong> vacío y lleno de agua. <span class="k">Ver CG</span> marca el centro de gravedad. Ahí se carga el peso real de válvulas e instrumentos.</li>
+    <li><strong>Soldaduras:</strong> soldador, fecha, WPS, coladas, control visual, ensayo y reparaciones. Podés elegir varias y cargarles los mismos datos.</li>
+  </ul>
+  <p>El avance y las soldaduras se bajan a Excel.</p>
+  <div class="pair">
+    <figure><img src="img/qa.jpg" alt="Avance QA de los spools" loading="lazy" width="824" height="1720"><figcaption>Avance QA.</figcaption></figure>
+    <figure><img src="img/pesos.jpg" alt="Pesos de los spools" loading="lazy" width="824" height="1720"><figcaption>Pesos.</figcaption></figure>
+    <figure><img src="img/soldaduras.jpg" alt="Registro de soldaduras" loading="lazy" width="824" height="1720"><figcaption>Soldaduras.</figcaption></figure>
+  </div>
+  <div class="note warn"><b>Ojo</b><span>El peso y el centro de gravedad son orientativos: no cuentan bulones, juntas, revestimientos ni aislación. Verificá el peso antes de izar.</span></div>
+</section>
+
+<section class="t" id="t31" data-title="Lista de cortes, plan de corte y materiales">
+  <div class="thead"><span class="num">31</span><h3>Lista de cortes, plan de corte y materiales</h3><span class="meta">3 min</span></div>
+  <p class="goal">Qué niples cortar, de qué tira, y el cómputo de la línea.</p>
+  <ol class="steps">
+    <li><div>Tocá <span class="k">Archivo</span> y <span class="k">Piezas y cortes</span>.</div></li>
+    <li><div><strong>Piezas:</strong> todas las piezas, con filtros. Podés marcar varias y cambiarles la línea o la descripción, o numerar los caños.</div></li>
+    <li><div><strong>Cortes:</strong> cada niple con su número, diámetro, largo y extremos (plano, bisel o roscado).</div></li>
+    <li><div><strong>Plan de corte:</strong> cargás el largo de tira, el ancho de corte y los sobrantes que tenés, y dice cuántas tiras hacen falta y qué sobra.</div></li>
+    <li><div><strong>Materiales:</strong> el cómputo. <span class="k">Exportar Excel</span> baja piezas, materiales y cortes en una planilla.</div></li>
   </ol>
   <div class="pair">
-    <figure><img src="img/spool-detalle.jpg" alt="Spool SKA-L01-SP04 desplegado con cortes N-05 a N-07, accesorios y soldaduras W-09 a W-13 con botones Taller, FW y FFW" loading="lazy" width="800" height="600"></figure>
-    <figure><img src="img/spools-3d.png" alt="Modelo 3D con cada spool pintado de un color distinto" loading="lazy" width="560" height="300"></figure>
+    <figure><img src="img/cortes.jpg" alt="Lista de cortes" loading="lazy" width="824" height="1720"><figcaption>Lista de cortes.</figcaption></figure>
+    <figure><img src="img/plan-corte.jpg" alt="Plan de corte" loading="lazy" width="824" height="1720"><figcaption>Plan de corte por tira.</figcaption></figure>
   </div>
-  <div class="note tip"><b>Compartir</b><span>Cada spool tiene botones para compartir su ficha por WhatsApp y para bajar su plano en PDF. <span class="k">Exportar CSV (Excel)</span> baja todos los spools en una planilla.</span></div>
-</section>
-
-<section class="t" id="t26" data-title="Planos isométricos en PDF">
-  <div class="thead"><span class="num">26</span><h3>Planos isométricos en PDF</h3><span class="meta">3 min</span></div>
-  <p class="goal">Isométrico de la línea y uno por spool, con cotas, globos, soldaduras, lista de materiales, cortes y rótulo.</p>
-  <ol class="steps">
-    <li><div>Tocá <span class="k">Iso / DXF</span>. Arriba está <strong>Planos isométricos (PDF)</strong>.</div></li>
-    <li><div>Completá <strong>Proyecto</strong>, <strong>Dibujó</strong> y <strong>Revisión</strong>, y elegí la hoja <span class="k">A3</span> o <span class="k">A4</span>. Quedan recordados para la próxima.</div></li>
-    <li><div>Marcá qué querés: <strong>Línea completa</strong>, <strong>Un plano por spool</strong>, o los dos.</div></li>
-    <li><div>Si las tablas no entran completas al lado del dibujo, el plano sale en dos hojas: la <strong>A</strong> con el dibujo y la <strong>B</strong> con todas las tablas. Para que salga así siempre, marcá <strong>Tablas siempre en hoja aparte</strong>.</div></li>
-    <li><div>En <strong>Tablas a incluir</strong> elegí cuáles van en el plano. Sin ninguna, el dibujo ocupa toda la hoja.</div></li>
-    <li><div>Revisá cada hoja tocando las pestañas (<span class="k">Línea</span>, <span class="k">SP01</span>, <span class="k">SP02</span>…).</div></li>
-    <li><div><span class="k">⬇ DESCARGAR PDF</span> o <span class="k">Compartir</span>.</div></li>
-  </ol>
-  <figure><img src="img/planos.jpg" alt="Sección Planos isométricos con proyecto, dibujó, revisión, hoja A3 y vista previa de la hoja de línea con tablas" loading="lazy" width="800" height="600"></figure>
-  <div class="note tip"><b>Medidas</b><span>El dibujo no está a escala: los tramos largos se achican para que entre todo. Las cotas sí muestran las medidas reales en milímetros.</span></div>
-</section>
-
-<section class="t" id="t27" data-title="Plano DXF para AutoCAD">
-  <div class="thead"><span class="num">27</span><h3>Plano DXF para AutoCAD</h3><span class="meta">1 min</span></div>
-  <p class="goal">Un plano 2D en milímetros para abrir en AutoCAD.</p>
-  <ol class="steps">
-    <li><div>En <span class="k">Iso / DXF</span>, bajá hasta <strong>Plano CAD 2D con Cotas y Tablas (.DXF)</strong>.</div></li>
-    <li><div>Elegí la vista: <span class="k">Isométrico 2D</span>, <span class="k">Lámina Completa</span>, <span class="k">Planta (XY)</span>, <span class="k">Alzado (XZ)</span> o <span class="k">Perfil (YZ)</span>.</div></li>
-    <li><div>En <strong>Tablas a incluir</strong> elegí cuáles van. Si no entran completas al lado del dibujo, salen en otra hoja (<strong>1B</strong>).</div></li>
-    <li><div>Tocá <span class="k">⬇ DESCARGAR PLANO .DXF</span>.</div></li>
-  </ol>
 </section>
 
 <h2 class="block" id="b-obra">En obra</h2>
 
-<section class="t" id="t28" data-title="Ver qué cambió respecto de Plant">
-  <div class="thead"><span class="num">28</span><h3>Ver qué cambió respecto de Plant</h3><span class="meta">2 min</span></div>
-  <p class="goal">La lista de todo lo que corregiste, para que la oficina técnica sepa qué revisar.</p>
+<section class="t" id="t32" data-title="Ver qué cambió respecto de Plant">
+  <div class="thead"><span class="num">32</span><h3>Ver qué cambió respecto de Plant</h3><span class="meta">2 min</span></div>
+  <p class="goal">La lista de todo lo que corregiste, para que la oficina sepa qué revisar.</p>
   <ol class="steps">
-    <li><div>Tocá <span class="k amber">Campo</span> en la cinta. La pestaña <strong>Cambios</strong> lista cada pieza agregada, borrada, movida o editada, y cada soldadura marcada de campo.</div></li>
-    <li><div>Las piezas que solo se corrieron porque alargaste un caño van juntas en un renglón (“41 piezas arrastradas”).</div></li>
-    <li><div>Tocá un cambio para ir a esa pieza en 3D.</div></li>
-    <li><div>Prendé <strong>Colorear en 3D</strong>: agregadas en verde, movidas en amarillo, editadas en celeste, soldaduras en naranja y lo que no cambió en gris.</div></li>
+    <li><div>Tocá <span class="k">Archivo</span> y <span class="k">Informe de campo</span>. La pestaña <strong>Cambios</strong> lista lo agregado, borrado, movido o editado, y las soldaduras.</div></li>
+    <li><div>Las piezas que solo se corrieron porque alargaste un caño van juntas en un renglón.</div></li>
+    <li><div>Prendé <strong>Colorear en 3D</strong>: agregadas en verde, movidas en amarillo, editadas en celeste, soldaduras en naranja y el resto en gris.</div></li>
   </ol>
   <div class="pair">
-    <figure><img src="img/campo-cambios.jpg" alt="Ventana Campo, pestaña Cambios: caño con largo 234 a 334 mm y 41 piezas arrastradas corridas 100 mm al Este" loading="lazy" width="800" height="600"></figure>
-    <figure><img src="img/campo-3d.jpg" alt="Modelo 3D con las piezas movidas pintadas de amarillo" loading="lazy" width="800" height="600"></figure>
+    <figure><img src="img/campo.jpg" alt="Pestaña Cambios" loading="lazy" width="824" height="1720"><figcaption>El caño alargado y las piezas que arrastró.</figcaption></figure>
+    <figure><img src="img/campo-3d.jpg" alt="Modelo coloreado según los cambios" loading="lazy" width="824" height="1720"><figcaption>Los cambios sobre el modelo.</figcaption></figure>
   </div>
 </section>
 
-<section class="t" id="t29" data-title="Notas con fotos">
-  <div class="thead"><span class="num">29</span><h3>Notas con fotos</h3><span class="meta">2 min</span></div>
-  <p class="goal">Lo que no entra en el modelo (una interferencia, un soporte, una duda) va en una nota con foto.</p>
+<section class="t" id="t33" data-title="Notas con fotos">
+  <div class="thead"><span class="num">33</span><h3>Notas con fotos</h3><span class="meta">1 min</span></div>
+  <p class="goal">Lo que no entra en el modelo va en una nota: una interferencia, una duda, una medida.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>Si la nota es de una pieza, primero tocala en 3D para seleccionarla.</div></li>
-    <li><div>Tocá <span class="k amber">Campo</span> y la pestaña <strong>Notas</strong>. Arriba dice a qué pieza se asocia, o “Nota general”.</div></li>
-    <li><div>Escribí la nota. Tocá <span class="k">📷 Sacar foto</span> para usar la cámara o <span class="k">🖼 Galería</span> para elegir fotos que ya tenías. Podés agregar varias.</div></li>
-    <li><div>Tocá <span class="k">Guardar nota</span>. Las fotos se achican para no llenar el celular.</div></li>
-    <li><div>Tocá la pieza en la nota para ir a ella en 3D, o una foto para verla grande.</div></li>
+    <li><div>Si la nota es de una pieza, elegila primero.</div></li>
+    <li><div>Tocá <span class="k">Archivo</span>, <span class="k">Informe de campo</span> y la pestaña <strong>Notas</strong>. Arriba dice a qué pieza se asocia.</div></li>
+    <li><div>Escribí la nota y agregá fotos con <span class="k">📷 Sacar foto</span> o <span class="k">🖼 Galería</span>.</div></li>
+    <li><div>Tocá <span class="k">Guardar nota</span>.</div></li>
   </ol>
-  <figure><img src="img/campo-notas.jpg" alt="Pestaña Notas con el cuadro para escribir, los botones Sacar foto, Galería y Guardar nota, y una nota guardada con foto sobre una válvula" loading="lazy" width="800" height="600"></figure>
+  </div><figure><img src="img/notas.jpg" alt="Pestaña Notas" loading="lazy" width="824" height="1720"><figcaption>Una nota asociada a un caño.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t30" data-title="Informe de campo y nueva base">
-  <div class="thead"><span class="num">30</span><h3>Informe de campo y nueva base</h3><span class="meta">3 min</span></div>
+<section class="t" id="t34" data-title="Informe de campo y nueva base">
+  <div class="thead"><span class="num">34</span><h3>Informe de campo y nueva base</h3><span class="meta">2 min</span></div>
   <p class="goal">Un PDF para mandar a la oficina junto con el PCF corregido.</p>
+  <div class="shot"><div>
   <ol class="steps">
-    <li><div>En <span class="k amber">Campo</span>, pestaña <strong>Informe PDF</strong>, escribí tu nombre en <strong>Relevó</strong>.</div></li>
-    <li><div>Dejá marcado <strong>Agregar el isométrico de la línea como quedó</strong> si querés que el plano vaya al final.</div></li>
-    <li><div>Tocá <span class="k">⬇ DESCARGAR INFORME</span> o <span class="k">Compartir</span>. El informe trae el resumen, la tabla de cambios y cada nota con sus fotos.</div></li>
-    <li><div>Mandá el informe y el PCF (guía 22) a la oficina.</div></li>
-    <li><div>Cuando la oficina ya cargó el PCF en Plant, volvé a la pestaña <strong>Cambios</strong> y tocá <span class="k">Tomar el modelo actual como nueva base</span>. La lista vuelve a cero y lo próximo que cambies se mide desde ahí.</div></li>
+    <li><div>En la pestaña <strong>Informe PDF</strong>, escribí tu nombre en <strong>Relevó</strong>.</div></li>
+    <li><div>Dejá marcado el isométrico si querés que vaya al final.</div></li>
+    <li><div>Tocá <span class="k">⬇ DESCARGAR INFORME</span> o <span class="k">Compartir</span>, y mandalo con el PCF.</div></li>
+    <li><div>Cuando la oficina ya lo cargó en Plant, tocá <span class="k">Tomar el modelo actual como nueva base</span>, en <strong>Cambios</strong>. La lista vuelve a cero.</div></li>
   </ol>
-  <figure class="mid"><img src="img/campo-informe.jpg" alt="Pestaña Informe PDF con el campo Relevó, la casilla del isométrico y los botones Descargar informe y Compartir" loading="lazy" width="800" height="600"></figure>
-  <div class="note warn"><b>Ojo</b><span>No tomes una base nueva antes de mandar el informe: se pierde la lista de cambios. Las notas no se borran.</span></div>
+  <div class="note warn"><b>Ojo</b><span>No tomes una base nueva antes de mandar el informe: se pierde la lista de cambios.</span></div>
+  </div><figure><img src="img/informe.jpg" alt="Pestaña Informe PDF" loading="lazy" width="824" height="1720"><figcaption>La pestaña del informe.</figcaption></figure></div>
 </section>
 
-<section class="t" id="t31" data-title="Trabajar sin señal y actualizar la app">
-  <div class="thead"><span class="num">31</span><h3>Trabajar sin señal y actualizar la app</h3><span class="meta">1 min</span></div>
+<section class="t" id="t35" data-title="Código QR y cámara">
+  <div class="thead"><span class="num">35</span><h3>Código QR y cámara</h3><span class="meta">1 min</span></div>
+  <p class="goal">Ir del plano impreso al spool, y ver el modelo sobre la obra.</p>
+  <ul class="plain">
+    <li><strong>Escanear QR:</strong> apuntá al código del plano del spool y se abre su ficha, para ver o actualizar el avance. También lee una foto de la galería.</li>
+    <li><strong>Cámara AR:</strong> superpone el modelo sobre la cámara. La foto se puede guardar como nota de campo.</li>
+  </ul>
+  <div class="note warn"><b>Ojo</b><span>El QR encuentra el spool solo si el proyecto está guardado en ese teléfono.</span></div>
+</section>
+
+<section class="t" id="t36" data-title="Respaldar y pasar proyectos a otro equipo">
+  <div class="thead"><span class="num">36</span><h3>Respaldar y pasar proyectos a otro equipo</h3><span class="meta">2 min</span></div>
+  <p class="goal">Los proyectos viven en el equipo, no en internet. Si se pierde el teléfono, se pierden con él.</p>
+  <ol class="steps">
+    <li><div><strong>Respaldar todo:</strong> tocá <span class="k">Archivo</span>, <span class="k">Proyectos</span> y <span class="k">Respaldar todos los proyectos</span>. Baja un solo archivo, con notas y fotos. Guardalo fuera del teléfono.</div></li>
+    <li><div><strong>Recuperar:</strong> abrí el archivo con <span class="k">Abrir PCF, copia o respaldo</span>. No pisa ni borra lo que ya tengas.</div></li>
+    <li><div><strong>Pasar un proyecto:</strong> <span class="k">Copia .achero</span> baja ese proyecto completo. En el otro equipo se abre con el mismo botón.</div></li>
+  </ol>
+  <p>Si pasan dos semanas con cambios sin respaldar, la app lo recuerda.</p>
+  <div class="note warn"><b>Ojo</b><span>El respaldo no incluye las specs que cargaste vos: guardá aparte los .pspc y .pspx. Borrar un proyecto borra también sus notas y fotos, y no se puede deshacer.</span></div>
+</section>
+
+<section class="t" id="t37" data-title="Trabajar sin señal y actualizar la app">
+  <div class="thead"><span class="num">37</span><h3>Trabajar sin señal y actualizar la app</h3><span class="meta">1 min</span></div>
   <p class="goal">En obra no hace falta conexión.</p>
   <ul class="plain">
-    <li>Sin señal aparece abajo “Sin conexión · los cambios se guardan en este equipo”. Todo funciona: trazar, corregir, spools, planos, notas, fotos y el informe.</li>
-    <li>Lo que necesita señal es mandar los archivos (WhatsApp, mail). Bajalos igual y mandalos cuando vuelvas a tener conexión.</li>
-    <li>Cuando hay una versión nueva, aparece el aviso “Hay una versión nueva de la app”. Tocá <span class="k">Actualizar</span>: tus proyectos no se tocan.</li>
+    <li>Sin señal funciona todo: trazar, corregir, planos, notas e informe. Solo hace falta conexión para mandar los archivos.</li>
+    <li>Cuando hay una versión nueva, la app avisa. Tocá <span class="k">Actualizar</span>: tus proyectos no se tocan.</li>
   </ul>
-  <div class="note obra"><b>En obra</b><span>Si vas a cambiar de celular, antes respaldá todos los proyectos (guía 23). Los proyectos viven en el equipo, no en internet.</span></div>
 </section>
 
 <h2 class="block" id="b-ref">Referencia</h2>
@@ -645,19 +717,17 @@ dialog button { position: absolute; top: 10px; right: 10px; font: 600 15px var(-
 <section class="t" id="glosario" data-title="Glosario">
   <div class="thead"><span class="num">A</span><h3>Glosario</h3></div>
   <dl class="gl">
-    <dt>Boca libre</dt><dd>Extremo de una pieza que no está conectado a nada. Es desde donde se sigue trazando.</dd>
-    <dt>Boca activa</dt><dd>La boca libre desde la que sale lo próximo que insertes o traces.</dd>
-    <dt>Spec</dt><dd>Especificación de Plant 3D: la lista de piezas permitidas para una clase de cañería (archivos .pspc y .pspx).</dd>
-    <dt>PCF</dt><dd>Archivo de texto con la línea pieza por pieza. Es el formato de ida y vuelta entre Plant 3D y la app.</dd>
+    <dt>Boca libre</dt><dd>Extremo de una pieza que no está unido a nada. Desde ahí se sigue trazando.</dd>
+    <dt>Boca activa</dt><dd>La boca libre elegida: de ahí sale lo próximo que pongas.</dd>
+    <dt>Spec</dt><dd>La lista de piezas permitidas para una clase de cañería (archivos .pspc y .pspx).</dd>
+    <dt>PCF</dt><dd>Archivo de texto con la línea pieza por pieza. Es lo que va y vuelve entre Plant 3D y la app.</dd>
     <dt>PCF to Pipe</dt><dd>Comando de Plant 3D que convierte un PCF en cañería del modelo.</dd>
-    <dt>Eje a eje</dt><dd>Medida entre los ejes de las piezas, al vértice de los codos. Así se traza.</dd>
-    <dt>Largo neto</dt><dd>Largo del niple a cortar, descontando lo que ocupan los accesorios.</dd>
-    <dt>Take-off</dt><dd>Distancia del centro de un accesorio a su boca. Es lo que se descuenta del caño.</dd>
-    <dt>BOP</dt><dd>Bottom of pipe: altura del fondo del caño.</dd>
+    <dt>Niple</dt><dd>El tramo de caño a cortar, ya descontados los accesorios.</dd>
+    <dt>BOP</dt><dd>Elevación del fondo del caño.</dd>
     <dt>Spool</dt><dd>Tramo que se arma en taller y viaja entero a la obra.</dd>
-    <dt>FW / FFW</dt><dd>Soldadura de campo / soldadura de campo con sobrelargo para ajustar en obra.</dd>
-    <dt>Base</dt><dd>El modelo tal como llegó de Plant. Los cambios de campo se miden contra la base.</dd>
-    <dt>.achero</dt><dd>Copia de un proyecto con modelo, base, notas y fotos, para pasarlo a otro equipo.</dd>
+    <dt>SW, FW, FFW</dt><dd>Soldadura de taller, de campo, y de campo con sobrelargo para ajustar.</dd>
+    <dt>Base</dt><dd>El modelo como llegó de Plant. Contra ella se miden los cambios.</dd>
+    <dt>.achero</dt><dd>Copia de un proyecto completo, para pasarlo a otro equipo.</dd>
   </dl>
 </section>
 
@@ -665,18 +735,20 @@ dialog button { position: absolute; top: 10px; right: 10px; font: 600 15px var(-
   <div class="thead"><span class="num">B</span><h3>Problemas frecuentes</h3></div>
   <div class="tbl"><table>
     <tr><th>Pasa esto</th><th>Hacé esto</th></tr>
-    <tr><td>No veo el modelo</td><td>Tocá <span class="k">EXT</span>.</td></tr>
-    <tr><td>Desapareció una paleta</td><td>Activala en la fila de arriba o tocá <span class="k">⊞ Reset Vista</span>.</td></tr>
-    <tr><td>TRAZAR no hace nada</td><td>Leé la línea de estado. Suele ser una dirección opuesta (180°), un largo menor al niple mínimo o una pieza que la spec no tiene en ese diámetro.</td></tr>
-    <tr><td>Sale desde un lugar que no quería</td><td>La boca activa era otra. Tocá la boca correcta en 3D o usá <span class="k">⇄ Cambiar Boca/Ramal</span>.</td></tr>
-    <tr><td>“La spec no tiene esta pieza”</td><td>Cambiá de diámetro o de spec, o elegí otra familia en el Catálogo.</td></tr>
-    <tr><td>Plant rechaza el PCF</td><td>Exportá con <span class="k">Volver a Plant 3D</span>, no Isogen, y revisá que la spec de Plant sea la misma de la app.</td></tr>
-    <tr><td>No aparece “Instalar la app”</td><td>La app tiene que abrirse desde su dirección segura (https). Pedísela a la oficina técnica.</td></tr>
-    <tr><td>Abrí el proyecto equivocado</td><td><span class="k">Proyecto ▾</span> y elegí el correcto: nada se pierde al cambiar.</td></tr>
+    <tr><td>No veo el modelo</td><td>Doble toque en el fondo, o la casita del cubo de vistas.</td></tr>
+    <tr><td>No aparece la barra para trazar</td><td>Tocá una boca libre. Con una pieza elegida, usá <span class="k">Seguir</span>.</td></tr>
+    <tr><td>El caño sale de otro lado</td><td>La boca activa era otra. Tocá la correcta o usá <span class="k">Otra boca</span>.</td></tr>
+    <tr><td>El niple mide menos de lo que escribí</td><td>Es lo esperado: escribiste de centro a centro y se descuentan los accesorios.</td></tr>
+    <tr><td>La spec no tiene la pieza</td><td>Probá otro diámetro, otra variante u otra spec.</td></tr>
+    <tr><td>Desapareció una paleta (PC)</td><td>Prendela arriba o tocá <span class="k">Reset Vista</span>.</td></tr>
+    <tr><td>PCF to Pipe no importa nada</td><td>Abrí el dibujo desde el Project Manager del proyecto.</td></tr>
+    <tr><td>En Plant las piezas entran provisorias</td><td>Asigná la spec en Settings antes de Create Piping.</td></tr>
+    <tr><td>Al plano le faltan tablas</td><td>Mirá qué está marcado en <strong>Tablas a incluir</strong> y si hay una hoja B.</td></tr>
+    <tr><td>El QR no encuentra el spool</td><td>Ese proyecto no está en el teléfono: abrí antes su copia .achero.</td></tr>
   </table></div>
 </section>
 
-<footer>Ayuda de Achero Plant 3D para la versión con proyectos de campo (noviembre de 2026). Las capturas son de un proyecto de ejemplo.</footer>
+<footer>Ayuda de Achero Plant 3D, diciembre de 2026. Las capturas son de un proyecto de ejemplo.</footer>
 </main>
 </div>
 
@@ -771,3 +843,5 @@ dialog button { position: absolute; top: 10px; right: 10px; font: 600 15px var(-
   dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
 })();
 </script>
+</body>
+</html>
