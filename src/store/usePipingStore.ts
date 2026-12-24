@@ -12,6 +12,7 @@ import {
   loadCachedSpec,
   loadInstrumentSpecs,
   loadPreferredFamilies,
+  loadSpecByName,
   loadSpecFromFiles,
   savePreferredFamilies
 } from '../core/specs/specLoader';
@@ -37,10 +38,15 @@ import { registerStructureSync, useStructureStore } from './useStructureStore';
 
 /** Barra comercial: al seguir derecho, el caño se estira hasta este largo antes de agregar otro */
 const STOCK_PIPE_MM = 6000;
+/** Número con que arranca un modelo: mientras el usuario no ponga el suyo, lo trazado no es de una línea */
+const DEFAULT_LINE = '100-CS150-2"';
 /** Un caño más corto no se puede cortar */
 const MIN_PIPE_MM = 10;
 
-/** Choques entre caños y contra equipos y estructuras */
+const missingSpec = (wanted: string, current: string) =>
+  ` ⚠ El proyecto usa la spec ${wanted}, que no está en este equipo: cargala antes de seguir trazando. Está activa ${current}.`;
+
+/** Choques entre piezas y contra equipos y estructuras */
 function detectClashes(graph: PipingGraph): { collidingComponentIds: Set<string> } {
   const { collidingComponentIds } = detectPipingCollisions(graph);
   for (const id of obstacleClashes(graph, useEquipmentStore.getState().items, useStructureStore.getState().items).keys()) collidingComponentIds.add(id);
@@ -269,7 +275,10 @@ export interface PipingState {
   setCameraViewPreset: (preset: 'ISO' | 'TOP' | 'FRONT' | 'RIGHT') => void;
   setActiveDirection: (dir: THREE.Vector3) => void;
   setNominalDiameter: (nd: number) => void;
+  /** Cambia la línea activa, la de los tramos nuevos: lo ya trazado queda con el número que tenía */
   setLineNumber: (tag: string) => void;
+  /** Activa la spec de un proyecto; devuelve un aviso si no está en este equipo */
+  ensureSpec: (specName: string | undefined) => Promise<string>;
   appendNumpadDigit: (digit: string) => void;
   backspaceNumpad: () => void;
   quickAddNumpad: (amount: number) => void;
@@ -380,6 +389,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
     get().graph.deserialize(step.graph);
     if (step.equipment && step.equipment !== useEquipmentStore.getState().items) useEquipmentStore.getState().restore(step.equipment);
     if (step.structures && step.structures !== useStructureStore.getState().items) useStructureStore.getState().restore(step.structures);
+    set({ lineNumber: get().graph.activeLineNumber });
     saveGraphToIndexedDb(get().graph.serialize());
   };
 
@@ -393,13 +403,66 @@ export const usePipingStore = create<PipingState>((set, get) => {
   registerEquipmentSync({ onBeforeChange: beforeItemChange });
   registerStructureSync({ onBeforeChange: beforeItemChange });
 
+  /** Acciones en curso, una dentro de otra */
+  let depth = 0;
+  /** Se guardan 50 pasos. En medio de una acción no se recorta: los armados cuentan cuántos anotaron */
+  const trimHistory = () => {
+    if (depth === 0 && undoSnapshots.length > 50) undoSnapshots.splice(0, undoSnapshots.length - 50);
+  };
+  let lastPushed: HistoryStep | null = null;
+  /** Primer paso anotado por la acción en curso */
+  let firstPushed: HistoryStep | null = null;
   const pushUndoSnapshot = () => {
     lastItemEdit = null;
-    undoSnapshots.push(historyStep());
-    if (undoSnapshots.length > 50) undoSnapshots.shift();
+    lastPushed = historyStep();
+    firstPushed ??= lastPushed;
+    undoSnapshots.push(lastPushed);
+    trimHistory();
     redoSnapshots = [];
     set({ canUndo: true, canRedo: false });
   };
+
+  /**
+   * Toda acción se hace entera o no se hace. Si anotó un paso de deshacer y al final no cambió nada
+   * (la spec no tiene la pieza, un error a mitad de camino), el modelo, el deshacer y el rehacer
+   * quedan como estaban. Un cambio terminado siempre sube `version`.
+   */
+  const wholeOrNothing =
+    <A extends unknown[], R>(action: (...args: A) => R) =>
+    (...args: A): R => {
+      const before = { undo: [...undoSnapshots], redo: [...redoSnapshots], version: get().version, pushed: lastPushed, graph: get().graph };
+      const settle = (failed: boolean) => {
+        if (lastPushed === before.pushed) return;
+        const kept = undoSnapshots.length > 0 && !before.undo.includes(undoSnapshots[undoSnapshots.length - 1]);
+        if (!failed && kept && get().version !== before.version) return;
+        // Hasta acá nadie más tocó el modelo: el primer paso anotado es como estaba al empezar
+        const { graph } = before;
+        const start = firstPushed!;
+        if (get().graph === graph && JSON.stringify(graph.serialize()) !== JSON.stringify(start.graph)) {
+          graph.deserialize(start.graph);
+          saveGraphToIndexedDb(graph.serialize());
+        }
+        undoSnapshots = before.undo;
+        redoSnapshots = before.redo;
+        set({ canUndo: undoSnapshots.length > 0, canRedo: redoSnapshots.length > 0 });
+      };
+      const outerFirst = firstPushed;
+      firstPushed = null;
+      depth++;
+      try {
+        const result = action(...args);
+        settle(false);
+        return result;
+      } catch (err) {
+        settle(true);
+        set({ statusMessage: `No se pudo hacer el cambio: ${(err as Error).message}` });
+        throw err;
+      } finally {
+        depth--;
+        trimHistory();
+        firstPushed = outerFirst ?? firstPushed;
+      }
+    };
 
   /** Cambio de soportes con deshacer y guardado; si `change` falla, muestra por qué y no queda nada hecho */
   const editSupports = (change: (graph: PipingGraph) => string): boolean => {
@@ -658,7 +721,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
     });
   };
 
-  return {
+  const state: PipingState = {
     graph: new PipingGraph('CS150', 2, 'SCH 40'),
     specReader: null,
     cameraMode: 'INSPECT_MODE',
@@ -666,7 +729,7 @@ export const usePipingStore = create<PipingState>((set, get) => {
     nominalDiameter: 2,
     schedule: 'SCH 40',
     specCode: 'CS150',
-    lineNumber: '100-CS150-2"',
+    lineNumber: DEFAULT_LINE,
     numpadValue: '1000', // 1000 mm de longitud inicial
     selectedPortId: null,
     selectedComponentId: null,
@@ -739,13 +802,21 @@ export const usePipingStore = create<PipingState>((set, get) => {
           loaded = { reader: demo, rules: get().graph.connectionRules, notes: demo.warnings };
           origin = 'cargado';
         }
+        // El proyecto se abre con su spec, aunque la última usada haya sido otra
+        project = await loadActiveProject();
+        const wanted = project?.state.activeSpec;
+        let specWarning = '';
+        if (wanted && wanted.toUpperCase() !== loaded.reader.specName.toUpperCase()) {
+          const own = await loadSpecByName(wanted).catch(() => null);
+          if (own) loaded = own;
+          else specWarning = missingSpec(wanted, loaded.reader.specName);
+        }
         const reader = loaded.reader;
         const specName = reader.specName || 'CS150';
         const initialGraph = new PipingGraph(specName, 2, 'SCH 40');
         initialGraph.connectionRules = loaded.rules;
 
         // Cargar persistencia si existe
-        project = await loadActiveProject();
         const savedState = project?.state;
         if (savedState && Object.keys(savedState.components).length > 0) {
           initialGraph.deserialize(savedState);
@@ -782,12 +853,22 @@ export const usePipingStore = create<PipingState>((set, get) => {
         const collisions = detectClashes(initialGraph);
         set({ graph: initialGraph, collidingComponentIds: collisions.collidingComponentIds });
         applyLoadedSpec(loaded, origin);
-        if (project) set({ statusMessage: `Proyecto "${project.name}" abierto. ${get().statusMessage}` });
+        if (project) set({ statusMessage: `Proyecto "${project.name}" abierto. ${get().statusMessage}${specWarning}` });
       } catch (err) {
         console.error('Error inicializando estado de piping:', err);
         set({ statusMessage: 'No se pudo abrir la spec incluida en la app.' });
       }
       return project;
+    },
+
+    ensureSpec: async (specName) => {
+      const current = get().specCode;
+      if (!specName || (get().specReader && specName.toUpperCase() === current.toUpperCase())) return '';
+      set({ statusMessage: `Abriendo la spec ${specName}…` });
+      const loaded = await loadSpecByName(specName).catch(() => null);
+      if (!loaded) return missingSpec(specName, current);
+      applyLoadedSpec(loaded, 'activada');
+      return '';
     },
 
     loadGraphState: (state, message) => {
@@ -806,7 +887,8 @@ export const usePipingStore = create<PipingState>((set, get) => {
       const last = open.length ? open[open.length - 1] : null;
       set({
         graph: g,
-        lineNumber: state?.activeLineNumber || g.activeLineNumber || get().lineNumber,
+        lineNumber: g.activeLineNumber,
+        nominalDiameter: last?.nominalDiameter ?? nominalDiameter,
         selectedPortId: last?.id ?? null,
         selectedComponentId: null,
         selectedSupportId: null,
@@ -1743,19 +1825,11 @@ export const usePipingStore = create<PipingState>((set, get) => {
         selectedComponentId || (selectedPortId ? graph.ports.get(selectedPortId)?.componentId || null : null);
       if (!targetId || isNaN(newLengthMm) || newLengthMm <= 10) return;
 
-      pushUndoSnapshot();
-      const updated = graph.updatePipeLength(targetId, newLengthMm);
-      if (!updated) {
+      if (graph.components.get(targetId)?.type !== 'PIPE') {
         set({ statusMessage: 'Elegí un caño para cambiarle el largo.' });
         return;
       }
-      saveGraphToIndexedDb(graph.serialize());
-      const collisions = detectClashes(graph);
-      set({
-        collidingComponentIds: collisions.collidingComponentIds,
-        version: get().version + 1,
-        statusMessage: `Largo del caño: ${newLengthMm.toFixed(0)} mm (lo que sigue se corrió con él).`
-      });
+      get().stretchPipe(targetId, newLengthMm, 'start');
     },
 
     updatePipeEndFinishes: (componentId, endFinish1, endFinish2) => {
@@ -1880,8 +1954,22 @@ export const usePipingStore = create<PipingState>((set, get) => {
 
     setLineNumber: (tag) => {
       const { graph } = get();
-      graph.activeLineNumber = tag;
-      set({ lineNumber: tag, statusMessage: `Línea activa: ${tag}` });
+      const next = tag.trim();
+      const old = graph.activeLineNumber;
+      if (!next || next === old) return set({ lineNumber: old });
+      // Lo trazado hasta acá se queda con su número; con el número de arranque todavía no tenía uno
+      const loose = [...graph.components.values()].filter((c) => !c.parameters.lineNumber);
+      const keeps = loose.length > 0 && old !== DEFAULT_LINE;
+      if (keeps) for (const c of loose) c.parameters.lineNumber = old;
+      graph.activeLineNumber = next;
+      if (graph.components.size) saveGraphToIndexedDb(graph.serialize());
+      set({
+        lineNumber: next,
+        version: get().version + 1,
+        statusMessage: keeps
+          ? `Línea activa: ${next}, para los tramos nuevos. Lo ya trazado, y lo que lo continúe, sigue en ${old}: se cambia en Piezas y cortes.`
+          : `Línea activa: ${next}`
+      });
     },
 
     applyPcfBatchResult: (batch, mode) => {
@@ -3337,6 +3425,10 @@ export const usePipingStore = create<PipingState>((set, get) => {
       });
     }
   };
+  for (const [key, value] of Object.entries(state)) {
+    if (typeof value === 'function') Object.assign(state, { [key]: wholeOrNothing(value as (...args: unknown[]) => unknown) });
+  }
+  return state;
 });
 
 // Equipos o estructuras cargados, movidos, borrados o repuestos: se recalculan los choques

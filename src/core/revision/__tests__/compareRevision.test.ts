@@ -97,7 +97,7 @@ describe('Comparar revisiones', () => {
   });
 
   it('lee la revisión de la cabecera', () => {
-    const rev = (n: string) => pcf('L06.pcf').replace(/(PIPELINE-REFERENCE.*\n)/, `$1    REVISION ${n}\n`);
+    const rev = (n: string) => pcf('L06.pcf').replace(/(PIPELINE-REFERENCE.*\r?\n)/, `$1    REVISION ${n}\n`);
     expect(compareRevision(load(rev('0')), load(rev('1'))).lines[0]).toMatchObject({ revBefore: '0', revAfter: '1' });
   });
 

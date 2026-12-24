@@ -1,5 +1,6 @@
 import { SerializedGraphState } from '../types/piping';
 import { SpecCatalogData } from '../core/specs/catalogTypes';
+import { BUILT_IN_SPECS } from '../core/specs/builtInSpecs';
 import { EquipmentRecord } from '../core/equipment/equipmentCatalog';
 import { StructuralElement } from '../core/structure/structureCatalog';
 import type { SavedOrthoView } from '../store/useOrthoViewsStore';
@@ -62,6 +63,8 @@ export interface ProjectRecord {
   spoolQa?: SpoolQaRecord[];
   /** Registro de soldaduras de obra */
   weldLog?: WeldRecord[];
+  /** Sube con cada guardado: así una ventana se entera de que otra cambió el proyecto */
+  rev?: number;
 }
 
 export interface ProjectMeta {
@@ -123,6 +126,15 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** Una escritura vale recién cuando termina la transacción: sin espacio, falla ahí y no en el `put` */
+function done(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Se cortó el guardado.'));
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 async function store(name: string, mode: IDBTransactionMode = 'readonly'): Promise<IDBObjectStore> {
   const db = await openDb();
   return db.transaction(name, mode).objectStore(name);
@@ -144,21 +156,66 @@ export async function requestPersistentStorage(): Promise<boolean> {
 // ---------------------------------------------------------------------------------------------
 // Proyecto activo
 
+/**
+ * Proyecto abierto en esta ventana. Cada ventana tiene el suyo: `localStorage` es común a todas y
+ * solo dice cuál abrir en una ventana nueva; `sessionStorage` lo recuerda si esta se recarga.
+ */
+let activeId: string | null | undefined;
+
 export function getActiveProjectId(): string | null {
-  try {
-    return localStorage.getItem(ACTIVE_KEY);
-  } catch {
-    return null;
+  if (activeId === undefined) {
+    try {
+      activeId = sessionStorage.getItem(ACTIVE_KEY) ?? localStorage.getItem(ACTIVE_KEY);
+    } catch {
+      activeId = null;
+    }
   }
+  return activeId ?? null;
 }
 
 export function setActiveProjectId(id: string | null): void {
-  try {
-    if (id) localStorage.setItem(ACTIVE_KEY, id);
-    else localStorage.removeItem(ACTIVE_KEY);
-  } catch {
-    // sin almacenamiento
+  activeId = id;
+  for (const area of ['sessionStorage', 'localStorage'] as const) {
+    try {
+      if (id) globalThis[area].setItem(ACTIVE_KEY, id);
+      else globalThis[area].removeItem(ACTIVE_KEY);
+    } catch {
+      // sin almacenamiento
+    }
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Avisos del guardado
+
+export interface StorageHooks {
+  /** Se guardó (null) o no se pudo guardar (motivo) */
+  onSaveResult?: (error: string | null) => void;
+  /** El guardado creó un proyecto: porque no había, o ('otra-ventana') para no pisar el que cambió otra */
+  onProjectCreated?: (rec: ProjectRecord, reason: 'nuevo' | 'otra-ventana') => void;
+}
+
+let hooks: StorageHooks = {};
+
+export function registerStorageHooks(next: StorageHooks): void {
+  hooks = { ...hooks, ...next };
+}
+
+function saveFailed(err: unknown): void {
+  console.warn('No se pudo guardar:', err);
+  const e = err as { name?: string; message?: string } | null;
+  hooks.onSaveResult?.(e?.name === 'QuotaExceededError' ? 'no queda espacio en este equipo' : e?.message || 'el navegador no dejó guardar');
+}
+
+/** Última revisión de cada proyecto que esta ventana leyó o escribió */
+const knownRev = new Map<string, number>();
+/** Proyectos que esta ventana pasó a una copia: lo que faltaba guardar va a la copia */
+const forkedTo = new Map<string, string>();
+
+/** Esta ventana abre el proyecto: desde acá, un guardado ajeno se detecta */
+export function markProjectOpened(rec: ProjectRecord): void {
+  knownRev.set(rec.id, rec.rev ?? 0);
+  forkedTo.delete(rec.id);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -173,7 +230,9 @@ export async function getProject(id: string): Promise<ProjectRecord | null> {
 }
 
 export async function putProject(rec: ProjectRecord): Promise<void> {
-  await req((await store(PROJECTS, 'readwrite')).put(rec));
+  const s = await store(PROJECTS, 'readwrite');
+  const saved = done(s.transaction);
+  await Promise.all([req(s.put(rec)), saved]);
 }
 
 export async function listProjects(): Promise<ProjectMeta[]> {
@@ -197,13 +256,20 @@ export async function listProjects(): Promise<ProjectMeta[]> {
   }
 }
 
+/** Proyecto abierto que todavía no entró en la base (sin espacio): el próximo guardado lo escribe entero */
+let unsaved: ProjectRecord | null = null;
+
+/**
+ * Crea el proyecto y lo deja activo. Si no se puede guardar, se trabaja igual con él en memoria, con el
+ * aviso a la vista; con `required`, en cambio, lanza el error y sigue activo el anterior.
+ */
 export async function createProject(init: {
   name: string;
   state: SerializedGraphState;
   baseline?: SerializedGraphState | null;
   sourceName?: string;
   notes?: FieldNote[];
-}): Promise<ProjectRecord> {
+}, required = false): Promise<ProjectRecord> {
   const now = Date.now();
   const rec: ProjectRecord = {
     id: newId('prj'),
@@ -215,27 +281,82 @@ export async function createProject(init: {
     state: init.state,
     baseline: init.baseline ?? null,
     baselineAt: init.baseline ? now : undefined,
-    notes: init.notes ?? []
+    notes: init.notes ?? [],
+    rev: 1
   };
   try {
     await putProject(rec);
+    unsaved = null;
+    hooks.onSaveResult?.(null);
   } catch (err) {
-    console.warn('No se pudo guardar el proyecto:', err);
+    if (required) throw err;
+    unsaved = rec;
+    saveFailed(err);
   }
+  markProjectOpened(rec);
   setActiveProjectId(rec.id);
   return rec;
 }
 
-export async function updateProject(id: string, patch: Partial<Omit<ProjectRecord, 'id'>>): Promise<ProjectRecord | null> {
+type ProjectPatch = Partial<Omit<ProjectRecord, 'id' | 'rev'>>;
+
+let writing: Promise<unknown> = Promise.resolve();
+
+/** Escribe los cambios, de a uno; null si el proyecto ya no existe. Si no se pudo guardar, lanza el error */
+function writeProject(id: string, patch: ProjectPatch): Promise<ProjectRecord | null> {
+  const turn = writing.then(() => writeOnce(forkedTo.get(id) ?? id, patch));
+  writing = turn.catch(() => undefined);
+  return turn;
+}
+
+async function writeOnce(id: string, patch: ProjectPatch): Promise<ProjectRecord | null> {
+  const s = await store(PROJECTS, 'readwrite');
+  const saved = done(s.transaction);
+  // Si algo falla antes, la transacción también termina en error: que no quede sin atender
+  saved.catch(() => undefined);
+  const cur = ((await req(s.get(id))) as ProjectRecord | undefined) ?? (unsaved?.id === id ? unsaved : undefined);
+  if (!cur) return null;
+  const known = knownRev.get(id);
+  if (known !== undefined && (cur.rev ?? 0) !== known) return forkProject(cur, patch);
+  const next: ProjectRecord = { ...cur, ...patch, updatedAt: Date.now(), rev: (cur.rev ?? 0) + 1 };
+  await req(s.put(next));
+  await saved;
+  if (known !== undefined) knownRev.set(id, next.rev!);
+  if (unsaved?.id === id) unsaved = null;
+  return next;
+}
+
+/** Otra ventana cambió este proyecto: lo de esta va a una copia y no se pierde nada de ninguna de las dos */
+async function forkProject(cur: ProjectRecord, patch: ProjectPatch): Promise<ProjectRecord> {
+  const merged = { ...cur, ...patch };
+  const id = newId('prj');
+  const notes: FieldNote[] = [];
+  for (const n of merged.notes) {
+    const photoIds: string[] = [];
+    for (const pid of n.photoIds) {
+      const ph = await getPhoto(pid);
+      if (ph) photoIds.push(await savePhoto(id, ph.blob, ph.width, ph.height));
+    }
+    notes.push({ ...n, photoIds });
+  }
+  const now = Date.now();
+  const rec: ProjectRecord = { ...merged, id, name: `${cur.name} (otra ventana)`, notes, createdAt: now, updatedAt: now, rev: 1 };
+  await putProject(rec);
+  markProjectOpened(rec);
+  forkedTo.set(cur.id, id);
+  setActiveProjectId(id);
+  hooks.onProjectCreated?.(rec, 'otra-ventana');
+  return rec;
+}
+
+/** Guarda cambios del proyecto; null si no se pudo (el aviso sale por `onSaveResult`) */
+export async function updateProject(id: string, patch: ProjectPatch): Promise<ProjectRecord | null> {
   try {
-    const s = await store(PROJECTS, 'readwrite');
-    const cur = (await req(s.get(id))) as ProjectRecord | undefined;
-    if (!cur) return null;
-    const next = { ...cur, ...patch, updatedAt: Date.now() };
-    await req(s.put(next));
-    return next;
+    const rec = await writeProject(id, patch);
+    if (rec) hooks.onSaveResult?.(null);
+    return rec;
   } catch (err) {
-    console.warn('No se pudo actualizar el proyecto:', err);
+    saveFailed(err);
     return null;
   }
 }
@@ -250,7 +371,13 @@ export async function deleteProject(id: string): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-  if (getActiveProjectId() === id) setActiveProjectId(null);
+  knownRev.delete(id);
+  if (unsaved?.id === id) unsaved = null;
+  if (getActiveProjectId() === id) {
+    // Lo que quedaba por guardar era de este proyecto: no tiene que volver a crearlo
+    pendingState = null;
+    setActiveProjectId(null);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -271,17 +398,39 @@ export function saveProjectItems(items: ProjectItems): void {
 let pendingState: SerializedGraphState | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function flushState(): Promise<void> {
+let flushing: Promise<void> = Promise.resolve();
+
+/** Un guardado por vez: dos juntos podían crear dos proyectos */
+function flushState(): Promise<void> {
+  flushing = flushing.then(flushOnce);
+  return flushing;
+}
+
+async function flushOnce(): Promise<void> {
   const state = pendingState;
   pendingState = null;
   saveTimer = null;
   if (!state) return;
-  const id = getActiveProjectId();
-  if (id && (await updateProject(id, { state, specName: state.activeSpec }))) return;
-  const rec = await createProject({ name: state.activeLineNumber || 'Proyecto', state });
-  const items = itemsWaiting;
-  itemsWaiting = {};
-  if (Object.keys(items).length) await updateProject(rec.id, items);
+  try {
+    const id = getActiveProjectId();
+    if (id && (await writeProject(id, { state, specName: state.activeSpec }))) {
+      hooks.onSaveResult?.(null);
+      return;
+    }
+    let rec = await createProject({ name: state.activeLineNumber || 'Proyecto', state });
+    const items = itemsWaiting;
+    itemsWaiting = {};
+    if (unsaved) {
+      // No entró: el modelo queda pendiente y el resto va con el proyecto en memoria
+      Object.assign(unsaved, items);
+      pendingState ??= state;
+    } else if (Object.keys(items).length) rec = (await updateProject(rec.id, items)) ?? rec;
+    hooks.onProjectCreated?.(rec, 'nuevo');
+  } catch (err) {
+    // Queda pendiente: se vuelve a probar con el próximo cambio, con Reintentar o al salir
+    pendingState ??= state;
+    saveFailed(err);
+  }
 }
 
 /** Guarda el modelo en el proyecto activo (agrupa las escrituras seguidas) */
@@ -289,14 +438,16 @@ export function saveGraphToIndexedDb(state: SerializedGraphState): Promise<void>
   pendingState = state;
   if (saveTimer) clearTimeout(saveTimer);
   return new Promise((resolve) => {
-    saveTimer = setTimeout(() => flushState().catch((err) => console.warn('No se pudo guardar:', err)).finally(resolve), 250);
+    saveTimer = setTimeout(() => flushState().finally(resolve), 250);
   });
 }
 
-/** Escribe ya lo pendiente (antes de cambiar de proyecto o cerrar la app) */
-export async function flushPendingSave(): Promise<void> {
+/** Escribe ya lo pendiente (antes de cambiar de proyecto o cerrar la app); false si algo quedó sin guardar */
+export async function flushPendingSave(): Promise<boolean> {
   if (saveTimer) clearTimeout(saveTimer);
   await flushState();
+  // Sin base de datos (ventana privada en algunos navegadores) no hay nada que esperar: el aviso ya está a la vista
+  return pendingState === null || typeof indexedDB === 'undefined';
 }
 
 if (typeof window !== 'undefined') {
@@ -325,13 +476,19 @@ async function loadActiveProjectOnce(): Promise<ProjectRecord | null> {
     const id = getActiveProjectId();
     if (id) {
       const p = await getProject(id);
-      if (p) return p;
+      if (p) {
+        // En una ventana nueva el activo viene de la anterior: desde acá es también el de esta
+        setActiveProjectId(p.id);
+        markProjectOpened(p);
+        return p;
+      }
     }
     const metas = await listProjects();
     if (metas.length) {
       const p = await getProject(metas[0].id);
       if (p) {
         setActiveProjectId(p.id);
+        markProjectOpened(p);
         return p;
       }
     }
@@ -418,7 +575,7 @@ export async function importProjectBundle(text: string): Promise<ProjectRecord> 
     baseline: src.baseline,
     sourceName: src.sourceName,
     notes: []
-  });
+  }, true);
   const idMap = new Map<string, string>();
   for (const ph of bundle.photos) {
     const bytes = Uint8Array.from(atob(ph.data), (c) => c.charCodeAt(0));
@@ -449,17 +606,34 @@ export interface CachedSpecEntry {
   savedAt: number;
 }
 
-export async function saveSpecCache(entry: CachedSpecEntry): Promise<void> {
+const ownSpecKey = (name: string) => `spec:${name.toUpperCase()}`;
+
+/**
+ * Guarda la spec como la última usada. Las que cargó el usuario (`own`) quedan además por nombre,
+ * para volver a abrirlas con el proyecto que las usa; si elige la integrada del mismo nombre, manda esa.
+ */
+export async function saveSpecCache(entry: CachedSpecEntry, own = false): Promise<void> {
   try {
-    await req((await store(SPEC_STORE, 'readwrite')).put(entry, SPEC_KEY));
+    const s = await store(SPEC_STORE, 'readwrite');
+    const key = ownSpecKey(entry.data.specName);
+    const saved = done(s.transaction);
+    saved.catch(() => undefined);
+    // Una spec propia guardada por una versión anterior solo está como "última usada": no perderla
+    const last = (await req(s.get(SPEC_KEY))) as CachedSpecEntry | undefined;
+    if (last && !BUILT_IN_SPECS.includes(last.data.specName)) s.put(last, ownSpecKey(last.data.specName));
+    s.put(entry, SPEC_KEY);
+    if (own) s.put(entry, key);
+    else s.delete(key);
+    await saved;
   } catch (err) {
     console.warn('Advertencia: No se pudo guardar la spec en IndexedDB:', err);
   }
 }
 
-export async function loadSpecCache(): Promise<CachedSpecEntry | null> {
+/** Última spec usada o, con `name`, la que cargó el usuario con ese nombre */
+export async function loadSpecCache(name?: string): Promise<CachedSpecEntry | null> {
   try {
-    return ((await req((await store(SPEC_STORE)).get(SPEC_KEY))) as CachedSpecEntry) || null;
+    return ((await req((await store(SPEC_STORE)).get(name ? ownSpecKey(name) : SPEC_KEY))) as CachedSpecEntry) || null;
   } catch (err) {
     console.warn('Advertencia: No se pudo leer la spec guardada:', err);
     return null;

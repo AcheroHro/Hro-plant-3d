@@ -79,7 +79,7 @@ function describeShift(d: [number, number, number]): string {
 
 const TOL = 0.5;
 
-function compareComponent(a: SerializedComponent, b: SerializedComponent): FieldChange[] {
+function compareComponent(a: SerializedComponent, b: SerializedComponent, lines: { before?: string; after?: string }): FieldChange[] {
   const out: FieldChange[] = [];
   const label = componentLabel(b);
   const base = { componentId: b.id, type: b.type, label };
@@ -133,7 +133,8 @@ function compareComponent(a: SerializedComponent, b: SerializedComponent): Field
   }
   if (Math.abs(pa.nominalDiameter - pb.nominalDiameter) > 1e-6) ed.push(`Diámetro ${fmtNd(pa.nominalDiameter)} → ${fmtNd(pb.nominalDiameter)}`);
   field('Spec', a.specCode, b.specCode);
-  field('Línea', pa.lineNumber, pb.lineNumber);
+  // Una pieza sin número propio es de la línea que estaba activa
+  field('Línea', pa.lineNumber || lines.before, pb.lineNumber || lines.after);
   field('Marca', pa.nippleTag, pb.nippleTag);
   if (pa.endFinish1 !== pb.endFinish1 || pa.endFinish2 !== pb.endFinish2) {
     if (pa.endFinish1 || pb.endFinish1 || pa.endFinish2 || pb.endFinish2) {
@@ -164,7 +165,7 @@ export function diffStates(baseline: SerializedGraphState, current: SerializedGr
       if (p.itemCode) details.push(`Código ${p.itemCode}`);
       out.push({ kind: 'added', componentId: c.id, type: c.type, label: componentLabel(c), details });
     } else {
-      out.push(...compareComponent(old, c));
+      out.push(...compareComponent(old, c, { before: baseline.activeLineNumber, after: current.activeLineNumber }));
     }
     baseIds.delete(c.id);
   }

@@ -9,11 +9,15 @@ import {
   deleteProject,
   exportProjectBundle,
   flushPendingSave,
+  getActiveProjectId,
   getProject,
   importProjectBundle,
   isProjectBundle,
   listProjects,
+  markProjectOpened,
   newId,
+  registerStorageHooks,
+  saveGraphToIndexedDb,
   savePhoto,
   setActiveProjectId,
   updateProject
@@ -67,7 +71,11 @@ interface ProjectState {
   fieldView: boolean;
   /** Archivos PCF esperando confirmación del usuario: proyecto nuevo vs. integrar al activo */
   pendingPcfImport: PendingPcfImport | null;
+  /** Por qué no se pudo guardar lo último; null si está todo guardado */
+  saveError: string | null;
 
+  /** Vuelve a guardar el modelo que está en pantalla */
+  retrySave: () => Promise<void>;
   attach: (rec: ProjectRecord | null) => void;
   refreshList: () => Promise<void>;
   openProject: (id: string) => Promise<void>;
@@ -102,6 +110,28 @@ interface ProjectState {
 
 const status = (msg: string) => usePipingStore.setState({ statusMessage: msg });
 
+/** Guarda lo pendiente antes de cambiar de proyecto; si no se puede, avisa y no se cambia */
+const savedBeforeLeaving = async (): Promise<boolean> => {
+  if (await flushPendingSave()) return true;
+  status('No se cambió de proyecto: lo último de este no se pudo guardar y se perdería.');
+  return false;
+};
+
+/** Proyecto donde guardar lo que no es del modelo (notas, soldaduras, QA); si todavía no hay, lo crea */
+const ensureProject = async (): Promise<string> => {
+  const current = () => useProjectStore.getState().projectId;
+  const open = current();
+  if (open) return open;
+  // Si hay un modelo por guardar, el guardado ya lo crea
+  await flushPendingSave();
+  const created = current();
+  if (created) return created;
+  const state = usePipingStore.getState().graph.serialize();
+  const rec = await createProject({ name: state.activeLineNumber || 'Proyecto', state });
+  useProjectStore.getState().attach(rec);
+  return rec.id;
+};
+
 export const useProjectStore = create<ProjectState>((set, get) => ({
   projectId: null,
   projectName: 'Proyecto',
@@ -117,6 +147,15 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   isFieldOpen: false,
   fieldView: false,
   pendingPcfImport: null,
+  saveError: null,
+
+  retrySave: async () => {
+    void saveGraphToIndexedDb(usePipingStore.getState().graph.serialize());
+    const { projectId, notes, weldLog, spoolQa } = get();
+    const saved = await flushPendingSave();
+    if (saved && projectId && getActiveProjectId() === projectId) await updateProject(projectId, { notes, weldLog, spoolQa });
+    if (!get().saveError) status('Guardado.');
+  },
 
   attach: (rec) => {
     if (!rec) {
@@ -133,6 +172,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return;
     }
     setActiveProjectId(rec.id);
+    markProjectOpened(rec);
     set({
       projectId: rec.id,
       projectName: rec.name,
@@ -148,25 +188,32 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   refreshList: async () => set({ projects: await listProjects() }),
 
   openProject: async (id) => {
-    await flushPendingSave();
-    const rec = await getProject(id);
-    if (!rec) {
+    if (!(await savedBeforeLeaving())) return;
+    const found = await getProject(id);
+    if (!found) {
       status('No se encontró el proyecto.');
       return;
     }
+    // Primero su spec: así el modelo nunca queda abierto con las piezas de otra
+    const specWarning = await usePipingStore.getState().ensureSpec(found.state.activeSpec);
+    if (!(await savedBeforeLeaving())) return;
+    const rec = (await getProject(id)) ?? found;
     get().attach(rec);
-    usePipingStore.getState().loadGraphState(rec.state, `Proyecto "${rec.name}" abierto (${Object.keys(rec.state.components).length} piezas).`);
+    usePipingStore
+      .getState()
+      .loadGraphState(rec.state, `Proyecto "${rec.name}" abierto (${Object.keys(rec.state.components).length} piezas), spec ${usePipingStore.getState().specCode}.${specWarning}`);
     set({ isProjectsOpen: false });
   },
 
   newProject: async (name) => {
-    await flushPendingSave();
+    if (!(await savedBeforeLeaving())) return;
     const pipe = usePipingStore.getState();
-    pipe.loadGraphState(null);
-    const state = usePipingStore.getState().graph.serialize();
+    const empty = new PipingGraph(pipe.specCode, pipe.nominalDiameter, 'SCH 40');
+    empty.activeLineNumber = pipe.lineNumber;
     const n = (await listProjects()).length + 1;
-    const rec = await createProject({ name: name || `Proyecto ${n}`, state });
+    const rec = await createProject({ name: name || `Proyecto ${n}`, state: empty.serialize() });
     get().attach(rec);
+    usePipingStore.getState().loadGraphState(rec.state);
     set({ isProjectsOpen: false });
     status(`Proyecto nuevo "${rec.name}": modelo vacío. Trazá desde cero o abrí un PCF.`);
   },
@@ -265,14 +312,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const comparison = currentComparison();
     const { projectId } = get();
     if (!comparison || !files.length) return false;
-    await flushPendingSave();
+    if (!(await savedBeforeLeaving())) return false;
     const pipe = usePipingStore.getState();
     try {
       const state = buildRevisionState(pipe.graph, comparison.scope, (baseGraph) =>
         PcfImporter.importBatch(files, { baseGraph, specReader: pipe.specReader, activeSpec: pipe.specCode, connectionRules: pipe.graph.connectionRules })
       );
       const old = projectId ? await getProject(projectId) : undefined;
-      const rec = await createProject({ name: name.trim() || `${get().projectName} rev.`, state, baseline: state, sourceName: files.map((f) => f.name).join(', ') });
+      const rec = await createProject({ name: name.trim() || `${get().projectName} rev.`, state, baseline: state, sourceName: files.map((f) => f.name).join(', ') }, true);
       await updateProject(rec.id, { weldLog: get().weldLog, reference: old?.reference, equipment: old?.equipment });
       useRevisionStore.getState().close();
       await get().openProject(rec.id);
@@ -291,7 +338,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     // El diálogo queda a la vista (en "Cargando") hasta que el modelo está listo
     const done = () => set({ pendingPcfImport: null });
 
-    await flushPendingSave();
+    if (mode === 'integrate') await flushPendingSave();
+    else if (!(await savedBeforeLeaving())) return done();
     const pipe = usePipingStore.getState();
     const batchFiles = pending.files.map((f) => ({ name: f.name, content: f.text }));
     const sourceLabel =
@@ -390,8 +438,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   addNote: async (text, photos) => {
-    const { projectId } = get();
-    if (!projectId) return;
+    const projectId = await ensureProject();
     const pipe = usePipingStore.getState();
     const comp = pipe.selectedComponentId ? pipe.graph.components.get(pipe.selectedComponentId) : undefined;
     const photoIds: string[] = [];
@@ -413,7 +460,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     };
     const notes = [...get().notes, note];
     set({ notes });
-    await updateProject(projectId, { notes });
+    if (!(await updateProject(projectId, { notes }))) {
+      set({ notes: get().notes.filter((n) => n.id !== note.id) });
+      throw new Error('No se pudo guardar la nota en este equipo. Probá de nuevo antes de cerrar.');
+    }
     status(`Nota guardada${note.componentLabel ? ` en ${note.componentLabel}` : ''}${photoIds.length ? ` con ${photoIds.length} foto${photoIds.length > 1 ? 's' : ''}` : ''}.`);
   },
 
@@ -436,8 +486,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   saveWelds: async (rows, patch) => {
-    const { projectId } = get();
-    if (!projectId || !rows.length) return;
+    if (!rows.length) return;
+    const projectId = await ensureProject();
     const weldLog = applyWeldPatch(get().weldLog, rows, patch);
     set({ weldLog });
     const saved = await updateProject(projectId, { weldLog });
@@ -451,13 +501,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setSpoolQaStage: async (spoolIds, stage, meta) => {
     const ids = Array.isArray(spoolIds) ? spoolIds : [spoolIds];
     if (!ids.length) return;
+    const projectId = await ensureProject();
     const graph = usePipingStore.getState().graph;
     const res = computeSpools(graph);
     const spoolQa = applySpoolQaPatch(graph, res, get().spoolQa, ids, stage, meta);
     set({ spoolQa });
-    const { projectId } = get();
-    if (projectId) await updateProject(projectId, { spoolQa });
+    const saved = await updateProject(projectId, { spoolQa });
     if (get().qaView) usePipingStore.setState((s) => ({ version: s.version + 1 }));
+    if (!saved) return status('No se pudo guardar el avance QA en este equipo. Probá de nuevo antes de cerrar.');
     status(
       ids.length === 1
         ? `QA ${ids[0]}: ${QA_STAGE_LABEL[stage]}.`
@@ -501,12 +552,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   acceptBaseline: async () => {
-    const { projectId } = get();
-    if (!projectId) return;
+    const projectId = await ensureProject();
     const state = usePipingStore.getState().graph.serialize();
     const now = Date.now();
     set({ baseline: state, baselineAt: now });
-    await updateProject(projectId, { state, baseline: state, baselineAt: now });
+    if (!(await updateProject(projectId, { state, baseline: state, baselineAt: now }))) return;
     status('El modelo actual quedó como nueva base: los próximos cambios se registran desde acá.');
   },
 
@@ -522,6 +572,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     usePipingStore.setState((s) => ({ version: s.version + 1 }));
   }
 }));
+
+registerStorageHooks({
+  onSaveResult: (error) => {
+    if (useProjectStore.getState().saveError !== error) useProjectStore.setState({ saveError: error });
+  },
+  onProjectCreated: (rec, reason) => {
+    useProjectStore.getState().attach(rec);
+    if (reason === 'nuevo') return;
+    // La copia sale de lo que dejó la otra ventana: el modelo que vale acá es el de la pantalla
+    void saveGraphToIndexedDb(usePipingStore.getState().graph.serialize());
+    status(`Este proyecto se cambió en otra ventana: para no pisarlo, lo de esta quedó en "${rec.name}".`);
+  }
+});
 
 // La comparación es del proyecto abierto: al pasar a otro se cierra
 useProjectStore.subscribe((s, prev) => {

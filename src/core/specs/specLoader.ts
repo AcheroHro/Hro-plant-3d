@@ -1,6 +1,6 @@
 import { SpecCatalogData, SpecPreferences, SPEC_CATALOG_FORMAT_VERSION } from './catalogTypes';
 import { ConnectionRule, DEFAULT_CONNECTION_RULES, parseConnectorsConfig } from './connectionRules';
-import { INSTRUMENT_SPECS, SUPPORTS_SPEC } from './builtInSpecs';
+import { BUILT_IN_SPECS, INSTRUMENT_SPECS, SUPPORTS_SPEC } from './builtInSpecs';
 import { readPspx } from './pspxReader';
 import { SpecDatabaseReader } from './SpecDatabaseReader';
 import { loadSpecCache, saveSpecCache } from '../../persistence/indexedDbStorage';
@@ -70,7 +70,7 @@ export async function loadSpecFromFiles(files: File[]): Promise<LoadedSpec> {
     notes.push('Sin el .pspx la app no conoce las prioridades de la spec: elige por compatibilidad de extremos.');
   }
   const connectorsXml = xml ? await xml.text() : undefined;
-  await saveSpecCache({ data, connectorsXml, savedAt: Date.now() });
+  await saveSpecCache({ data, connectorsXml, savedAt: Date.now() }, true);
   return finish(data, connectorsXml, notes);
 }
 
@@ -151,6 +151,17 @@ export async function loadCachedSpec(): Promise<LoadedSpec | null> {
   const entry = await loadSpecCache();
   if (!entry || entry.data.formatVersion !== SPEC_CATALOG_FORMAT_VERSION) return null;
   return finish(entry.data, entry.connectorsXml, []);
+}
+
+/** La spec de un proyecto, por nombre: la que cargó el usuario o la integrada. null si no está en este equipo */
+export async function loadSpecByName(name: string): Promise<LoadedSpec | null> {
+  const own = await loadSpecCache(name);
+  if (own && own.data.formatVersion === SPEC_CATALOG_FORMAT_VERSION) {
+    await saveSpecCache(own, true);
+    return finish(own.data, own.connectorsXml, []);
+  }
+  const builtIn = BUILT_IN_SPECS.find((s) => s.toUpperCase() === name.toUpperCase());
+  return builtIn ? loadBundledSpec(builtIn) : null;
 }
 
 /** Familias fijadas por el usuario en la paleta, por spec */

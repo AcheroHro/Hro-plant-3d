@@ -78,6 +78,7 @@ export const FieldModal: React.FC = () => {
 
   const [tab, setTab] = useState<'CAMBIOS' | 'NOTAS' | 'INFORME'>('CAMBIOS');
   const [text, setText] = useState('');
+  const [noteError, setNoteError] = useState('');
   const [photos, setPhotos] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [confirmBase, setConfirmBase] = useState(false);
@@ -115,10 +116,17 @@ export const FieldModal: React.FC = () => {
   const saveNote = async () => {
     if (!text.trim() && !photos.length) return;
     setSaving(true);
-    await addNote(text, photos);
-    setText('');
-    setPhotos([]);
-    setSaving(false);
+    setNoteError('');
+    try {
+      await addNote(text, photos);
+      setText('');
+      setPhotos([]);
+    } catch (err) {
+      // Lo escrito queda en el formulario para volver a probar
+      setNoteError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const makePdf = async (share: boolean) => {
@@ -331,6 +339,11 @@ export const FieldModal: React.FC = () => {
                     </span>
                   )}
                   <div className="flex-1" />
+                  {noteError && (
+                    <p role="alert" className="w-full text-xs text-red-300">
+                      {noteError}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={saveNote}

@@ -8,6 +8,7 @@ import { supportFrame } from '../graph/supportFrame';
 import {
   PCF_EOL,
   blockTypeForComponent,
+  boreInUnits,
   defaultSkey,
   directionName,
   formatBore,
@@ -261,7 +262,7 @@ export class PcfExporter {
     comp: Component,
     line: PcfSourceLine,
     managed: Record<string, string | undefined>,
-    _boreUnits: 'INCH' | 'MM'
+    boreUnits: 'INCH' | 'MM'
   ): string {
     const indent = line.raw.match(/^\s*/)?.[0] || IND;
     if (line.ref && line.xyz) {
@@ -269,8 +270,10 @@ export class PcfExporter {
       if (!now) return line.raw;
       const [x, y, z] = line.xyz;
       const moved = Math.abs(now.x - x) > SAME_POINT || Math.abs(now.y - y) > SAME_POINT || Math.abs(now.z - z) > SAME_POINT;
-      if (!moved) return line.raw;
-      return `${indent}${line.key} ${point(now)}${line.tail ? ` ${line.tail}` : ''}`;
+      const [bore, ...rest] = (line.tail ?? '').split(/\s+/);
+      const tail = bore ? [boreInUnits(bore, comp.ports.map((p) => p.nominalDiameter), boreUnits), ...rest].join(' ') : '';
+      if (!moved) return tail === (line.tail ?? '') ? line.raw : `${indent}${line.key} ${line.raw.trim().split(/\s+/).slice(1, 4).join(' ')} ${tail}`;
+      return `${indent}${line.key} ${point(now)}${tail ? ` ${tail}` : ''}`;
     }
     if (line.key in managed) {
       const value = managed[line.key];

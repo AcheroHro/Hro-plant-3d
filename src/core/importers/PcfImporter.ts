@@ -243,7 +243,7 @@ export class PcfImporter {
       skipped: Object.keys(skipped).length ? skipped : undefined,
       lineHeaders
     };
-    if (doc.sections.some((sec) => sec.coordUnits !== 'MM')) warnings.push('El PCF usa coordenadas en pulgadas: la app trabaja en mm.');
+    if (doc.sections.some((sec) => sec.coordUnits !== 'MM')) warnings.push('El PCF venía con coordenadas en pulgadas: se pasaron a mm, y así se exporta.');
 
     // Todos los puntos de conexión, para saber qué toca qué (cara de brida, boca del tapón)
     const allPoints = new PointIndex<{ owner: number; type: ComponentType }>(JOIN_TOL * 10);

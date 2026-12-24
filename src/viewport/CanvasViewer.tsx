@@ -2437,7 +2437,10 @@ export const CanvasViewer: React.FC = () => {
           void useProjectStore
             .getState()
             .addNote(`Captura AR${lineNo ? ` (${lineNo})` : ''} — ${dateStr}`, [file])
-            .then(() => usePipingStore.setState({ statusMessage: 'Foto AR guardada como nota de campo.' }));
+            .then(
+              () => usePipingStore.setState({ statusMessage: 'Foto AR guardada como nota de campo.' }),
+              (err: Error) => usePipingStore.setState({ statusMessage: err.message })
+            );
         } else {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');

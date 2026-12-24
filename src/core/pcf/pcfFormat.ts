@@ -118,7 +118,24 @@ export function parsePcf(text: string): PcfDocument {
     }
     cur.lines.push(line);
   }
+  doc.blocks.forEach((b) => doc.sections[b.section].coordUnits === 'INCH' && b.lines.forEach(coordsToMm));
+  for (const s of doc.sections) {
+    if (s.coordUnits === 'INCH') s.header = s.header.map((h) => (/^\s*UNITS-CO-ORDS\b/i.test(h) ? 'UNITS-CO-ORDS MM' : h));
+  }
   return doc;
+}
+
+/** Líneas que llevan un punto: END-POINT, CENTRE-POINT, BRANCH1-POINT, CO-ORDS... */
+const POINT_KEY = /^(CO-ORDS|[A-Z0-9-]*-POINT)$/;
+
+/** Pasa el punto de una línea de pulgadas a mm: la app trabaja y exporta en mm */
+function coordsToMm(line: PcfLine): void {
+  if (!POINT_KEY.test(line.key)) return;
+  const xyz = line.tokens.slice(1, 4).map(parseFloat);
+  if (xyz.length < 3 || !xyz.every(Number.isFinite)) return;
+  xyz.forEach((v, i) => (line.tokens[i + 1] = formatCoord(v * 25.4)));
+  line.value = line.tokens.slice(1).join(' ');
+  line.raw = `${line.raw.match(/^\s*/)![0]}${line.tokens.join(' ')}`;
 }
 
 /** Tipo de pieza de la app para cada bloque PCF; null = no es una pieza (WELD, SUPPORT...) */
@@ -156,6 +173,18 @@ export function blockTypeForComponent(type: ComponentType, eccentric: boolean): 
 export function boreToInch(raw: number, units: 'INCH' | 'MM'): number {
   if (!Number.isFinite(raw) || raw <= 0) return 0;
   return units === 'MM' ? dnToInch(raw) : raw;
+}
+
+/**
+ * El diámetro de un bloque original, en las unidades de la cabecera con la que se va a escribir:
+ * una pieza que pasó a otra línea puede venir de un PCF en mm y salir en uno en pulgadas.
+ * `sizes` son los diámetros de la pieza, en pulgadas: dicen en qué unidad estaba el número.
+ */
+export function boreInUnits(raw: string, sizes: number[], units: 'INCH' | 'MM'): string {
+  const value = parseFloat(raw);
+  const is = (u: 'INCH' | 'MM') => sizes.some((nd) => Math.abs(boreToInch(value, u) - nd) < 0.01);
+  const other = units === 'MM' ? 'INCH' : 'MM';
+  return !Number.isFinite(value) || is(units) || !is(other) ? raw : formatBore(boreToInch(value, other), units);
 }
 
 export function formatBore(ndInch: number, units: 'INCH' | 'MM'): string {

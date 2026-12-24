@@ -24,6 +24,30 @@ import { usePhoneLayout, vibrate } from './useIsPhone';
 
 import { BUILT_IN_SPECS, BUILT_IN_SPEC_GROUPS } from '../core/specs/builtInSpecs';
 
+/** Número de línea: vale al salir del campo o con Enter, no letra por letra (a medio escribir sería otra línea) */
+const LineNumberInput: React.FC<
+  { value: string; onCommit: (tag: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'>
+> = ({ value, onCommit, ...rest }) => {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft.trim() && draft.trim() !== value) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <input
+      type="text"
+      {...rest}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+    />
+  );
+};
+
 export const TopNavigation: React.FC = () => {
   const cameraMode = usePipingStore((s) => s.cameraMode);
   const setCameraMode = usePipingStore((s) => s.setCameraMode);
@@ -340,11 +364,10 @@ export const TopNavigation: React.FC = () => {
               </label>
               <label className="flex flex-col gap-0.5 min-w-0">
                 <span className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Línea</span>
-                <input
-                  type="text"
+                <LineNumberInput
                   aria-label="Número de línea rápido"
                   value={lineNumber}
-                  onChange={(e) => setLineNumber(e.target.value)}
+                  onCommit={setLineNumber}
                   className="h-9 rounded-lg bg-[#1a1f28] border border-[#343b48] px-2 text-xs font-bold text-amber-300 outline-none min-w-0"
                 />
               </label>
@@ -363,10 +386,9 @@ export const TopNavigation: React.FC = () => {
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-slate-400">Número de línea</span>
-                <input
-                  type="text"
+                <LineNumberInput
                   value={lineNumber}
-                  onChange={(e) => setLineNumber(e.target.value)}
+                  onCommit={setLineNumber}
                   className={`${fieldCls} min-w-0 text-amber-300`}
                 />
               </label>
@@ -602,10 +624,9 @@ export const TopNavigation: React.FC = () => {
             <span className="text-[7px] uppercase text-slate-400 font-bold leading-none mb-0.5">
               Línea
             </span>
-            <input
-              type="text"
+            <LineNumberInput
               value={lineNumber}
-              onChange={(e) => setLineNumber(e.target.value)}
+              onCommit={setLineNumber}
               className="w-24 sm:w-28 bg-transparent text-[11px] font-mono font-bold text-amber-300 outline-none leading-tight"
               title="Número de línea, como en Plant 3D"
             />

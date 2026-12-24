@@ -282,7 +282,8 @@ export function computeSpools(graph: PipingGraph): SpoolResult {
     raw.push({
       kind: 'SHOP',
       type: 'OLET',
-      nominalDiameter: olet.parameters.nominalDiameter,
+      // La costura es la del ramal, no la del caño principal
+      nominalDiameter: olet.ports[0]?.nominalDiameter ?? olet.parameters.nominalDiameter,
       position: olet.centerline[0].clone(),
       componentIds: [header.id, oletId],
       spoolIds: [spoolOf.get(oletId)!].filter(Boolean)
