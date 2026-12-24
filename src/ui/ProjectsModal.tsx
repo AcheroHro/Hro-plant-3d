@@ -134,7 +134,7 @@ export const ProjectsModal: React.FC = () => {
                     {p.sourceName && <div className="text-[10px] text-slate-500 truncate">Desde {p.sourceName}</div>}
                   </button>
                 )}
-                <div className="flex flex-wrap gap-1.5 mt-2">
+                <div className="flex gap-1.5 mt-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -144,14 +144,6 @@ export const ProjectsModal: React.FC = () => {
                     className="h-8 px-2.5 rounded bg-[#161920] border border-[#343b48] text-[11px] text-slate-300"
                   >
                     Renombrar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => exportBundle(p.id, true)}
-                    className="h-8 px-2.5 rounded bg-[#0696d7]/20 border border-[#0696d7]/70 text-[11px] font-bold text-[#7dd3fc]"
-                    title="Mandar el proyecto a otro teléfono por WhatsApp, correo o Drive"
-                  >
-                    Compartir
                   </button>
                   <button
                     type="button"

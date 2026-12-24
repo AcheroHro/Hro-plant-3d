@@ -26,7 +26,7 @@ import { SerializedGraphState } from '../types/piping';
 import { IncomingFile } from '../pwa/pwa';
 import { compressPhoto } from '../utils/photos';
 import { componentLabel } from '../core/field/changeLog';
-import { downloadFile, shareTextFile } from '../utils/fileDownloader';
+import { downloadFile } from '../utils/fileDownloader';
 import { PcfImporter } from '../core/importers/PcfImporter';
 import { computeSpools } from '../core/spools/spoolEngine';
 import { PipingGraph } from '../core/graph/PipingGraph';
@@ -82,8 +82,7 @@ interface ProjectState {
   newProject: (name?: string) => Promise<void>;
   renameProject: (id: string, name: string) => Promise<void>;
   removeProject: (id: string) => Promise<void>;
-  /** Copia del proyecto en un archivo: `share` abre el menú Compartir del teléfono; si no se puede, se descarga */
-  exportBundle: (id: string, share?: boolean) => Promise<void>;
+  exportBundle: (id: string) => Promise<void>;
   importFiles: (files: IncomingFile[]) => Promise<void>;
   cancelPendingPcfImport: () => void;
   /** Compara los PCF elegidos con el modelo actual, sin cambiarlo */
@@ -237,21 +236,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     await get().refreshList();
   },
 
-  exportBundle: async (id, share = false) => {
+  exportBundle: async (id) => {
     await flushPendingSave();
     const json = await exportProjectBundle(id);
     if (!json) return;
     const rec = await getProject(id);
     const name = (rec?.name || 'proyecto').replace(/[^a-zA-Z0-9_-]+/g, '_');
-    if (share) {
-      // Chrome solo deja compartir extensiones conocidas: va como .txt y al abrirlo se reconoce por el contenido
-      const result = await shareTextFile(`${name}.achero.txt`, json, rec?.name || 'Proyecto');
-      if (result === 'cancelled') return;
-      if (result === 'shared') {
-        status('Proyecto compartido. En el otro teléfono, con la app instalada: abrí las opciones del archivo, tocá Compartir y elegí Plant 3D.');
-        return;
-      }
-    }
     downloadFile(`${name}.achero`, json, 'application/json');
     status(`Copia del proyecto guardada: ${name}.achero (modelo, equipos, base, notas, fotos y soldaduras). Abrila en otro equipo con "Abrir".`);
   },

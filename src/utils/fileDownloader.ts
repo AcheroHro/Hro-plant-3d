@@ -63,17 +63,3 @@ export async function shareFiles(
     return false;
   }
 }
-
-/** Comparte un archivo de texto y distingue si la persona canceló (no hay que hacer nada) o si el equipo no puede */
-export async function shareTextFile(filename: string, content: string, title: string): Promise<'shared' | 'cancelled' | 'unsupported'> {
-  if (typeof navigator === 'undefined') return 'unsupported';
-  const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-  const files = [new File([content], filename, { type: 'text/plain' })];
-  if (!nav.share || !nav.canShare?.({ files })) return 'unsupported';
-  try {
-    await nav.share({ files, title });
-    return 'shared';
-  } catch (err) {
-    return (err as Error)?.name === 'AbortError' ? 'cancelled' : 'unsupported';
-  }
-}
