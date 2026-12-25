@@ -1,8 +1,11 @@
 import React from 'react';
 import { Modal } from './Modal';
-import { CircleHelp, PlayCircle, ShieldCheck, X } from 'lucide-react';
+import { BookOpen, CircleHelp, PlayCircle, ShieldCheck, X } from 'lucide-react';
 import { useUiConfigStore } from '../store/useUiConfigStore';
 import { usePhoneLayout, vibrate } from './useIsPhone';
+
+/** Se guarda en el equipo junto con la app (pwa/sw.js): abre también sin señal */
+const MANUAL_URL = '/MANUAL_USUARIO_ACHERO_PLANT_3D.pdf';
 
 interface HelpGroup {
   title: string;
@@ -204,6 +207,16 @@ export const HelpSheet: React.FC = () => {
               Revisar el modelo
             </button>
           </div>
+          <a
+            href={MANUAL_URL}
+            target="_blank"
+            rel="noopener"
+            className={`${action} w-full bg-[#252a34] border-[#3a4150] text-slate-100`}
+            onClick={() => vibrate()}
+          >
+            <BookOpen size={18} className="text-[#38bdf8]" />
+            Abrir el manual (PDF)
+          </a>
 
           {groups.map((group) => (
             <div key={group.title}>

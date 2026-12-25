@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 
 /**
  * Genera /sw.js en el build con la lista de archivos a guardar en el teléfono para trabajar sin
- * señal: el JS/CSS del build, el motor SQLite (wasm), las specs integradas, texturas PBR y los íconos.
+ * señal: el JS/CSS del build, el motor SQLite (wasm), las specs integradas, el manual, texturas PBR y los íconos.
  */
 function serviceWorker(): Plugin {
   return {
@@ -16,7 +16,7 @@ function serviceWorker(): Plugin {
       const built = Object.keys(bundle).filter((f) => !f.endsWith('.map'));
       const pubDir = resolve(__dirname, 'public');
       const pub = readdirSync(pubDir).filter(
-        (f) => !f.includes('-debug') && /\.(wasm|pspc|pspx|json|png|svg|ico)$/.test(f)
+        (f) => !f.includes('-debug') && /\.(wasm|pspc|pspx|pdf|json|png|svg|ico)$/.test(f)
       );
       const texDir = resolve(pubDir, 'textures');
       const textures = existsSync(texDir)
@@ -24,10 +24,10 @@ function serviceWorker(): Plugin {
             .filter((f) => /\.(jpg|jpeg|png|webp)$/.test(f))
             .map((f) => `/textures/${f}`)
         : [];
-      const urls = ['/', '/index.html', ...pub.filter((f) => !/\.(pspc|pspx)$/.test(f)).map((f) => `/${f}`), ...textures, ...built.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
-      // Las specs pesan mucho y casi no cambian: van aparte, con su hash, para no bajarlas en cada versión
-      const isSpec = (f: string) => /\.(pspc|pspx)$/.test(f);
-      const specs = pub.filter(isSpec).map((f) => `/${f}?v=${createHash('sha256').update(readFileSync(resolve(pubDir, f))).digest('hex').slice(0, 12)}`);
+      // Las specs y el manual pesan mucho y casi no cambian: van aparte, con su hash, para no bajarlos en cada versión
+      const isHeavy = (f: string) => /\.(pspc|pspx|pdf)$/.test(f);
+      const urls = ['/', '/index.html', ...pub.filter((f) => !isHeavy(f)).map((f) => `/${f}`), ...textures, ...built.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
+      const specs = pub.filter(isHeavy).map((f) => `/${f}?v=${createHash('sha256').update(readFileSync(resolve(pubDir, f))).digest('hex').slice(0, 12)}`);
       const version = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
       const source = readFileSync(resolve(__dirname, 'pwa/sw.js'), 'utf8')
         .replace('__VERSION__', version)
