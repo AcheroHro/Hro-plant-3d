@@ -10,13 +10,13 @@ import {
 } from '../core/drawings/orthoSheet';
 import type { ClipBox } from '../core/drawings/orthoSolids';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
-import { sheetsToDxf } from '../core/drawings/dxfWriter';
+import { sheetsToDxfBytes } from '../core/drawings/dxfWriter';
 import { PaperSize, Sheet } from '../core/drawings/sheet';
 import { useEquipmentStore } from '../store/useEquipmentStore';
 import { useStructureStore } from '../store/useStructureStore';
 import { useOrthoViewsStore, SavedOrthoView } from '../store/useOrthoViewsStore';
 import { isolatedIds, usePipingStore } from '../store/usePipingStore';
-import { downloadBytes, downloadFile, shareBytes } from '../utils/fileDownloader';
+import { downloadBytes, shareBytes } from '../utils/fileDownloader';
 import { vibrate } from './useIsPhone';
 import type { Saved } from './DrawingsSection';
 import { SheetPreview } from './SheetPreview';
@@ -273,8 +273,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     usePipingStore.setState({ statusMessage: `Plano 2D PDF exportado: ${pdfFileName} (${sheets.length} lámina${sheets.length === 1 ? '' : 's'}).` });
   };
   const downloadDxf = () => {
-    const dxf = sheetsToDxf(sheets);
-    downloadFile(dxfFileName, dxf, 'application/dxf');
+    downloadBytes(dxfFileName, sheetsToDxfBytes(sheets), 'application/dxf');
     usePipingStore.setState({
       statusMessage: `Plano 2D AutoCAD DXF exportado: ${dxfFileName} (${sheets.length} lámina${sheets.length === 1 ? '' : 's'}, líneas ocultas recortadas).`
     });

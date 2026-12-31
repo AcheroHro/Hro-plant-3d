@@ -67,6 +67,8 @@ export interface PlaceOptions {
   leaderFrom?: number;
   /** Otros puntos de la pieza desde donde también se la puede señalar */
   anchors?: Pt[];
+  /** Probar `anchors` solo si desde el punto principal la guía o el texto tapan otro texto */
+  anchorsLast?: boolean;
   /** Ángulos preferidos primero (grados) */
   prefer?: number[];
 }
@@ -75,8 +77,12 @@ export interface PlaceOptions {
 export class SheetBuilder {
   prims: Prim[] = [];
   boxes: Obb[] = [];
+  /** Lugares donde no va texto, pero que una guía puede cruzar */
+  private noText: Obb[] = [];
   /** Rótulos que no entraron sin tapar otra cosa: la hoja lo avisa en sus notas */
   omitted = 0;
+  /** Por vista, centros de codos, tes, válvulas, soportes y equipos cuya cota no entró: también se avisa */
+  omittedDims = new Map<string, number>();
   private cells = new Map<number, Obstacle[]>();
   private query = 0;
   constructor(public width: number, public height: number, public area: DrawArea) {}
@@ -85,9 +91,10 @@ export class SheetBuilder {
     if (TEXT_OVER[layer] !== undefined) this.index({ a, b, layer, seen: 0 });
   }
 
-  line(a: Pt, b: Pt, w: number, layer: Layer, dash = false) {
+  /** `weight`: capa que da cuánto molesta un texto encima, si no es la misma (una línea de referencia tapa menos que una cota) */
+  line(a: Pt, b: Pt, w: number, layer: Layer, dash = false, weight: Layer = layer) {
     this.prims.push({ k: 'line', a, b, w, layer, dash });
-    this.block(a, b, layer);
+    this.block(a, b, weight);
   }
   poly(pts: Pt[], closed: boolean, w: number, layer: Layer, fill = false) {
     this.prims.push({ k: 'poly', pts, closed, w, layer, fill });
@@ -125,6 +132,10 @@ export class SheetBuilder {
   }
   reserve(box: Obb) {
     this.boxes.push(box);
+  }
+
+  keepTextOff(box: Obb) {
+    this.noText.push(box);
   }
 
   private index(o: Obstacle) {
@@ -173,6 +184,8 @@ export class SheetBuilder {
       if (obbOverlap(other, box)) cost += TEXT_ON_TEXT;
       if (cost >= limit) return cost;
     }
+    if (this.noText.some((other) => obbOverlap(other, box))) cost += TEXT_ON_TEXT;
+    if (cost >= limit) return cost;
     const r = Math.hypot(box.hw, box.hh);
     this.near(box.c[0] - r, box.c[1] - r, box.c[0] + r, box.c[1] + r, (o) => {
       if (segmentHitsObb(o.a, o.b, box)) cost += TEXT_OVER[o.layer]!;
@@ -217,8 +230,11 @@ export class SheetBuilder {
     const edgeOf = (c: Pt, p: Pt): Pt => [Math.max(c[0] - hw, Math.min(c[0] + hw, p[0])), Math.max(c[1] - hh, Math.min(c[1] + hh, p[1]))];
     type Spot = Placed & { cost: number };
     let best: Spot | undefined;
-    const tries = gaps.flatMap((gap) => [at, ...(opts.anchors ?? [])].map((p, k) => ({ gap, p, base: gap * 1.2 + k * 1.5 })));
-    for (const { gap, p, base } of tries) {
+    const points = [at, ...(opts.anchors ?? [])];
+    const tries = gaps.flatMap((gap) => points.map((p, k) => ({ gap, p, k, base: gap * 1.2 + k * 1.5 })));
+    if (opts.anchorsLast) tries.sort((x, y) => Number(x.k > 0) - Number(y.k > 0));
+    for (const { gap, p, k, base } of tries) {
+      if (opts.anchorsLast && k > 0 && best && best.cost < LINE_ON_TEXT) break;
       if (best && best.cost <= gap * 1.2) break;
       for (const [i, deg] of angles.entries()) {
         const u: Pt = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];

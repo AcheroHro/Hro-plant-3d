@@ -1,4 +1,4 @@
-import { pdfSafeText } from './pdfWriter';
+import { pdfSafeText, winAnsiCode } from './pdfWriter';
 import { Layer, Pt, Sheet } from './sheet';
 
 export interface DxfWriterOptions {
@@ -200,6 +200,8 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
     '2', 'HEADER',
     '9', '$ACADVER',
     '1', 'AC1009',
+    '9', '$DWGCODEPAGE',
+    '3', 'ANSI_1252',
     '9', '$INSUNITS',
     '70', '4',
     '0', 'ENDSEC'
@@ -376,4 +378,12 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
 
   out.push('0', 'ENDSEC', '0', 'EOF');
   return out.join('\n') + '\n';
+}
+
+/**
+ * El DXF como bytes para guardar. R12 no lleva Unicode: cada letra ocupa un byte de la página de códigos
+ * declarada en la cabecera (ANSI_1252). Guardado como UTF-8, AutoCAD muestra «Â·» en vez de «·».
+ */
+export function sheetsToDxfBytes(sheets: Sheet[], options: DxfWriterOptions = {}): Uint8Array {
+  return Uint8Array.from(Array.from(sheetsToDxf(sheets, options)), winAnsiCode);
 }

@@ -5,12 +5,12 @@ import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCata
 import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
 import type { ComponentType, SupportKind, SupportMark } from '../../types/piping';
 import { drawDimLine } from './isoDimensions';
-import { lineTags } from './orthoLabels';
+import { lineKey, lineTags } from './orthoLabels';
 import { dimPoints } from './dimPoints';
 import { buildBom, fmtNd, titleRows, VALVE_TITLE, valveRows } from './isoTables';
 import { drawSpec, sheetList, specHeight, TABLE_GAP, tablePages, TableSpec } from './isoTableSheet';
 import { Body, ClipBox, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
-import { Obb, add, obb, obbOverlap } from './paperGeometry';
+import { Obb, add, obb, obbOverlap, segmentHitsObb } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
 
@@ -497,14 +497,16 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
     return (u: number, w: number): Pt => [x + (u - col.lo) * k, y + (w - row.lo) * k];
   };
 
-  // Cada línea se rotula una sola vez por hoja: en la vista donde se la ve más larga
-  const owner = new Map<string, { view: OrthoView; len: number }>();
+  // Cada línea se rotula una sola vez por hoja: en la vista donde se la ve más larga y sin otra línea que la tape
+  const owner = new Map<string, { view: OrthoView; len: number; hidden: boolean }>();
   for (const v of views) {
     const at = mapOf(v);
     const { u, v: w } = PROJ[v.view];
-    for (const t of lineTags(graph, v.bodies, (p) => at(u(p), w(p)), { showBop: o.showBop })) {
+    const P = (p: THREE.Vector3) => at(u(p), w(p));
+    for (const t of lineTags(graph, v.bodies, P, { showBop: o.showBop, covered: coverTest(graph, v, P) })) {
       const cur = owner.get(t.key);
-      if (!cur || t.len > cur.len + 0.5) owner.set(t.key, { view: v.view, len: t.len });
+      const better = cur && (t.hidden === cur.hidden ? t.len > cur.len + 0.5 : cur.hidden);
+      if (!cur || better) owner.set(t.key, { view: v.view, len: t.len, hidden: t.hidden });
     }
   }
 
@@ -682,12 +684,12 @@ function viewportRectFor(view: View, at: Map2, bounds: DrawArea): ViewportRect {
 const titleHeight = (size: PaperSize) => (size === 'A4' ? 46 : 54);
 const revHeight = (size: PaperSize) => (size === 'A4' ? 13 : 14);
 const noteLine = (size: PaperSize) => (size === 'A4' ? 2.6 : 2.9);
-const maxNotes = (size: PaperSize) => (size === 'A4' ? 4 : 6);
+const maxNotes = (size: PaperSize) => (size === 'A4' ? 5 : 7);
 const keyHeight = (size: PaperSize) => (size === 'A4' ? 26 : 36);
 /** Alto de la franja de abajo en las láminas sin columna de tablas */
 const stripHeight = (size: PaperSize) => (size === 'A4' ? 22 : 27);
 
-function generalNotes(views: View[], o: OrthoOptions, omitted: number): string[] {
+function generalNotes(views: View[], o: OrthoOptions, omitted: number, omittedDims: ReadonlyMap<string, number>): string[] {
   const cutNotes = views
     .filter((v) => o.cuts?.[v.view] !== undefined)
     .map((v) => {
@@ -702,6 +704,7 @@ function generalNotes(views: View[], o: OrthoOptions, omitted: number): string[]
     });
   return [
     ...(omitted ? [`${omitted} rótulos de línea omitidos: no entran a esta escala. Recortá la zona.`] : []),
+    ...(omittedDims.size ? [`Centros de pieza sin cota por falta de lugar: ${[...omittedDims].map(([view, n]) => `vista ${view} (${n})`).join(', ')}. Ampliá con un detalle.`] : []),
     ...cutNotes,
     ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
     ...(cutNotes.length || o.box ? ['Equipos y accesorios no se cortan: se dibujan enteros.'] : []),
@@ -718,11 +721,11 @@ function generalNotes(views: View[], o: OrthoOptions, omitted: number): string[]
 /** Borde de arriba de las notas: hasta ahí llegan las tablas de la columna */
 const notesTop = (size: PaperSize, notes: number) => MARGIN + titleHeight(size) + revHeight(size) + 2.2 + notes * noteLine(size) + 4;
 
-/** ¿Entran todas las tablas, completas, en la columna? Reserva el renglón de los rótulos omitidos, que recién se sabe al dibujar */
+/** ¿Entran todas las tablas, completas, en la columna? Reserva los renglones de rótulos y cotas omitidos, que recién se saben al dibujar */
 function sideFits(tables: TableSpec[], views: View[], o: OrthoOptions, key: boolean): boolean {
   const size = o.paper ?? 'A3';
   const used = tables.reduce((n, t) => n + specHeight(t) + TABLE_GAP, 0) + (key ? keyHeight(size) + 2.4 : 0);
-  return PAPER[size].height - MARGIN - used >= notesTop(size, generalNotes(views, o, 1).length);
+  return PAPER[size].height - MARGIN - used >= notesTop(size, generalNotes(views, o, 1, new Map([['1', 1]])).length);
 }
 
 /** Tablas de lo que se ve en esas vistas, para una columna de ese ancho */
@@ -826,7 +829,7 @@ function orthoTables(graph: PipingGraph, views: View[], o: OrthoOptions, width: 
 
 /** Tablas, notas, revisiones y cajetín: en la columna derecha, o en la franja de abajo si las tablas no van al lado */
 function drawTechnical(b: SheetBuilder, graph: PipingGraph, views: View[], o: OrthoOptions, place: TablePlace, title: string, scale: string) {
-  const notes = generalNotes(views, o, b.omitted);
+  const notes = generalNotes(views, o, b.omitted, b.omittedDims);
   if (!place.side) {
     drawStrip(b, graph, o, { where: place.where, notes, key: place.key, title, scale });
     return;
@@ -1185,7 +1188,7 @@ function drawView(
   if (view.view !== 'PLANTA') drawGroundLine(b, view, at, vp);
 
   // 2) Las cotas van antes que los sólidos para que las piezas tapen líneas de extensión traseras
-  drawViewDimensions(b, graph, view, at, o);
+  drawViewDimensions(b, graph, view, at, o, meta.badge);
 
   // 3) Sólidos ordenados de atrás hacia adelante
   const order = view.bodies
@@ -1573,8 +1576,13 @@ function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[])
   return out;
 }
 
+/** Separación mínima entre dos cotas de una cadena (mm de papel): lo que ocupa su número */
+const DIM_GAP = 5.5;
+/** Hasta acá la pieza se tiene que poder ubicar: si su cota no entra, la hoja lo avisa */
+const DIM_MUST = 5;
+
 /** Deja los puntos que entran con `gap` de separación, los importantes primero; las puntas siempre */
-function thin(points: { t: number; q: number; rank: number }[], gap: number): { t: number; q: number }[] {
+function thin(points: { t: number; q: number; rank: number }[], gap: number): { t: number; q: number; rank: number }[] {
   const uniq = new Map<number, { t: number; q: number; rank: number }>();
   for (const x of points) {
     const key = Math.round(x.t);
@@ -1594,7 +1602,7 @@ function thin(points: { t: number; q: number; rank: number }[], gap: number): { 
   return kept.sort((a, b) => a.t - b.t);
 }
 
-function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: OrthoOptions) {
+function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: OrthoOptions, badge: string) {
   const { u, v } = PROJ[view.view];
   const keys = keyPoints(graph, view, o.equipment ?? []);
   if (!keys.length) return;
@@ -1602,22 +1610,43 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
   const mm = 1 / Math.hypot(...diff(at(0, 0), at(1, 0)));
   const [x0, y0] = at(ext.u0, ext.v0);
   const [x1] = at(ext.u1, ext.v1);
-  const gap = 8.5 * mm;
+  const gap = Math.max(DIM_GAP, textWidth(String(Math.round(DIM_GAP * mm)), 2) + 1) * mm;
+  type DimPoint = { t: number; q: number; rank: number };
+  /** Piezas que se tienen que poder ubicar y no están en ninguna de esas cadenas (a menos de 2 mm es el mismo centro) */
+  const missingFrom = (points: DimPoint[], shown: { t: number }[]): DimPoint[] => {
+    const left = points.filter((x) => x.rank <= DIM_MUST && shown.every((k) => Math.abs(k.t - x.t) > 2)).sort((p, q) => p.rank - q.rank);
+    return left.filter((x, i) => left.slice(0, i).every((k) => Math.abs(k.t - x.t) > 2));
+  };
+  // Lo que no entra en la primera cadena va a una segunda, de punta a punta como la otra. Lo que tampoco
+  // entra ahí se cuenta para avisarlo: una cota no se omite callada
+  const chains = (points: DimPoint[]): DimPoint[][] => {
+    const first = thin(points, gap);
+    const rest = missingFrom(points, first);
+    if (!rest.length) return [first];
+    const second = thin([{ ...first[0], rank: 0 }, ...rest, { ...first[first.length - 1], rank: 0 }], gap);
+    const n = missingFrom(rest, second).length;
+    if (n) b.omittedDims.set(badge, (b.omittedDims.get(badge) ?? 0) + n);
+    return second.length > 2 ? [first, second] : [first];
+  };
 
-  const chain = (list: { t: number; q: number }[], horizontal: boolean) => {
+  const chain = ([list, second]: DimPoint[][], horizontal: boolean) => {
     if (list.length < 2) return;
     const base = horizontal ? y0 : x0;
-    const line1 = base - 6;
-    const line2 = base - 12;
+    const line1 = base - (second ? 5 : 6);
+    const lineB = base - 9.4;
+    const line2 = base - (second ? 13.8 : 12);
     const pt = (t: number, across: number): Pt => (horizontal ? [at(t, 0)[0], across] : [across, at(0, t)[1]]);
     const total = list.length > 2;
     list.forEach((x, i) => {
       const from = horizontal ? at(0, x.q)[1] : at(x.q, 0)[0];
       const far = total && (i === 0 || i === list.length - 1) ? line2 : line1;
-      b.line(pt(x.t, from), pt(x.t, far - 1), 0.1, 'DIM');
+      b.line(pt(x.t, from), pt(x.t, far - 1), 0.1, 'DIM', false, 'TEXT');
     });
     const put = (a: number, z: number, across: number, bold: boolean) => {
       drawDimLine(b, pt(a, across), pt(z, across), horizontal ? [0, 1] : [1, 0], bold ? 0.2 : 0.16);
+      // Ningún rótulo va encima de la línea de cota
+      const half = Math.abs(z - a) / mm / 2;
+      b.keepTextOff(horizontal ? obb(pt((a + z) / 2, across), half, 0.3) : obb(pt((a + z) / 2, across), 0.3, half));
       const label = String(Math.round(Math.abs(z - a)));
       const tiny = Math.abs(z - a) / mm < 3.2 ? 1.4 : 0;
       const mid = pt((a + z) / 2, across);
@@ -1629,26 +1658,35 @@ function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at:
       b.reserve(horizontal ? obb([c[0], c[1] + 0.8 + size * 0.36], hw, size / 2) : obb([c[0] - 0.8 - size * 0.36, c[1]], size / 2, hw));
     };
     for (let i = 0; i + 1 < list.length; i++) put(list[i].t, list[i + 1].t, line1, false);
+    for (const x of second?.slice(1, -1) ?? []) {
+      // La línea de referencia se corta donde van los números de la primera cadena
+      b.line(pt(x.t, horizontal ? at(0, x.q)[1] : at(x.q, 0)[0]), pt(x.t, line1 + 3), 0.1, 'DIM', false, 'TEXT');
+      b.line(pt(x.t, line1), pt(x.t, lineB - 1), 0.1, 'DIM', false, 'TEXT');
+    }
+    for (let i = 0; second && i + 1 < second.length; i++) put(second[i].t, second[i + 1].t, lineB, false);
     if (total) put(list[0].t, list[list.length - 1].t, line2, true);
   };
 
-  const hor = thin(keys.map((x) => ({ t: u(x.p), q: v(x.p), rank: x.rank })), gap);
-  chain(hor, true);
+  const horizontal = keys.map((x) => ({ t: u(x.p), q: v(x.p), rank: x.rank }));
+  const horChains = chains(horizontal);
+  const hor = horChains[0];
+  chain(horChains, true);
   if (hor.length) {
     const first = hor[0].t;
     const text = view.view === 'PERFIL' ? `N ${Math.round(-first)}` : `E ${Math.round(first)}`;
-    const p: Pt = [at(first, 0)[0] + 0.8, y0 - 16.2];
+    const p: Pt = [at(first, 0)[0] + 0.8, y0 - (horChains.length > 1 ? 16.6 : 16.2)];
     b.text(p, text, 1.8, 'TEXT');
     b.reserve(obb([p[0] + textWidth(text, 1.8) / 2, p[1] + 0.6], textWidth(text, 1.8) / 2 + 0.3, 1.1));
   }
 
   const vertical = keys.map((x) => ({ t: v(x.p), q: u(x.p), rank: x.rank }));
-  const ver = thin(vertical, gap);
-  chain(ver, false);
+  const verChains = chains(vertical);
+  const ver = verChains[0];
+  chain(verChains, false);
 
   if (view.view === 'PLANTA') {
     if (ver.length) {
-      const p: Pt = [x0 - 14.5, at(0, ver[0].t)[1] + 0.8];
+      const p: Pt = [x0 - (verChains.length > 1 ? 15.6 : 14.5), at(0, ver[0].t)[1] + 0.8];
       const text = `N ${Math.round(ver[0].t)}`;
       b.text(p, text, 1.8, 'TEXT', { angle: 90 });
       b.reserve(textObb(p, text, 1.8, { angle: 90 }));
@@ -1721,6 +1759,24 @@ function drawCutMarks(b: SheetBuilder, view: View, all: View[], at: Map2, o: Ort
   }
 }
 
+/** A menos de esto de otro caño (mm de papel), un rótulo sin guía se lee como si fuera de ese caño */
+const LABEL_CLEAR = 6;
+
+/** Si en esta vista un punto de una línea queda tapado por una pieza de otra que está más adelante */
+function coverTest(graph: PipingGraph, view: View, P: (p: THREE.Vector3) => Pt): (point: THREE.Vector3, key: string) => boolean {
+  const { near } = PROJ[view.view];
+  const solids = view.bodies.flatMap((x) => {
+    const c = graph.components.get(x.id);
+    const key = c ? lineKey(graph, c) : '';
+    return x.solids.map((s) => ({ key, front: Math.max(...s.map(near)), hull: convexHull(s.map(P)) }));
+  });
+  return (point, key) => {
+    const p = P(point);
+    const d = near(point);
+    return solids.some((s) => s.key !== key && s.front > d + 1 && insideHull(p, s.hull));
+  };
+}
+
 /** Número de cada línea sobre su tramo más largo y tag de cada equipo / estructura */
 function drawViewLabels(
   b: SheetBuilder,
@@ -1730,18 +1786,20 @@ function drawViewLabels(
   o: OrthoOptions,
   tagged: (text: string) => boolean
 ) {
-  const label = (p: Pt, text: string, size: number, optional = false) => {
+  /** `others`: caños de otras líneas; si alguno queda cerca del rótulo, la guía dice a cuál señala */
+  const label = (p: Pt, text: string, size: number, optional = false, others: [Pt, Pt][] = [], anchors: Pt[] = []) => {
     const hw = textWidth(text, size, true) / 2 + 0.6;
-    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5 };
+    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5, anchors, anchorsLast: true };
     const spot = optional ? b.placeIfFits(p, hw, size / 2 + 0.4, opts) : b.place(p, hw, size / 2 + 0.4, opts);
     if (!spot) {
       b.omitted++;
       return;
     }
-    const { c, edge, leader } = spot;
-    if (leader) {
-      b.line(edge, p, 0.14, 'TEXT');
-      b.circle(p, 0.4, 0.1, 'TEXT', true);
+    const { c, edge, from } = spot;
+    const around = obb(c, hw + LABEL_CLEAR, size / 2 + LABEL_CLEAR);
+    if (spot.leader || others.some(([a, z]) => segmentHitsObb(a, z, around))) {
+      b.line(edge, from, 0.14, 'TEXT');
+      b.circle(from, 0.4, 0.1, 'TEXT', true);
     }
     b.text([c[0], c[1] - size * 0.36], text, size, 'TEXT', { align: 'c', bold: true });
   };
@@ -1784,8 +1842,13 @@ function drawViewLabels(
     if (!hidden) label(c, st.tag, 2.0);
   }
 
-  for (const { key, text, at } of lineTags(graph, view.bodies, P, { showBop: o.showBop })) {
-    if (tagged(key)) label(at, text, 2.2, true);
+  const pipes = view.bodies.flatMap((x) => {
+    const c = x.axis && graph.components.get(x.id);
+    return c ? [{ key: lineKey(graph, c), seg: [P(x.axis!.a), P(x.axis!.b)] as [Pt, Pt] }] : [];
+  });
+  const covered = coverTest(graph, view, P);
+  for (const { key, text, at, anchors, hidden } of lineTags(graph, view.bodies, P, { showBop: o.showBop, covered })) {
+    if (tagged(key)) label(at, hidden ? `${text} (detrás)` : text, 2.2, true, pipes.filter((x) => x.key !== key).map((x) => x.seg), anchors);
   }
 
   // Marca de cada soporte; si en esta vista no hay lugar, sus coordenadas están en la tabla
