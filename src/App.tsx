@@ -68,7 +68,7 @@ export default function App() {
       const spool = takeSpoolFromUrl();
       if (spool) void useProjectStore.getState().openSpool(spool);
       // PCF abiertos con la app o compartidos desde WhatsApp / Drive: un proyecto por archivo
-      listenIncomingFiles((files) => void useProjectStore.getState().importFiles(files));
+      listenIncomingFiles((files) => void useProjectStore.getState().openFiles(files));
     });
     return () => {
       alive = false;

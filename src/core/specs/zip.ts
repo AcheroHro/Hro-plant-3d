@@ -11,7 +11,8 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(buf);
 }
 
-export async function readZip(buffer: ArrayBuffer | Uint8Array): Promise<Map<string, Uint8Array>> {
+/** `strict`: un archivo de adentro que no se puede leer es un error, en vez de saltearse */
+export async function readZip(buffer: ArrayBuffer | Uint8Array, strict = false): Promise<Map<string, Uint8Array>> {
   const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const files = new Map<string, Uint8Array>();
@@ -29,9 +30,15 @@ export async function readZip(buffer: ArrayBuffer | Uint8Array): Promise<Map<str
   const entries = dv.getUint16(eocd + 10, true);
   let ptr = dv.getUint32(eocd + 16, true);
   const decoder = new TextDecoder('utf-8');
+  const bad = () => {
+    if (strict) throw new Error('El ZIP está dañado o incompleto.');
+  };
 
   for (let n = 0; n < entries; n++) {
-    if (dv.getUint32(ptr, true) !== 0x02014b50) break;
+    if (dv.getUint32(ptr, true) !== 0x02014b50) {
+      bad();
+      break;
+    }
     const method = dv.getUint16(ptr + 10, true);
     const compSize = dv.getUint32(ptr + 20, true);
     const nameLen = dv.getUint16(ptr + 28, true);
@@ -42,13 +49,18 @@ export async function readZip(buffer: ArrayBuffer | Uint8Array): Promise<Map<str
     ptr += 46 + nameLen + extraLen + commentLen;
 
     if (name.endsWith('/')) continue;
-    if (dv.getUint32(localOffset, true) !== 0x04034b50) continue;
+    if (dv.getUint32(localOffset, true) !== 0x04034b50) {
+      bad();
+      continue;
+    }
     const lNameLen = dv.getUint16(localOffset + 26, true);
     const lExtraLen = dv.getUint16(localOffset + 28, true);
     const start = localOffset + 30 + lNameLen + lExtraLen;
     const data = u8.subarray(start, start + compSize);
+    if (data.length !== compSize) bad();
     if (method === 0) files.set(name, data.slice());
     else if (method === 8) files.set(name, await inflateRaw(data));
+    else bad();
   }
   return files;
 }

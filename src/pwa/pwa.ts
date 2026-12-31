@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { RawFile } from '../utils/incomingFiles';
 
 /**
  * Instalación, funcionamiento sin conexión y actualización de la app (service worker), y
@@ -105,18 +106,14 @@ export function setupPwa(): void {
 }
 
 /** Archivos abiertos con la app ("Abrir con" en la PC) o compartidos desde otra app del teléfono */
-export function listenIncomingFiles(onFiles: (files: IncomingFile[]) => void): void {
+export function listenIncomingFiles(onFiles: (files: RawFile[]) => void): void {
   if (typeof window === 'undefined') return;
 
   type LaunchParams = { files?: { getFile: () => Promise<File> }[] };
   const lq = (window as Window & { launchQueue?: { setConsumer: (cb: (p: LaunchParams) => void) => void } }).launchQueue;
   lq?.setConsumer(async (params) => {
     if (!params.files?.length) return;
-    const files = await Promise.all(params.files.map(async (h) => {
-      const f = await h.getFile();
-      return { name: f.name, text: await f.text() };
-    }));
-    onFiles(files);
+    onFiles(await Promise.all(params.files.map((h) => h.getFile())));
   });
 
   const url = new URL(window.location.href);
@@ -126,12 +123,13 @@ export function listenIncomingFiles(onFiles: (files: IncomingFile[]) => void): v
   (async () => {
     const cache = await caches.open('achero-shared');
     const keys = await cache.keys();
-    const files: IncomingFile[] = [];
+    const files: RawFile[] = [];
     for (const req of keys) {
       const res = await cache.match(req);
       if (res) {
         const name = decodeURIComponent(res.headers.get('X-File-Name') || 'compartido.pcf');
-        files.push({ name, text: await res.text() });
+        const data = await res.arrayBuffer();
+        files.push({ name, arrayBuffer: async () => data });
       }
       await cache.delete(req);
     }
