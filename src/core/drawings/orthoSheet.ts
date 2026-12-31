@@ -975,12 +975,14 @@ function drawRevisionTable(b: SheetBuilder, x: number, yBottom: number, w: numbe
 
 /** Datos del cajetín */
 function titleData(graph: PipingGraph, o: OrthoOptions) {
-  const comps = Array.from(graph.components.values());
+  // Solo lo que está en el plano: con líneas apagadas, el resto no va en el cajetín
+  const comps = Array.from(graph.components.values()).filter((c) => !o.ids || o.ids.has(c.id));
   const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
   return {
     specs: Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec,
     line: lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber || '—',
-    insul: o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación',
+    // Sin el dato no se afirma nada
+    insul: o.insulationMm === undefined ? '—' : o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación',
     dwgNo: o.drawingNumber?.trim() || `ORT-${o.docKind === 'plan' ? 'PL' : o.docKind === 'section' ? 'SC' : o.docKind === 'detail' ? 'DT' : 'GA'}-001`,
     drawnBy: o.drawnBy || 'Achero Plant 3D',
     date: o.date || new Date().toLocaleDateString('es-AR')
