@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, LayoutGrid, Ruler, Scissors, Search, Trash2 } from 'lucide-react';
 import {
   buildOrthoSheets,
@@ -12,6 +12,8 @@ import type { ClipBox } from '../core/drawings/orthoSolids';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
 import { sheetsToDxfBytes } from '../core/drawings/dxfWriter';
 import { PaperSize, Sheet } from '../core/drawings/sheet';
+import { MOCKUP_CLASSES, MOCKUP_SIDES, mockupItems, sidesWithPiping } from '../core/drawings/mockup';
+import { useMockupStore } from '../store/useMockupStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
 import { useStructureStore } from '../store/useStructureStore';
 import { useOrthoViewsStore, SavedOrthoView } from '../store/useOrthoViewsStore';
@@ -86,6 +88,13 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   const activePresetId = useOrthoViewsStore((s) => s.activePresetId);
   const dims = useOrthoViewsStore((s) => s.dims);
   const setDims = useOrthoViewsStore((s) => s.setDims);
+
+  const mockup = useMockupStore((s) => s.mockup);
+  const mockupFile = useMockupStore((s) => s.record);
+  const mockupInput = useRef<HTMLInputElement>(null);
+  const [mockupNote, setMockupNote] = useState('');
+  const mockupOff = mockupFile?.off;
+  const reference = useMemo(() => (mockup && mockupOff ? mockupItems(mockup, mockupOff) : undefined), [mockup, mockupOff]);
 
   const [open, setOpen] = useState(embedded);
   const [docKind, setDocKind] = useState<OrthoDocKind>('ga');
@@ -205,6 +214,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
             ids,
             equipment,
             structures,
+            reference,
             views,
             separate: docKind === 'detail' ? false : separate,
             box: useBox ? sectionBox : null,
@@ -236,6 +246,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       ids,
       equipment,
       structures,
+      reference,
       views,
       separate,
       useBox,
@@ -362,6 +373,26 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       usePipingStore.getState().setSectionBox(preset.box, preset.name);
     } else {
       setUseBox(false);
+    }
+  };
+
+  const loadMockup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const loaded = useMockupStore.getState().setFile(file.name, text, (m) => {
+        const near = sidesWithPiping(m, graph);
+        return near.length ? MOCKUP_SIDES.map((s) => s.id).filter((s) => !near.includes(s)) : [];
+      });
+      setMockupNote(
+        sidesWithPiping(loaded, graph).length
+          ? ''
+          : 'La cañería de este proyecto no está en coordenadas de planta, así que los equipos van a salir lejos. Usá los PCF que baja la maqueta con la opción “De planta”.'
+      );
+    } catch (err) {
+      setMockupNote(err instanceof Error ? err.message : 'No se pudo leer el archivo.');
     }
   };
 
@@ -753,6 +784,67 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
           <button type="button" onClick={() => setUseBox((x) => !x)} className={chip(useBox)}>
             Recortar Cubo Ortho
           </button>
+        )}
+      </div>
+
+      {/* Equipos y estructura de la maqueta 3D */}
+      <div className="rounded-lg border border-[#343b48] bg-[#1c2028] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold uppercase text-slate-400">Equipos de la maqueta</span>
+          {mockup && <span className="text-[10px] font-mono text-slate-400 truncate">{mockupFile?.name}</span>}
+        </div>
+        <input ref={mockupInput} type="file" accept=".json,application/json" onChange={loadMockup} className="hidden" />
+        {mockup ? (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {[...MOCKUP_CLASSES, ...MOCKUP_SIDES].map(({ id, label }) => {
+                const on = !mockupOff?.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      vibrate(6);
+                      useMockupStore.getState().toggle(id);
+                    }}
+                    className={chip(on)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => mockupInput.current?.click()} className={chip(false)}>
+                Actualizar archivo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMockupNote('');
+                  useMockupStore.getState().remove();
+                }}
+                className={chip(false)}
+              >
+                Quitar
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-[11px] text-slate-300 leading-snug">
+              Tanques, bombas y estructura, para que salgan en el plano junto con la cañería. En la maqueta: Material → PCF → Descargar equipos.
+            </p>
+            <button type="button" onClick={() => mockupInput.current?.click()} className={chip(false)}>
+              Cargar archivo de equipos
+            </button>
+          </>
+        )}
+        {mockupNote && (
+          <p role="alert" className="text-[11px] text-amber-300 leading-snug">
+            {mockupNote}
+          </p>
         )}
       </div>
 

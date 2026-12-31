@@ -26,6 +26,7 @@ import { useUiConfigStore } from '../store/useUiConfigStore';
 import { useReferenceStore } from '../store/useReferenceStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
 import { useStructureStore } from '../store/useStructureStore';
+import { useMockupStore } from '../store/useMockupStore';
 import { useOrthoViewsStore } from '../store/useOrthoViewsStore';
 import { buildEquipmentGroup } from './equipmentMesh';
 import { buildStructureGroup } from './structureMesh';
@@ -1528,6 +1529,7 @@ export const CanvasViewer: React.FC = () => {
     void useEquipmentStore.getState().loadForActiveProject();
     void useStructureStore.getState().loadForActiveProject();
     void useOrthoViewsStore.getState().loadForActiveProject();
+    void useMockupStore.getState().loadForActiveProject();
   }, [graph]);
 
   // Equipos de proceso (tanques, recipientes, bombas, etc.) con boquillas conectables

@@ -7,6 +7,7 @@ import type { Component, ComponentType, SupportKind, SupportMark } from '../../t
 import { drawDimLine } from './isoDimensions';
 import { lineKey, lineTags } from './orthoLabels';
 import { dimPoints } from './dimPoints';
+import { meshOutline } from './meshOutline';
 import { DimAxis, DimPick, DimPoint, DimTargets, DimWindow, dimId, OrthoDims, packDims } from './orthoDims';
 import { fittingCenter } from '../graph/fittingCenter';
 import { buildBom, fmtNd, titleRows, VALVE_TITLE, valveRows } from './isoTables';
@@ -29,6 +30,17 @@ export type OrthoView = 'PLANTA' | 'ALZADO' | 'PERFIL';
 export type OrthoPipeStyle = 'double' | 'single' | 'mixed';
 export type OrthoDocKind = 'ga' | 'plan' | 'section' | 'detail';
 
+/** Pieza que viene dibujada de la maqueta: equipos y estructura que no están modelados en la app */
+export interface ReferenceItem {
+  id: string;
+  kind: 'equipment' | 'steel';
+  solids: THREE.Vector3[][];
+  /** Rótulo del conjunto; varias piezas pueden llevar el mismo */
+  tag?: string;
+  /** Centro del equipo, en una sola de sus piezas: ahí se acota */
+  center?: [number, number, number];
+}
+
 export interface OrthoOptions {
   project?: string;
   revision?: string;
@@ -45,6 +57,8 @@ export interface OrthoOptions {
   ids?: ReadonlySet<string> | null;
   equipment?: EquipmentRecord[];
   structures?: StructuralElement[];
+  /** Equipos y estructura que vienen dibujados de la maqueta (cuerpos convexos en coordenadas de planta) */
+  reference?: ReferenceItem[];
   /** Una hoja por vista, más grande, en vez de todas juntas */
   separate?: boolean;
   views?: OrthoView[];
@@ -202,6 +216,10 @@ function collectWithBox(graph: PipingGraph, view: OrthoView, o: OrthoOptions, bo
   for (const st of o.structures ?? []) {
     if (!st.visible) continue;
     bodies.push(...structureBodies(st).filter((b) => !box || touches(b, box)));
+  }
+  for (const it of o.reference ?? []) {
+    const b: Body = { id: it.id, kind: it.kind, solids: it.solids };
+    if (!box || touches(b, box)) bodies.push(b);
   }
   return { view, bodies, ext: extents(view, bodies), clipBox: box };
 }
@@ -1281,7 +1299,8 @@ function drawView(
       }
     }
 
-    const hulls = body.solids.map((s) => convexHull(s.map(P)));
+    const flat = body.solids.filter((x) => x.length === 3);
+    const hulls = [...body.solids.filter((x) => x.length !== 3).map((x) => convexHull(x.map(P))), ...(flat.length ? meshOutline(flat, P) : [])];
     for (const h of hulls) b.poly(h, true, w * 2, layer, true);
     for (const h of hulls) b.poly(h, true, 0, 'MASK', true);
     if (body.axis) {
@@ -1598,10 +1617,11 @@ const DIM_RANK: Partial<Record<ComponentType, number>> = { ELBOW: 1, TEE: 2, CRO
 const SUPPORT_RANK = 4;
 
 /** Puntos que se acotan: equipos, piezas y soportes, con el mismo criterio que el isométrico, y puntas de línea */
-function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[]): KeyPoint[] {
+function keyPoints(graph: PipingGraph, view: View, equipment: EquipmentRecord[], reference: ReferenceItem[] = []): KeyPoint[] {
   const ids = new Set(view.bodies.map((x) => x.id));
   const out: KeyPoint[] = [];
   for (const e of equipment) if (ids.has(e.id)) out.push({ p: new THREE.Vector3(...e.position), rank: 0, key: `q:${e.id}` });
+  for (const it of reference) if (it.center && ids.has(it.id)) out.push({ p: new THREE.Vector3(...it.center), rank: 0, key: `r:${it.tag}` });
   for (const c of graph.components.values()) {
     if (!ids.has(c.id)) continue;
     const rank = DIM_RANK[c.type];
@@ -1643,7 +1663,7 @@ function thin(points: { t: number; q: number; rank: number }[], gap: number): { 
 
 function drawViewDimensions(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: OrthoOptions, badge: string) {
   const { u, v } = PROJ[view.view];
-  const keys = keyPoints(graph, view, o.equipment ?? []);
+  const keys = keyPoints(graph, view, o.equipment ?? [], o.reference);
   if (!keys.length) return;
   const { ext } = view;
   const mm = 1 / Math.hypot(...diff(at(0, 0), at(1, 0)));
@@ -1777,7 +1797,7 @@ const PICK_ROWS = { h: [4.4, 8.6, 12.8, 16.9], v: [3.6, 7.5, 11.5, 15.4] };
 /** Solo las cotas y niveles elegidos, y los puntos que se pueden elegir */
 function drawPickedDims(b: SheetBuilder, graph: PipingGraph, view: View, at: Map2, o: OrthoOptions, win: DimWindow, picks: DimPick[]) {
   const { u, v, near } = PROJ[view.view];
-  const keys = keyPoints(graph, view, o.equipment ?? []);
+  const keys = keyPoints(graph, view, o.equipment ?? [], o.reference);
   const targets: DimTargets = { view: win, points: [], drawn: [], lost: [], crowded: [] };
   b.dimTargets.push(targets);
   // Varios centros uno detrás del otro son un solo punto en la hoja: queda el de adelante
@@ -1978,6 +1998,17 @@ function drawViewLabels(
         x.solids.some((s) => insideHull(c, convexHull(s.map(P))))
     );
     if (!hidden) label(c, e.tag, 2.6);
+  }
+
+  const tags = new Map<string, Set<string>>();
+  for (const it of o.reference ?? []) if (it.tag) (tags.get(it.tag) ?? tags.set(it.tag, new Set()).get(it.tag)!).add(it.id);
+  for (const [tag, ids] of tags) {
+    const pts = view.bodies.filter((x) => ids.has(x.id)).flatMap((x) => x.solids.flat()).map(P);
+    if (!pts.length) continue;
+    // Una bomba trae miles de puntos: con Math.min(...puntos) el teléfono se puede quedar sin pila
+    const lo = pts.reduce<Pt>((m, p) => [Math.min(m[0], p[0]), Math.min(m[1], p[1])], [Infinity, Infinity]);
+    const hi = pts.reduce<Pt>((m, p) => [Math.max(m[0], p[0]), Math.max(m[1], p[1])], [-Infinity, -Infinity]);
+    label([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2], tag, 2.6);
   }
 
   for (const st of o.structures ?? []) {
