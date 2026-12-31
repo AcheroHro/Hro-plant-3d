@@ -24,6 +24,7 @@ import {
 } from '../persistence/indexedDbStorage';
 import { SerializedGraphState } from '../types/piping';
 import { IncomingFile } from '../pwa/pwa';
+import { RawFile, readIncoming } from '../utils/incomingFiles';
 import { compressPhoto } from '../utils/photos';
 import { componentLabel } from '../core/field/changeLog';
 import { downloadBlob, downloadFile } from '../utils/fileDownloader';
@@ -92,6 +93,8 @@ interface ProjectState {
   /** Descarga todos los proyectos en un solo archivo */
   backupAll: () => Promise<void>;
   importFiles: (files: IncomingFile[]) => Promise<void>;
+  /** Igual, desde los archivos sin leer: abre también los PCF que vienen en un ZIP */
+  openFiles: (raw: RawFile[]) => Promise<void>;
   cancelPendingPcfImport: () => void;
   /** Compara los PCF elegidos con el modelo actual, sin cambiarlo */
   comparePendingPcf: () => void;
@@ -299,6 +302,16 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     } finally {
       set({ backupBusy: false });
     }
+  },
+
+  openFiles: async (raw) => {
+    const { files, problems } = await readIncoming(raw);
+    if (files.length) await get().importFiles(files);
+    if (!problems.length) return;
+    const text = problems.join(' ');
+    status(text);
+    // La barra de estado queda tapada por la ventana de proyectos: ahí se avisa adentro
+    if (get().isProjectsOpen) set({ backupMessage: { text, error: true } });
   },
 
   importFiles: async (files) => {

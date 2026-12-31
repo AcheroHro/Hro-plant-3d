@@ -74,7 +74,7 @@ export const TopNavigation: React.FC = () => {
   const projectName = useProjectStore((s) => s.projectName);
   const toggleProjects = useProjectStore((s) => s.toggleProjects);
   const toggleField = useProjectStore((s) => s.toggleField);
-  const importFiles = useProjectStore((s) => s.importFiles);
+  const openFiles = useProjectStore((s) => s.openFiles);
   const noteCount = useProjectStore((s) => s.notes.length);
   const qaView = useProjectStore((s) => s.qaView);
 
@@ -136,7 +136,7 @@ export const TopNavigation: React.FC = () => {
     if (pcfInputRef.current) pcfInputRef.current.value = '';
     if (!files.length) return;
     // Cada PCF abre un proyecto nuevo y queda como base para registrar los cambios de campo
-    await importFiles(await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))));
+    await openFiles(files);
   };
 
   const handleQuickExportPcf = () => {
@@ -194,7 +194,7 @@ export const TopNavigation: React.FC = () => {
   const hiddenInputs = (
     <>
       <input ref={fileInputRef} type="file" accept=".pspc,.pspx,.pcat,.xml" multiple onChange={handleFileUpload} className="hidden" />
-      <input ref={pcfInputRef} type="file" accept=".pcf,.txt,.achero" multiple onChange={handlePcfUpload} className="hidden" />
+      <input ref={pcfInputRef} type="file" accept=".pcf,.zip,.txt,.achero" multiple onChange={handlePcfUpload} className="hidden" />
     </>
   );
 
@@ -215,7 +215,7 @@ export const TopNavigation: React.FC = () => {
         title: 'Traer',
         items: [
           { label: 'Proyectos', hint: projectName, Icon: IconProyecto, onClick: toggleProjects },
-          { label: 'Abrir PCF', hint: 'Desde Plant 3D', Icon: IconAbrirPcf, onClick: () => pcfInputRef.current?.click(), tone: 'text-amber-300' },
+          { label: 'Abrir PCF', hint: 'O el ZIP de la maqueta', Icon: IconAbrirPcf, onClick: () => pcfInputRef.current?.click(), tone: 'text-amber-300' },
           { label: 'Cargar spec', hint: '.pspc y .pspx', Icon: IconSpec, onClick: () => fileInputRef.current?.click() }
         ]
       },
@@ -698,7 +698,7 @@ export const TopNavigation: React.FC = () => {
             type="button"
             onClick={() => pcfInputRef.current?.click()}
             className="h-9 px-2 rounded bg-[#2b313d] border border-amber-500/60 hover:border-amber-400 text-[10px] font-mono font-bold text-amber-300 flex items-center space-x-1 transition-colors"
-            title="Abrir un PCF exportado de Plant 3D o de esta app"
+            title="Abrir PCF de Plant 3D o de esta app, o el ZIP que baja la maqueta"
           >
             <span>📂</span>
             <span>Abrir PCF</span>

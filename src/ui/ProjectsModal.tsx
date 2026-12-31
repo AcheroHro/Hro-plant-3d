@@ -23,7 +23,7 @@ export const ProjectsModal: React.FC = () => {
   const renameProject = useProjectStore((s) => s.renameProject);
   const removeProject = useProjectStore((s) => s.removeProject);
   const exportBundle = useProjectStore((s) => s.exportBundle);
-  const importFiles = useProjectStore((s) => s.importFiles);
+  const openFiles = useProjectStore((s) => s.openFiles);
   const backupAll = useProjectStore((s) => s.backupAll);
   const backupBusy = useProjectStore((s) => s.backupBusy);
   const backupMessage = useProjectStore((s) => s.backupMessage);
@@ -45,7 +45,7 @@ export const ProjectsModal: React.FC = () => {
     const list = Array.from(e.target.files ?? []);
     if (inputRef.current) inputRef.current.value = '';
     if (!list.length) return;
-    await importFiles(await Promise.all(list.map(async (f) => ({ name: f.name, text: await f.text() }))));
+    await openFiles(list);
   };
 
   return (
@@ -68,14 +68,14 @@ export const ProjectsModal: React.FC = () => {
           </button>
         </div>
 
-        <input ref={inputRef} type="file" accept=".pcf,.achero,.json,.txt" multiple onChange={onFiles} className="hidden" />
+        <input ref={inputRef} type="file" accept=".pcf,.zip,.achero,.json,.txt" multiple onChange={onFiles} className="hidden" />
         <div className="grid grid-cols-2 gap-2 p-3 border-b border-[#343b48] bg-[#161920]">
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
             className="h-11 rounded bg-amber-500/20 border border-amber-500/70 text-amber-200 font-bold text-xs"
           >
-            📂 Abrir PCF, copia o respaldo
+            📂 Abrir PCF, ZIP, copia o respaldo
           </button>
           <button type="button" onClick={() => newProject()} className="h-11 rounded bg-[#2b313d] border border-[#3e4656] text-slate-200 font-bold text-xs">
             + Proyecto vacío
