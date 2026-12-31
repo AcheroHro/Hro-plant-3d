@@ -788,7 +788,8 @@ export const TouchCompass: React.FC = () => {
                   cuts: {},
                   pipeStyle: 'double',
                   showBop: false,
-                  fixedScale: null
+                  fixedScale: null,
+                  dims: []
                 });
                 usePipingStore.setState({ statusMessage: `Cubo Ortho guardado: ${saved.name}.` });
               }}

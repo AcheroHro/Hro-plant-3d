@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Layers, LayoutGrid, Scissors, Search, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Layers, LayoutGrid, Ruler, Scissors, Search, Trash2 } from 'lucide-react';
 import {
   buildOrthoSheets,
   computeAutoDetailBox,
@@ -12,6 +12,8 @@ import type { ClipBox } from '../core/drawings/orthoSolids';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
 import { sheetsToDxfBytes } from '../core/drawings/dxfWriter';
 import { PaperSize, Sheet } from '../core/drawings/sheet';
+import { MOCKUP_CLASSES, MOCKUP_SIDES, mockupItems, sidesWithPiping } from '../core/drawings/mockup';
+import { useMockupStore } from '../store/useMockupStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
 import { useStructureStore } from '../store/useStructureStore';
 import { useOrthoViewsStore, SavedOrthoView } from '../store/useOrthoViewsStore';
@@ -20,6 +22,7 @@ import { downloadBytes, shareBytes } from '../utils/fileDownloader';
 import { vibrate } from './useIsPhone';
 import type { Saved } from './DrawingsSection';
 import { SheetPreview } from './SheetPreview';
+import { useOrthoDimTool } from './OrthoDimTool';
 
 const DOC_KINDS: { id: OrthoDocKind; label: string; hint: string; Icon: React.FC<{ size?: number; className?: string }> }[] = [
   { id: 'ga', label: 'Disposición General', hint: 'Planta + Alzado + Perfil + 3D', Icon: LayoutGrid },
@@ -83,6 +86,15 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   const selectedStructureId = useStructureStore((s) => s.selectedStructureId);
   const savedViews = useOrthoViewsStore((s) => s.items);
   const activePresetId = useOrthoViewsStore((s) => s.activePresetId);
+  const dims = useOrthoViewsStore((s) => s.dims);
+  const setDims = useOrthoViewsStore((s) => s.setDims);
+
+  const mockup = useMockupStore((s) => s.mockup);
+  const mockupFile = useMockupStore((s) => s.record);
+  const mockupInput = useRef<HTMLInputElement>(null);
+  const [mockupNote, setMockupNote] = useState('');
+  const mockupOff = mockupFile?.off;
+  const reference = useMemo(() => (mockup && mockupOff ? mockupItems(mockup, mockupOff) : undefined), [mockup, mockupOff]);
 
   const [open, setOpen] = useState(embedded);
   const [docKind, setDocKind] = useState<OrthoDocKind>('ga');
@@ -91,6 +103,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   const [useBox, setUseBox] = useState(true);
   const [pipeStyle, setPipeStyle] = useState<OrthoPipeStyle>('double');
   const [showBop, setShowBop] = useState(false);
+  const [showLineLabels, setShowLineLabels] = useState(true);
+  const [openSignal, setOpenSignal] = useState(0);
   const [showGrid, setShowGrid] = useState(true);
   const [showIsoViewport, setShowIsoViewport] = useState(true);
   const [fixedScale, setFixedScale] = useState<number | null>(null);
@@ -183,6 +197,13 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKind, detailFocus, sectionBox, selectedComponentId, selectedEquipmentId, selectedStructureId, graph, version, equipment, structures, ids]);
 
+  // Tocando varias cotas seguidas, la lámina se arma una sola vez, al parar
+  const [drawnDims, setDrawnDims] = useState(dims);
+  useEffect(() => {
+    const timer = setTimeout(() => setDrawnDims(dims), 700);
+    return () => clearTimeout(timer);
+  }, [dims]);
+
   const drawSheets = useCallback(
     (): Sheet[] =>
       isExpanded
@@ -193,11 +214,14 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
             ids,
             equipment,
             structures,
+            reference,
             views,
             separate: docKind === 'detail' ? false : separate,
             box: useBox ? sectionBox : null,
             cuts,
             pipeStyle,
+            dims: drawnDims,
+            showLineLabels,
             showBop,
             showGrid,
             showIsoViewport,
@@ -222,12 +246,15 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       ids,
       equipment,
       structures,
+      reference,
       views,
       separate,
       useBox,
       sectionBox,
       cuts,
       pipeStyle,
+      drawnDims,
+      showLineLabels,
       showBop,
       showGrid,
       showIsoViewport,
@@ -242,7 +269,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   // La lámina se arma después de pintar el panel: con una planta entera tarda segundos y, si no,
   // el toque que abre "Planos" parece no haber hecho nada
   const [drawn, setDrawn] = useState<{ from: () => Sheet[]; sheets: Sheet[] } | null>(null);
-  const drawing = isExpanded && drawn?.from !== drawSheets;
+  const drawing = isExpanded && (drawn?.from !== drawSheets || dims !== drawnDims);
+  const dimTool = useOrthoDimTool(dims, setDims, drawing, activePresetId);
   useEffect(() => {
     if (!isExpanded) return;
     const timer = setTimeout(() => {
@@ -309,6 +337,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       cuts: { ...cuts },
       pipeStyle,
       showBop,
+      dims,
+      showLineLabels,
       fixedScale,
       docKind,
       paper: saved.paper,
@@ -329,6 +359,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     setCuts({ ...preset.cuts });
     setPipeStyle(preset.pipeStyle);
     setShowBop(preset.showBop);
+    setShowLineLabels(preset.showLineLabels ?? true);
     if (preset.showGrid !== undefined) setShowGrid(preset.showGrid);
     if (preset.detailZoom !== undefined) setDetailZoom(preset.detailZoom);
     if (preset.drawingNumber !== undefined) setDrawingNumber(preset.drawingNumber);
@@ -342,6 +373,26 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       usePipingStore.getState().setSectionBox(preset.box, preset.name);
     } else {
       setUseBox(false);
+    }
+  };
+
+  const loadMockup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const loaded = useMockupStore.getState().setFile(file.name, text, (m) => {
+        const near = sidesWithPiping(m, graph);
+        return near.length ? MOCKUP_SIDES.map((s) => s.id).filter((s) => !near.includes(s)) : [];
+      });
+      setMockupNote(
+        sidesWithPiping(loaded, graph).length
+          ? ''
+          : 'La cañería de este proyecto no está en coordenadas de planta, así que los equipos van a salir lejos. Usá los PCF que baja la maqueta con la opción “De planta”.'
+      );
+    } catch (err) {
+      setMockupNote(err instanceof Error ? err.message : 'No se pudo leer el archivo.');
     }
   };
 
@@ -389,7 +440,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
 
       {/* 2. Vista previa interactiva de Espacio Papel */}
       {sheets.length ? (
-        <SheetPreview names={sheetNames} sheet={sheetAt} onPdf={drawing ? stillDrawing : downloadPdf} onDxf={drawing ? stillDrawing : downloadDxf} />
+        <SheetPreview names={sheetNames} sheet={sheetAt} onPdf={drawing ? stillDrawing : downloadPdf} onDxf={drawing ? stillDrawing : downloadDxf} tool={dimTool} openSignal={openSignal} />
       ) : drawing ? (
         <div role="status" className="rounded-lg border border-[#343b48] bg-[#12161f] p-6 text-center text-xs text-slate-300">
           Armando la lámina…
@@ -397,6 +448,27 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       ) : (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-center text-xs text-amber-200">
           No queda geometría visible para dibujar: elegí al menos una vista o quitá el recorte de corte.
+        </div>
+      )}
+
+      {/* Cotas: el plano sale limpio y se elige cuáles mostrar */}
+      {sheets.length > 0 && (
+        <div className="rounded-lg border border-sky-500/40 bg-[#1c2028] p-2.5 flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              dimTool.start();
+              setOpenSignal((n) => n + 1);
+            }}
+            className="h-11 px-3.5 rounded-lg bg-[#0b3550] border border-[#38bdf8] text-white font-extrabold text-xs flex items-center gap-1.5 shrink-0"
+          >
+            <Ruler size={14} />
+            Elegir cotas
+          </button>
+          <span className="text-[11px] text-slate-300 leading-snug">
+            {dims === 'all' ? 'Salen todas las cotas.' : dims.length ? `${dims.length} elegida${dims.length === 1 ? '' : 's'}.` : 'El plano sale sin cotas.'}{' '}
+            {activePreset ? `Se guardan en la vista “${activePreset.name}”.` : dims.length ? 'Guardá la vista para no perderlas.' : ''}
+          </span>
         </div>
       )}
 
@@ -692,6 +764,9 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
         <button type="button" onClick={() => setShowGrid((x) => !x)} className={chip(showGrid)}>
           Ejes y grilla
         </button>
+        <button type="button" onClick={() => setShowLineLabels((x) => !x)} className={chip(showLineLabels)}>
+          Nombres de línea
+        </button>
         <button type="button" onClick={() => setShowBop((x) => !x)} className={chip(showBop)}>
           Cotas BOP EL.
         </button>
@@ -709,6 +784,67 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
           <button type="button" onClick={() => setUseBox((x) => !x)} className={chip(useBox)}>
             Recortar Cubo Ortho
           </button>
+        )}
+      </div>
+
+      {/* Equipos y estructura de la maqueta 3D */}
+      <div className="rounded-lg border border-[#343b48] bg-[#1c2028] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold uppercase text-slate-400">Equipos de la maqueta</span>
+          {mockup && <span className="text-[10px] font-mono text-slate-400 truncate">{mockupFile?.name}</span>}
+        </div>
+        <input ref={mockupInput} type="file" accept=".json,application/json" onChange={loadMockup} className="hidden" />
+        {mockup ? (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {[...MOCKUP_CLASSES, ...MOCKUP_SIDES].map(({ id, label }) => {
+                const on = !mockupOff?.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      vibrate(6);
+                      useMockupStore.getState().toggle(id);
+                    }}
+                    className={chip(on)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => mockupInput.current?.click()} className={chip(false)}>
+                Actualizar archivo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMockupNote('');
+                  useMockupStore.getState().remove();
+                }}
+                className={chip(false)}
+              >
+                Quitar
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-[11px] text-slate-300 leading-snug">
+              Tanques, bombas y estructura, para que salgan en el plano junto con la cañería. En la maqueta: Material → PCF → Descargar equipos.
+            </p>
+            <button type="button" onClick={() => mockupInput.current?.click()} className={chip(false)}>
+              Cargar archivo de equipos
+            </button>
+          </>
+        )}
+        {mockupNote && (
+          <p role="alert" className="text-[11px] text-amber-300 leading-snug">
+            {mockupNote}
+          </p>
         )}
       </div>
 

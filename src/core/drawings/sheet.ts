@@ -1,3 +1,5 @@
+import type { DimTargets } from './orthoDims';
+
 /**
  * Modelo de una hoja de plano en milímetros de papel (origen abajo a la izquierda).
  * Lo dibujan igual el PDF, la vista previa SVG y el DXF.
@@ -49,6 +51,8 @@ export interface Sheet {
   prims: Prim[];
   images?: Record<string, SheetImage>;
   theme?: IsoTheme;
+  /** Planos 2D: puntos y cotas que se pueden tocar en la vista previa. No sale en el PDF ni en el DXF */
+  dimTargets?: DimTargets[];
 }
 
 /** Paleta de colores estilo AutoCAD Plant 3D (ProdIsos / Final_A3) */
