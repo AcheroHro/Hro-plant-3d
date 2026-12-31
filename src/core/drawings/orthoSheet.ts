@@ -12,7 +12,7 @@ import { DimAxis, DimPick, DimPoint, DimTargets, DimWindow, dimId, OrthoDims, pa
 import { fittingCenter } from '../graph/fittingCenter';
 import { buildBom, fmtNd, titleRows, VALVE_TITLE, valveRows } from './isoTables';
 import { drawSpec, sheetList, specHeight, TABLE_GAP, tablePages, TableSpec } from './isoTableSheet';
-import { Body, ClipBox, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
+import { Body, ClipBox, clipConvex, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
 import { Obb, add, obb, obbOverlap, segmentHitsObb } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
@@ -33,12 +33,19 @@ export type OrthoDocKind = 'ga' | 'plan' | 'section' | 'detail';
 /** Pieza que viene dibujada de la maqueta: equipos y estructura que no están modelados en la app */
 export interface ReferenceItem {
   id: string;
-  kind: 'equipment' | 'steel';
+  /** `civil` es el fondo del dibujo: no tapa nada y se recorta a la ventana */
+  kind: 'equipment' | 'steel' | 'civil';
   solids: THREE.Vector3[][];
   /** Rótulo del conjunto; varias piezas pueden llevar el mismo */
   tag?: string;
   /** Centro del equipo, en una sola de sus piezas: ahí se acota */
   center?: [number, number, number];
+  /** Dónde va el rótulo, si no es el medio de sus piezas */
+  labelAt?: [number, number, number];
+  /** Otros puntos que se pueden elegir para acotar. No entran en el total ni en las cotas automáticas */
+  points?: { key: string; p: [number, number, number] }[];
+  /** Vistas donde no se dibuja */
+  notIn?: OrthoView[];
 }
 
 export interface OrthoOptions {
@@ -218,6 +225,12 @@ function collectWithBox(graph: PipingGraph, view: OrthoView, o: OrthoOptions, bo
     bodies.push(...structureBodies(st).filter((b) => !box || touches(b, box)));
   }
   for (const it of o.reference ?? []) {
+    if (it.notIn?.includes(view)) continue;
+    if (it.kind === 'civil') {
+      const solids = box ? it.solids.map((s) => clipConvex(s, box)).filter((s): s is THREE.Vector3[] => s !== null) : it.solids;
+      if (solids.length) bodies.push({ id: it.id, kind: it.kind, solids });
+      continue;
+    }
     const b: Body = { id: it.id, kind: it.kind, solids: it.solids };
     if (!box || touches(b, box)) bodies.push(b);
   }
@@ -1231,12 +1244,21 @@ function drawView(
   if (o.showGrid !== false) drawStructuralGrid(b, view, at, vp, o);
   if (view.view !== 'PLANTA') drawGroundLine(b, view, at, vp);
 
+  // La obra civil va de fondo, debajo de las cotas: su tapial de adelante no tapa la cañería ni las líneas de cota
+  for (const body of view.bodies) {
+    if (body.kind !== 'civil') continue;
+    const hulls = body.solids.map((s) => convexHull(s.map(P)));
+    for (const h of hulls) b.poly(h, true, 0.32, 'CIVIL', true);
+    for (const h of hulls) b.poly(h, true, 0, 'MASK', true);
+  }
+
   // 2) Las cotas van antes que los sólidos para que las piezas tapen líneas de extensión traseras
   if (Array.isArray(o.dims)) drawPickedDims(b, graph, view, at, o, meta.win, o.dims);
   else drawViewDimensions(b, graph, view, at, o, meta.badge);
 
   // 3) Sólidos ordenados de atrás hacia adelante
   const order = view.bodies
+    .filter((body) => body.kind !== 'civil')
     .map((body) => ({ body, d: Math.max(...body.solids.flat().map(near)) }))
     .sort((x, y) => x.d - y.d);
   for (const { body } of order) {
@@ -1468,6 +1490,8 @@ function drawStructuralGrid(b: SheetBuilder, view: View, at: Map2, vp: ViewportR
 
 /** Línea de terreno / piso terminado N.P.T. +/-0 en alzados y perfiles */
 function drawGroundLine(b: SheetBuilder, view: View, at: Map2, vp: ViewportRect) {
+  // Con la batea dibujada el piso es el de ella
+  if (view.bodies.some((x) => x.kind === 'civil')) return;
   if (view.ext.v0 > 100 || view.ext.v1 < -500) return;
   const gy = at(0, 0)[1];
   if (gy < vp.y0 + 1 || gy > vp.y1 - 1) return;
@@ -1809,9 +1833,21 @@ function drawPickedDims(b: SheetBuilder, graph: PipingGraph, view: View, at: Map
   }
   targets.points = [...front.values()].map((k): DimPoint => ({ key: k.key, at: at(u(k.p), v(k.p)), u: u(k.p), v: v(k.p), line: k.line }));
 
+  // Los puntos de la obra civil se ofrecen donde no haya uno de la cañería o de un equipo
+  const shown = new Set(view.bodies.map((x) => x.id));
+  const inBox = (p: THREE.Vector3) => !view.clipBox || [0, 1, 2].every((i) => p.getComponent(i) >= view.clipBox!.min[i] - 1 && p.getComponent(i) <= view.clipBox!.max[i] + 1);
+  const civil = (o.reference ?? []).filter((it) => shown.has(it.id)).flatMap((it) => (it.points ?? []).map((q): KeyPoint => ({ key: q.key, p: new THREE.Vector3(...q.p), rank: 0 })).filter((q) => inBox(q.p)));
+  const civilFront = new Map<string, KeyPoint>();
+  for (const k of civil) {
+    const spot = `${Math.round(u(k.p) / 2)},${Math.round(v(k.p) / 2)}`;
+    const cur = civilFront.get(spot);
+    if (!front.has(spot) && (!cur || near(k.p) > near(cur.p) + 1)) civilFront.set(spot, k);
+  }
+  for (const k of civilFront.values()) targets.points.push({ key: k.key, at: at(u(k.p), v(k.p)), u: u(k.p), v: v(k.p) });
+
   // Una boca unida no se ofrece para tocar, pero una cota guardada desde ella sigue valiendo
   const ids = new Set(view.bodies.map((x) => x.id));
-  const known = new Map(keys.map((k) => [k.key, k.p]));
+  const known = new Map([...civil, ...keys].map((k) => [k.key, k.p]));
   const find = (key: string): THREE.Vector3 | null => {
     const hit = known.get(key);
     if (hit) return hit;
@@ -1942,7 +1978,7 @@ const LABEL_CLEAR = 6;
 /** Si en esta vista un punto de una línea queda tapado por una pieza de otra que está más adelante */
 function coverTest(graph: PipingGraph, view: View, P: (p: THREE.Vector3) => Pt): (point: THREE.Vector3, key: string) => boolean {
   const { near } = PROJ[view.view];
-  const solids = view.bodies.flatMap((x) => {
+  const solids = view.bodies.filter((x) => x.kind !== 'civil').flatMap((x) => {
     const c = graph.components.get(x.id);
     const key = c ? lineKey(graph, c) : '';
     return x.solids.map((s) => ({ key, front: Math.max(...s.map(near)), hull: convexHull(s.map(P)) }));
@@ -2001,6 +2037,7 @@ function drawViewLabels(
   }
 
   const tags = new Map<string, Set<string>>();
+  const spots = new Map((o.reference ?? []).flatMap((it) => (it.tag && it.labelAt ? [[it.tag, new THREE.Vector3(...it.labelAt)] as const] : [])));
   for (const it of o.reference ?? []) if (it.tag) (tags.get(it.tag) ?? tags.set(it.tag, new Set()).get(it.tag)!).add(it.id);
   for (const [tag, ids] of tags) {
     const pts = view.bodies.filter((x) => ids.has(x.id)).flatMap((x) => x.solids.flat()).map(P);
@@ -2008,7 +2045,10 @@ function drawViewLabels(
     // Una bomba trae miles de puntos: con Math.min(...puntos) el teléfono se puede quedar sin pila
     const lo = pts.reduce<Pt>((m, p) => [Math.min(m[0], p[0]), Math.min(m[1], p[1])], [Infinity, Infinity]);
     const hi = pts.reduce<Pt>((m, p) => [Math.max(m[0], p[0]), Math.max(m[1], p[1])], [-Infinity, -Infinity]);
-    label([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2], tag, 2.6);
+    const own = spots.get(tag);
+    const spot = own && P(own);
+    const visible = spot && spot[0] >= lo[0] && spot[0] <= hi[0] && spot[1] >= lo[1] - 0.1 && spot[1] <= hi[1] + 0.1;
+    label(visible ? spot : [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2], tag, 2.6);
   }
 
   for (const st of o.structures ?? []) {

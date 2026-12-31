@@ -16,6 +16,8 @@ export type Layer =
   | 'WELD'
   | 'FIELD'
   | 'SUPPORT'
+  /** Obra civil: bateas */
+  | 'CIVIL'
   | 'HATCH'
   | 'TABLE'
   | 'TABLE_TEXT'
@@ -65,6 +67,7 @@ export const PLANT3D_COLORS: Record<Layer, [number, number, number]> = {
   WELD: [0.08, 0.1, 0.14],
   FIELD: [0.85, 0.3, 0],
   SUPPORT: [0.06, 0.24, 0.56],
+  CIVIL: [0.45, 0.4, 0.33],
   HATCH: [0.42, 0.48, 0.56],
   TABLE: [0.06, 0.2, 0.65],
   TABLE_TEXT: [0.04, 0.36, 0.58],
@@ -83,6 +86,7 @@ export const MONO_COLORS: Record<Layer, [number, number, number]> = {
   WELD: [0, 0, 0],
   FIELD: [0.2, 0.2, 0.2],
   SUPPORT: [0.1, 0.1, 0.1],
+  CIVIL: [0.35, 0.35, 0.35],
   HATCH: [0.45, 0.45, 0.45],
   TABLE: [0, 0, 0],
   TABLE_TEXT: [0, 0, 0],

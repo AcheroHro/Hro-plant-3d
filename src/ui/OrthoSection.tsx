@@ -12,7 +12,7 @@ import type { ClipBox } from '../core/drawings/orthoSolids';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
 import { sheetsToDxfBytes } from '../core/drawings/dxfWriter';
 import { PaperSize, Sheet } from '../core/drawings/sheet';
-import { MOCKUP_CLASSES, MOCKUP_SIDES, mockupItems, sidesWithPiping } from '../core/drawings/mockup';
+import { MOCKUP_BATEAS, MOCKUP_CLASSES, MOCKUP_SIDES, mockupItems, sidesWithPiping } from '../core/drawings/mockup';
 import { useMockupStore } from '../store/useMockupStore';
 import { useEquipmentStore } from '../store/useEquipmentStore';
 import { useStructureStore } from '../store/useStructureStore';
@@ -797,7 +797,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
         {mockup ? (
           <>
             <div className="flex flex-wrap gap-1.5">
-              {[...MOCKUP_CLASSES, ...MOCKUP_SIDES].map(({ id, label }) => {
+              {[...MOCKUP_CLASSES, ...(mockup.bateas.length ? [MOCKUP_BATEAS] : []), ...MOCKUP_SIDES].map(({ id, label }) => {
                 const on = !mockupOff?.includes(id);
                 return (
                   <button
@@ -815,6 +815,9 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
                 );
               })}
             </div>
+            {!mockup.bateas.length && (
+              <p className="text-[11px] text-slate-300 leading-snug">Este archivo no trae las bateas. Si las querés en el plano, bajalo de nuevo de la maqueta.</p>
+            )}
             <div className="flex gap-1.5">
               <button type="button" onClick={() => mockupInput.current?.click()} className={chip(false)}>
                 Actualizar archivo
@@ -834,7 +837,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
         ) : (
           <>
             <p className="text-[11px] text-slate-300 leading-snug">
-              Tanques, bombas y estructura, para que salgan en el plano junto con la cañería. En la maqueta: Material → PCF → Descargar equipos.
+              Tanques, bombas, estructura y bateas, para que salgan en el plano junto con la cañería. En la maqueta: Material → PCF → Descargar equipos.
             </p>
             <button type="button" onClick={() => mockupInput.current?.click()} className={chip(false)}>
               Cargar archivo de equipos

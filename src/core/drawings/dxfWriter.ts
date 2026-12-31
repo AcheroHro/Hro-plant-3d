@@ -15,6 +15,7 @@ const DXF_LAYERS: Array<{ name: Exclude<Layer, 'MASK'>; color: number }> = [
   { name: 'WELD', color: 2 },
   { name: 'FIELD', color: 6 },
   { name: 'SUPPORT', color: 4 },
+  { name: 'CIVIL', color: 8 },
   { name: 'HATCH', color: 8 },
   { name: 'TABLE', color: 5 },
   { name: 'TABLE_TEXT', color: 4 },
@@ -22,7 +23,7 @@ const DXF_LAYERS: Array<{ name: Exclude<Layer, 'MASK'>; color: number }> = [
   { name: 'REVISION', color: 6 }
 ];
 
-const MODEL_LAYERS = new Set<Layer>(['PIPE', 'SYMBOL', 'SUPPORT', 'HATCH', 'FADED', 'WELD']);
+const MODEL_LAYERS = new Set<Layer>(['PIPE', 'SYMBOL', 'SUPPORT', 'CIVIL', 'HATCH', 'FADED', 'WELD']);
 const MASK_EDGE_EPS = 0.015;
 
 interface MaskPoly {
@@ -186,7 +187,7 @@ function clipSegmentAgainstMasks(a: Pt, b: Pt, primIdx: number, masks: MaskIndex
 
 /**
  * Exporta una o varias hojas (`Sheet`) de planos ortogonales o isométricos a DXF R12 ASCII (`AC1009`).
- * Respeta las 13 capas técnicas visibles, recorta en 2D las líneas ocultas tapadas por máscaras `MASK`
+ * Respeta las 14 capas técnicas visibles, recorta en 2D las líneas ocultas tapadas por máscaras `MASK`
  * posteriores (caños, codos, válvulas y equipos delanteros), omite la capa `MASK` e imágenes embebidas
  * y acomoda múltiples hojas lado a lado en +X (unidades en mm, `$INSUNITS = 4`).
  */

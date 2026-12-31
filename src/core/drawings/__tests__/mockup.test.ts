@@ -5,6 +5,7 @@ import { loadSpec, readFixtureText } from '../../../__tests__/fixtures';
 import { useMockupStore } from '../../../store/useMockupStore';
 import { meshOutline } from '../meshOutline';
 import { mockupItems, parseMockup, sidesWithPiping } from '../mockup';
+import { clipConvex } from '../orthoSolids';
 import { buildOrthoSheets, orthoColumnWidth } from '../orthoSheet';
 import type { DimPick } from '../orthoDims';
 import { Prim, Sheet } from '../sheet';
@@ -72,6 +73,77 @@ describe('Equipos de la maqueta en los planos 2D', () => {
     const broken = JSON.parse(text);
     broken.piezas[1].s[0][0] = 999999;
     expect(() => parseMockup(JSON.stringify(broken))).toThrow(/dañado/);
+  });
+});
+
+describe('Bateas de la maqueta', () => {
+  /** TK-02 y las dos bateas; el otro recorte es de antes de que la maqueta las bajara */
+  const withBateas = readFixtureText('maqueta/bateas-recorte.json');
+  const m = parseMockup(withBateas);
+  const civil = (s: Sheet) => s.prims.filter((p): p is Extract<Prim, { k: 'poly' }> => p.k === 'poly' && p.layer === 'CIVIL');
+
+  it('se acotan contra el tanque, dan sus niveles reales y quedan detrás de la cañería', async () => {
+    const g = await pipe([5400, -2500, 600]);
+    const b = (id: string) => `b:S:${id}`;
+    const base = { paper: 'A1' as const, reference: mockupItems(m, ['A']) };
+    const dims: DimPick[] = [
+      { kind: 'between', view: 'PLANTA', a: b('int3'), b: b('int4'), axis: 'h' },
+      { kind: 'between', view: 'PLANTA', a: b('int3'), b: 'r:TK-02', axis: 'v' },
+      { kind: 'between', view: 'PERFIL', a: b('int1'), b: b('int3'), axis: 'h' }
+    ];
+    const [s] = buildOrthoSheets(g, { ...base, dims });
+    expect(texts(s, 'DIM').sort()).toEqual(['2840', '8050', '850']);
+    expect(texts(s)).toContain('BATEA SODA');
+    expect(texts(s)).not.toContain('BATEA ÁCIDO');
+    const first = (l: string) => s.prims.findIndex((p) => p.layer === l && p.k === 'poly');
+    expect(first('CIVIL')).toBeLessThan(first('PIPE'));
+
+    // Corona a +400 en las dos; piso terminado de +400 a +360 en soda y de +120 a +80 en ácido
+    const levels = async (side: 'A' | 'S') => {
+      const [one] = buildOrthoSheets(g, {
+        views: ['ALZADO'],
+        reference: mockupItems(m, [side === 'A' ? 'S' : 'A']),
+        dims: ['int1', 'piso1', 'piso2'].map((id): DimPick => ({ kind: 'level', view: 'ALZADO', a: `b:${side}:${id}` }))
+      });
+      return [...new Set(texts(one).filter((t) => /^EL /.test(t)))].sort();
+    };
+    expect(await levels('S')).toEqual(['EL +360', 'EL +400']);
+    expect(await levels('A')).toEqual(['EL +120', 'EL +400', 'EL +80']);
+  });
+
+  it('no cambian las cotas totales ni las automáticas, y se apagan', async () => {
+    const g = await pipe([5400, -2500, 600]);
+    const off = mockupItems(m, ['A', 'batea']);
+    expect(off.some((x) => x.kind === 'civil')).toBe(false);
+    for (const dims of ['all' as const, [{ kind: 'total' as const, view: 'PERFIL' as const, axis: 'h' as const }]]) {
+      const numbers = (reference: typeof off) => texts(buildOrthoSheets(g, { views: ['PERFIL'], reference, dims })[0], 'DIM');
+      expect(numbers(mockupItems(m, ['A']))).toEqual(numbers(off));
+    }
+  });
+
+  it('un detalle las recorta a la ventana en vez de achicarse', async () => {
+    const g = await pipe([5400, -2500, 600]);
+    const box = { min: [5000, -4500, 0] as [number, number, number], max: [5800, -3500, 900] as [number, number, number] };
+    const [s] = buildOrthoSheets(g, { views: ['PLANTA'], box, reference: mockupItems(m, ['A', 'tanque']), dims: [] });
+    const den = Number(/1:(\d+)/.exec(texts(s).find((t) => /^ESC\. 1:/.test(t))!)![1]);
+    const ys = civil(s).flatMap((p) => p.pts.map((q) => q[1]));
+    expect((Math.max(...ys) - Math.min(...ys)) * den).toBeCloseTo(1000, 0);
+  });
+
+  it('un archivo de antes abre sin bateas; uno dañado no entra', () => {
+    expect(parseMockup(text).bateas).toEqual([]);
+    const broken = JSON.parse(withBateas);
+    broken.bateas[0].partes.pop();
+    expect(() => parseMockup(JSON.stringify(broken))).toThrow(/dañado en las bateas/);
+  });
+
+  it('el recorte de un cubo da el cubo recortado', () => {
+    const cube = [0, 1].flatMap((x) => [0, 1].flatMap((y) => [0, 1].map((z) => new THREE.Vector3(x, y, z))));
+    const inf = Infinity;
+    const cut = clipConvex(cube, { min: [0.25, -inf, -inf], max: [inf, 0.5, inf] })!;
+    const bb = new THREE.Box3().setFromPoints(cut);
+    expect([bb.min.toArray(), bb.max.toArray()]).toEqual([[0.25, 0, 0], [1, 0.5, 1]]);
+    expect(clipConvex(cube, { min: [2, -inf, -inf], max: [inf, inf, inf] })).toBeNull();
   });
 });
 
