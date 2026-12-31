@@ -22,7 +22,7 @@ export function sheetToSvg(sheet: Sheet): string {
         return `<line x1="${n(p.a[0])}" y1="${y(p.a[1])}" x2="${n(p.b[0])}" y2="${y(p.b[1])}" stroke="${c}" stroke-width="${p.w}"${p.dash ? ' stroke-dasharray="2.4 1.6"' : ''}/>`;
       case 'poly': {
         const pts = p.pts.map((q) => `${n(q[0])},${y(q[1])}`).join(' ');
-        return `<${p.closed || p.fill ? 'polygon' : 'polyline'} points="${pts}" fill="${p.fill ? c : 'none'}" stroke="${c}" stroke-width="${p.w}"/>`;
+        return `<${p.closed || p.fill ? 'polygon' : 'polyline'} points="${pts}" fill="${p.fill ? c : 'none'}" stroke="${c}" stroke-width="${p.w}"${p.dash ? ' stroke-dasharray="2.4 1.6"' : ''}/>`;
       }
       case 'circle':
         return `<circle cx="${n(p.c[0])}" cy="${y(p.c[1])}" r="${n(p.r)}" fill="${p.fill ? c : 'none'}" stroke="${c}" stroke-width="${p.w}"/>`;

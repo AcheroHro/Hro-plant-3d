@@ -16,6 +16,8 @@ export type Layer =
   | 'WELD'
   | 'FIELD'
   | 'SUPPORT'
+  /** Trazado simulado: todavía no está en la obra */
+  | 'SIMULADO'
   /** Obra civil: bateas */
   | 'CIVIL'
   | 'HATCH'
@@ -32,7 +34,7 @@ export type IsoTheme = 'plant3d' | 'mono';
 
 export type Prim =
   | { k: 'line'; a: Pt; b: Pt; w: number; layer: Layer; dash?: boolean }
-  | { k: 'poly'; pts: Pt[]; closed: boolean; w: number; layer: Layer; fill?: boolean }
+  | { k: 'poly'; pts: Pt[]; closed: boolean; w: number; layer: Layer; fill?: boolean; dash?: boolean }
   | { k: 'circle'; c: Pt; r: number; w: number; layer: Layer; fill?: boolean }
   | { k: 'text'; p: Pt; s: string; size: number; layer: Layer; angle?: number; align?: 'l' | 'c' | 'r'; bold?: boolean }
   /** Foto JPEG: `p` es la esquina inferior izquierda, `ref` la clave en Sheet.images */
@@ -67,6 +69,7 @@ export const PLANT3D_COLORS: Record<Layer, [number, number, number]> = {
   WELD: [0.08, 0.1, 0.14],
   FIELD: [0.85, 0.3, 0],
   SUPPORT: [0.06, 0.24, 0.56],
+  SIMULADO: [0.62, 0.05, 0.72],
   CIVIL: [0.45, 0.4, 0.33],
   HATCH: [0.42, 0.48, 0.56],
   TABLE: [0.06, 0.2, 0.65],
@@ -86,6 +89,7 @@ export const MONO_COLORS: Record<Layer, [number, number, number]> = {
   WELD: [0, 0, 0],
   FIELD: [0.2, 0.2, 0.2],
   SUPPORT: [0.1, 0.1, 0.1],
+  SIMULADO: [0, 0, 0],
   CIVIL: [0.35, 0.35, 0.35],
   HATCH: [0.45, 0.45, 0.45],
   TABLE: [0, 0, 0],

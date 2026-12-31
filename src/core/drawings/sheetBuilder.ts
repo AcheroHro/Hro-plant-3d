@@ -16,6 +16,7 @@ const TEXT_OVER: Partial<Record<Layer, number>> = {
   WELD: 70,
   FIELD: 80,
   SUPPORT: 60,
+  SIMULADO: 130,
   DIM: 85,
   TEXT: 45,
   CIVIL: 30,
@@ -30,6 +31,7 @@ const LINE_OVER: Partial<Record<Layer, number>> = {
   WELD: 6,
   FIELD: 7,
   SUPPORT: 5,
+  SIMULADO: 9,
   DIM: 3,
   TEXT: 5,
   CIVIL: 2,
@@ -48,7 +50,7 @@ interface Obstacle {
   a: Pt;
   b: Pt;
   layer: Layer;
-  /** Última búsqueda que ya lo contó */
+  /** Última búsqueda que ya lo contó; infinito = quedó tapado y no se ve */
   seen: number;
 }
 
@@ -84,8 +86,8 @@ export class SheetBuilder {
   boxes: Obb[] = [];
   /** Lugares donde no va texto, pero que una guía puede cruzar */
   private noText: Obb[] = [];
-  /** Rótulos que no entraron sin tapar otra cosa: la hoja lo avisa en sus notas */
-  omitted = 0;
+  /** Líneas cuyo rótulo no entró sin tapar otra cosa: la hoja las nombra en sus notas */
+  omitted: string[] = [];
   /** Por vista, centros de codos, tes, válvulas, soportes y equipos cuya cota no entró: también se avisa */
   omittedDims = new Map<string, number>();
   /** Puntos y cotas elegibles de cada ventana */
@@ -103,8 +105,8 @@ export class SheetBuilder {
     this.prims.push({ k: 'line', a, b, w, layer, dash });
     this.block(a, b, weight);
   }
-  poly(pts: Pt[], closed: boolean, w: number, layer: Layer, fill = false) {
-    this.prims.push({ k: 'poly', pts, closed, w, layer, fill });
+  poly(pts: Pt[], closed: boolean, w: number, layer: Layer, fill = false, dash = false) {
+    this.prims.push({ k: 'poly', pts, closed, w, layer, fill, ...(dash ? { dash } : {}) });
     const n = pts.length;
     for (let i = 0; i < (closed ? n : n - 1); i++) this.block(pts[i], pts[(i + 1) % n], layer);
   }
@@ -162,6 +164,38 @@ export class SheetBuilder {
     }
   }
 
+  /** Lo que ya se dibujó debajo de un relleno convexo (antihorario) no se ve: un rótulo lo puede pisar */
+  hideUnder(hull: Pt[]) {
+    if (hull.length < 3) return;
+    const xs = hull.map((p) => p[0]);
+    const ys = hull.map((p) => p[1]);
+    const cut: { o: Obstacle; t0: number; t1: number }[] = [];
+    this.near(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), (o) => {
+      const d = sub(o.b, o.a);
+      let t0 = 0;
+      let t1 = 1;
+      for (let i = 0; i < hull.length && t0 < t1; i++) {
+        const p = hull[i];
+        const e = sub(hull[(i + 1) % hull.length], p);
+        // Adentro: num + t·den > 0. El propio borde del relleno sí se ve
+        const num = e[0] * (o.a[1] - p[1]) - e[1] * (o.a[0] - p[0]) - 1e-3 * len(e);
+        const den = e[0] * d[1] - e[1] * d[0];
+        if (Math.abs(den) < 1e-12) {
+          if (num <= 0) t1 = t0;
+        } else if (den > 0) t0 = Math.max(t0, -num / den);
+        else t1 = Math.min(t1, -num / den);
+      }
+      if (t1 - t0 > 1e-6) cut.push({ o, t0, t1 });
+      return false;
+    });
+    for (const { o, t0, t1 } of cut) {
+      o.seen = Infinity;
+      const at = (t: number): Pt => add(o.a, mul(sub(o.b, o.a), t));
+      if (t0 > 1e-6) this.index({ a: o.a, b: at(t0), layer: o.layer, seen: 0 });
+      if (t1 < 1 - 1e-6) this.index({ a: at(t1), b: o.b, layer: o.layer, seen: 0 });
+    }
+  }
+
   /** Obstáculos cerca de un rectángulo, sin repetir. Corta cuando `visit` devuelve `true` */
   private near(x0: number, y0: number, x1: number, y1: number, visit: (o: Obstacle) => boolean) {
     const stamp = ++this.query;
@@ -171,7 +205,7 @@ export class SheetBuilder {
         const cell = this.cells.get(cx * 4096 + cy);
         if (!cell) continue;
         for (const o of cell) {
-          if (o.seen === stamp) continue;
+          if (o.seen >= stamp) continue;
           o.seen = stamp;
           if (Math.max(o.a[0], o.b[0]) < x0 || Math.min(o.a[0], o.b[0]) > x1 || Math.max(o.a[1], o.b[1]) < y0 || Math.min(o.a[1], o.b[1]) > y1) continue;
           if (visit(o)) return;

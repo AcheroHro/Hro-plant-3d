@@ -56,7 +56,7 @@ describe('Cotas de las vistas 2D', () => {
 });
 
 describe('Rótulos de línea', () => {
-  it('una línea tapada se rotula donde se ve; si no se ve en ningún lado, dice que está detrás', async () => {
+  it('una línea tapada se rotula donde se ve; si no se ve en ningún lado, la hoja lo dice en sus notas', async () => {
     const spec = await loadSpec('AES-CS150-A53');
     const p = spec.findPipe(1.5)!;
     const build = (backLength: number) => {
@@ -67,12 +67,16 @@ describe('Rótulos de línea', () => {
     };
     const names = (s: Sheet) => labels(s).map((l) => l.text).sort();
     expect(names(build(2600))).toEqual(['L-1 · 1-1/2"', 'L-2 · 1-1/2"']);
-    expect(names(build(1500))).toEqual(['L-1 · 1-1/2"', 'L-2 · 1-1/2" (detrás)']);
-    // La guía cae pasando el final de la línea de adelante
+    expect(names(build(1500))).toEqual(['L-1 · 1-1/2"']);
+    expect(texts(build(1500)).some((t) => /Detrás de otras piezas, sin nombre en este plano: L-2\./.test(t.s))).toBe(true);
+    expect(texts(build(2600)).some((t) => /Detrás de otras/.test(t.s))).toBe(false);
+    // El nombre (o su guía) cae pasando el final de la línea de adelante, a los 1500 mm: 75 mm de papel
     const s = build(2600);
-    const guide = labels(s).find((l) => l.text.startsWith('L-2'))!.guide!;
-    const front = labels(s).find((l) => l.text.startsWith('L-1'))!.guide;
-    if (front) expect(guide.b[0]).toBeGreaterThan(front.b[0]);
+    const x = (line: string) => {
+      const l = labels(s).find((q) => q.text.startsWith(line))!;
+      return l.guide ? l.guide.b[0] : texts(s, 'TEXT').find((t) => t.s === l.text)!.p[0];
+    };
+    expect(x('L-2') - x('L-1')).toBeGreaterThan(37.5);
   });
 
   it('skid real: en el corte de la fila de atrás, cada rótulo junto a otro caño lleva guía', async () => {
@@ -84,6 +88,53 @@ describe('Rótulos de línea', () => {
     const found = labels(s).filter((l) => /L09|L13/.test(l.text));
     expect(found).toHaveLength(2);
     for (const l of found) expect(l.guide, l.text).toBeDefined();
+  });
+});
+
+describe('Nombres del skid real, una hoja por vista', () => {
+  const skid = async () => {
+    const spec = await loadSpec('AES-CS150-A53');
+    const files = listFixtures('pcf/acido', '.pcf').map((name) => ({ name, content: readFixtureText('pcf/acido', name) }));
+    return PcfImporter.importBatch(files, { specReader: spec, activeSpec: 'AES-CS150-A53' }).graph;
+  };
+  const named = (s: Sheet) => labels(s).map((l) => l.text.split(' · ')[0]);
+
+  it('cada línea sale una sola vez por vista, o la hoja dice que está tapada y en cuál verla', async () => {
+    const g = await skid();
+    const lines = new Set([...g.components.values()].map((c) => c.parameters.lineNumber!));
+    const sheets = buildOrthoSheets(g, { views: ['ALZADO', 'PERFIL', 'PLANTA'], separate: true, dims: [] }).filter((s) => !/ [B-Z]$/.test(s.name));
+    const find = (view: string) => sheets.find((s) => s.name.toLowerCase().startsWith(view))!;
+    let behind = 0;
+    for (const s of sheets) {
+      expect(new Set(named(s)).size, s.name).toBe(named(s).length);
+      const notes = texts(s, 'TEXT').filter((t) => !t.bold).sort((p, q) => q.p[1] - p.p[1]).map((t) => t.s.trim()).join(' ');
+      for (const line of lines) {
+        if (named(s).includes(line)) continue;
+        behind++;
+        const note = [...notes.matchAll(/Detrás de otras piezas, sin nombre \(ver (\w+)\): ([^.]+)\./g)].find((m) => m[2].split(', ').includes(line));
+        expect(note, `${line} en ${s.name}`).toBeTruthy();
+        expect(named(find(note![1])), `${line} en ${note![1]}`).toContain(line);
+      }
+    }
+    expect(behind).toBeGreaterThan(3);
+  });
+
+  it('un trazado simulado sale de trazos en su capa, con su nombre, su nota y sus materiales aparte', async () => {
+    const g = await skid();
+    const line = 'SKA-L03';
+    const trial = new Set([...g.components.values()].filter((c) => c.parameters.lineNumber === line).map((c) => c.id));
+    expect(trial.size).toBeGreaterThan(0);
+    const cells = (sheets: Sheet[], layer?: string) => sheets.flatMap((s) => texts(s, layer).map((t) => t.s));
+    const o = { views: ['PERFIL' as const], dims: [], showBom: true };
+    const [normal, mixed] = [buildOrthoSheets(g, o), buildOrthoSheets(g, { ...o, trial })];
+    expect(normal.some((s) => s.prims.some((p) => p.layer === 'SIMULADO'))).toBe(false);
+    const drawn = mixed[0].prims.filter((p) => p.layer === 'SIMULADO');
+    expect(drawn.some((p) => p.k === 'poly' && p.dash)).toBe(true);
+    expect(cells(mixed).some((t) => t.startsWith(`${line} · `) && t.endsWith('(simulado)'))).toBe(true);
+    expect(cells(mixed).some((t) => /trazado simulado, no está en la obra: SKA-L03/.test(t))).toBe(true);
+    expect(cells(mixed)).toContain('MATERIALES DEL TRAZADO SIMULADO');
+    const dxf = sheetsToDxf(mixed);
+    expect(dxf).toMatch(/\n8\nSIMULADO\n6\nDASHED\n/);
   });
 });
 

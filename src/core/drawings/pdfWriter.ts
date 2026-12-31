@@ -70,7 +70,7 @@ function primOps(p: Prim, theme: IsoTheme): string {
     case 'poly': {
       const path = p.pts.map((pt, i) => `${f(pt[0])} ${f(pt[1])} ${i ? 'l' : 'm'}`).join(' ');
       const op = p.fill ? 'b' : p.closed ? 's' : 'S';
-      return `${color(c, true)} ${color(c, false)} ${f(p.w)} w [] 0 d ${path} ${op}`;
+      return `${color(c, true)} ${color(c, false)} ${f(p.w)} w ${p.dash ? '[2.4 1.6] 0 d' : '[] 0 d'} ${path} ${op}`;
     }
     case 'circle':
       return `${color(c, true)} ${color(c, false)} ${f(p.w)} w [] 0 d ${circlePath(p.c[0], p.c[1], p.r)} ${p.fill ? 'b' : 's'}`;

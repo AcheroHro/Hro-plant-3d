@@ -5,7 +5,7 @@ import { STRUCTURE_PRESETS, StructuralElement } from '../structure/structureCata
 import { shapeOf, SUPPORT_SHAPES } from '../supports/supportTypes';
 import type { Component, ComponentType, SupportKind, SupportMark } from '../../types/piping';
 import { drawDimLine } from './isoDimensions';
-import { lineKey, lineTags } from './orthoLabels';
+import { lineName, lineTags } from './orthoLabels';
 import { dimPoints } from './dimPoints';
 import { meshOutline } from './meshOutline';
 import { DimAxis, DimPick, DimPoint, DimTargets, DimWindow, dimId, OrthoDims, packDims } from './orthoDims';
@@ -13,7 +13,7 @@ import { fittingCenter } from '../graph/fittingCenter';
 import { buildBom, fmtNd, titleRows, VALVE_TITLE, valveRows } from './isoTables';
 import { drawSpec, sheetList, specHeight, TABLE_GAP, tablePages, TableSpec } from './isoTableSheet';
 import { Body, ClipBox, clipConvex, equipmentBodies, pipingBodies, ring, structureBodies } from './orthoSolids';
-import { Obb, add, obb, obbOverlap, segmentHitsObb } from './paperGeometry';
+import { Obb, add, obb, obbOverlap, segmentHitsObb, sub } from './paperGeometry';
 import { IsoTheme, Layer, PAPER, PaperSize, Pt, Sheet, fitText, textWidth } from './sheet';
 import { DrawArea, SheetBuilder } from './sheetBuilder';
 
@@ -66,6 +66,8 @@ export interface OrthoOptions {
   structures?: StructuralElement[];
   /** Equipos, estructura y bateas de la maqueta 3D (cuerpos convexos en coordenadas de planta) */
   reference?: ReferenceItem[];
+  /** Piezas de un trazado simulado, que todavía no está en la obra: van de trazos, con otro color y materiales aparte */
+  trial?: ReadonlySet<string>;
   /** Una hoja por vista, más grande, en vez de todas juntas */
   separate?: boolean;
   views?: OrthoView[];
@@ -169,7 +171,16 @@ interface View {
   bodies: Body[];
   ext: Rect;
   clipBox: ClipBox | null;
+  /** Líneas y equipos que en esta vista quedan enteros detrás de otras piezas: no llevan nombre y la hoja lo dice */
+  hidden: Set<string>;
+  /** Líneas y equipos con nombre que hay en esta vista */
+  names?: Set<string>;
+  /** Qué puntos quedan tapados, ya calculado para cada escala */
+  cover: Map<number, Covered>;
 }
+
+/** ¿Otra pieza tapa ese punto de la línea o equipo `key`? */
+type Covered = (point: THREE.Vector3, key: string) => boolean;
 
 interface ViewportRect {
   x0: number;
@@ -234,7 +245,7 @@ function collectWithBox(graph: PipingGraph, view: OrthoView, o: OrthoOptions, bo
     const b: Body = { id: it.id, kind: it.kind, solids: it.solids };
     if (!box || touches(b, box)) bodies.push(b);
   }
-  return { view, bodies, ext: extents(view, bodies), clipBox: box };
+  return { view, bodies, ext: extents(view, bodies), clipBox: box, hidden: new Set(), cover: new Map() };
 }
 
 function collect(graph: PipingGraph, view: OrthoView, o: OrthoOptions): View {
@@ -312,6 +323,7 @@ export function buildOrthoSheets(graph: PipingGraph, options: OrthoOptions = {})
       computeAutoDetailBox(graph, options.equipment, options.structures, options.ids);
     const detailView = detailBox ? collectWithBox(graph, baseViewType, options, detailBox) : null;
     const detail = detailView && detailView.bodies.length ? detailView : null;
+    for (const v of detail ? [baseView, detail] : [baseView]) findHidden(graph, v, options);
     return assemble(graph, options, [
       { views: detail ? [baseView, detail] : [baseView], isoQuad: false, draw: (place) => buildDetailSheet(graph, baseView, detail, detailBox, options, place) }
     ]);
@@ -321,10 +333,12 @@ export function buildOrthoSheets(graph: PipingGraph, options: OrthoOptions = {})
   const views = wanted.map((v) => collect(graph, v, options)).filter((v) => v.bodies.length);
   if (!views.length) return [];
   const groups = options.separate ? views.map((v) => [v]) : [views];
+  for (const v of views) findHidden(graph, v, options);
   return assemble(
     graph,
     options,
-    groups.map((g) => ({ views: g, isoQuad: hasIsoQuad(g, options), draw: (place) => buildSheet(graph, g, views, options, place) }))
+    groups.map((g) => ({ views: g, isoQuad: hasIsoQuad(g, options), draw: (place) => buildSheet(graph, g, views, options, place) })),
+    views
   );
 }
 
@@ -347,7 +361,7 @@ interface SheetPlan {
 }
 
 /** Dibuja las láminas y, para las que no tienen lugar, sus tablas completas en hojas B, C… */
-function assemble(graph: PipingGraph, o: OrthoOptions, plans: SheetPlan[]): Sheet[] {
+function assemble(graph: PipingGraph, o: OrthoOptions, plans: SheetPlan[], all: View[] = []): Sheet[] {
   const size = o.paper ?? 'A3';
   const small = size === 'A4';
   const letter = (n: number) => String.fromCharCode(65 + n);
@@ -356,8 +370,8 @@ function assemble(graph: PipingGraph, o: OrthoOptions, plans: SheetPlan[]): Shee
     const wantsKey = !p.isoQuad && (o.showKeyPlan ?? true);
     const side = make(orthoColumnWidth(size));
     // Antes de mandar las tablas a otra hoja se les da el lugar de la miniatura
-    const key = wantsKey && sideFits(side, p.views, o, true);
-    const fit = !o.separateTables && side.length > 0 && (key || sideFits(side, p.views, o, false));
+    const key = wantsKey && sideFits(graph, side, p.views, all, o, true);
+    const fit = !o.separateTables && side.length > 0 && (key || sideFits(graph, side, p.views, all, o, false));
     return { ...p, side: fit ? side : null, key: fit ? key : wantsKey, layout: fit || !side.length ? null : tablePages(make, size, MARGIN, stripHeight(size)), content: JSON.stringify(side.map((t) => [t.id, t.rows])) };
   });
   // Con una hoja por vista las tablas suelen ser las mismas: salen una sola vez, detrás de la primera
@@ -535,27 +549,27 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
   };
 
   // Cada línea se rotula una sola vez por hoja: en la vista donde se la ve más larga y sin otra línea que la tape
-  const owner = new Map<string, { view: OrthoView; len: number; hidden: boolean }>();
-  for (const v of views) {
+  const owner = new Map<string, { view: OrthoView; len: number }>();
+  for (const v of views.length > 1 ? views : []) {
     const at = mapOf(v);
     const { u, v: w } = PROJ[v.view];
     const P = (p: THREE.Vector3) => at(u(p), w(p));
-    for (const t of lineTags(graph, v.bodies, P, { showBop: o.showBop, covered: coverTest(graph, v, P) })) {
+    for (const t of lineTags(graph, v.bodies, P, { showBop: o.showBop, covered: coverTest(graph, v, k, o) })) {
       const cur = owner.get(t.key);
-      const better = cur && (t.hidden === cur.hidden ? t.len > cur.len + 0.5 : cur.hidden);
-      if (!cur || better) owner.set(t.key, { view: v.view, len: t.len, hidden: t.hidden });
+      if (!v.hidden.has(t.key) && (!cur || t.len > cur.len + 0.5)) owner.set(t.key, { view: v.view, len: t.len });
     }
   }
 
-  for (const v of views) {
-    const vp = viewportRectFor(v, mapOf(v), area);
-    drawView(b, graph, v, mapOf(v), o, all, (key) => owner.get(key)?.view === v.view, {
+  const labels = views.map((v) => {
+    const vp = viewportRectFor(v, mapOf(v), area, gapX / 2);
+    return drawView(b, graph, v, mapOf(v), o, all, (key) => views.length === 1 || owner.get(key)?.view === v.view, {
       win: v.view,
       den,
       badge: VIEW_NUM[v.view],
       viewport: vp
     });
-  }
+  });
+  for (const draw of labels) draw();
 
   // Cuarta ventana "VISTA 3D" en el cuadrante inferior derecho libre cuando están las 3 vistas juntas
   const isoQuad = hasIsoQuad(views, o);
@@ -585,7 +599,7 @@ function buildSheet(graph: PipingGraph, views: View[], all: View[], o: OrthoOpti
         : 'DISPOSICIÓN GENERAL';
   const sheetTitle = o.viewName?.trim() || (views.length === 1 && !o.docKind ? viewTitle(views[0].view, o) : defaultDocTitle);
 
-  drawTechnical(b, graph, views, o, place, sheetTitle, `1:${den}`);
+  drawTechnical(b, graph, views, all, o, place, sheetTitle, `1:${den}`);
 
   const sheetName =
     o.docKind === 'plan' && views.length === 1
@@ -641,12 +655,12 @@ function buildDetailSheet(
   };
 
   const mainFit = fitView(baseView, leftArea, o.fixedScale ?? undefined);
-  drawView(b, graph, baseView, mainFit.at, o, [baseView], () => true, {
+  const labels = [drawView(b, graph, baseView, mainFit.at, o, [baseView], () => true, {
     win: baseView.view,
     den: mainFit.den,
     badge: '1',
     viewport: viewportRectFor(baseView, mainFit.at, leftArea)
-  });
+  })];
 
   // Recuadro discontinuo de llamada DETALLE D1 sobre la vista general
   if (detailBox && detailView) {
@@ -692,31 +706,34 @@ function buildDetailSheet(
     );
     const detailDen = pickScale(Math.max(needed, Math.min(mainFit.den / zoom, needed)));
     const detailFit = fitView(detailView, rightArea, detailDen);
-    drawView(b, graph, detailView, detailFit.at, { ...o, box: detailBox ?? o.box }, [detailView], () => true, {
+    labels.push(drawView(b, graph, detailView, detailFit.at, { ...o, box: detailBox ?? o.box }, [detailView], () => true, {
       win: 'D1',
       den: detailFit.den,
       badge: 'D1',
       titleOverride: 'DETALLE D1 (AMPLIADO)',
       viewport: viewportRectFor(detailView, detailFit.at, rightArea)
-    });
+    }));
   }
+  for (const draw of labels) draw();
 
   if (baseView.view === 'PLANTA') {
     drawPlanNorth(b, [leftArea.x0 + 8, leftArea.y1 - 11]);
   }
 
   const sheetTitle = o.viewName?.trim() || `${DOC_TITLES.detail} · ${TITLE[baseView.view].split(' ')[0]}`;
-  drawTechnical(b, graph, detailView ? [baseView, detailView] : [baseView], o, place, sheetTitle, `1:${mainFit.den}`);
+  drawTechnical(b, graph, detailView ? [baseView, detailView] : [baseView], [], o, place, sheetTitle, `1:${mainFit.den}`);
   return { sheet: { name: 'Detalle D1', width: W, height: H, prims: b.prims, theme: o.theme ?? 'plant3d', ...(b.dimTargets.length ? { dimTargets: b.dimTargets } : {}) }, title: sheetTitle };
 }
 
-function viewportRectFor(view: View, at: Map2, bounds: DrawArea): ViewportRect {
+/** `room`: espacio que sobra a cada lado; el marco lo aprovecha para que los nombres queden adentro */
+function viewportRectFor(view: View, at: Map2, bounds: DrawArea, room = 0): ViewportRect {
+  const wide = Math.max(0, Math.min(30, room - 4));
   const c0 = at(view.ext.u0, view.ext.v0);
   const c1 = at(view.ext.u1, view.ext.v1);
   return {
-    x0: Math.max(bounds.x0 + 0.5, c0[0] - PAD.left + 2),
+    x0: Math.max(bounds.x0 + 0.5, c0[0] - PAD.left + 2 - wide),
     y0: Math.max(bounds.y0 + 0.5, c0[1] - PAD.bottom + 2),
-    x1: Math.min(bounds.x1 - 0.5, c1[0] + PAD.right - 2),
+    x1: Math.min(bounds.x1 - 0.5, c1[0] + PAD.right - 2 + wide),
     y1: Math.min(bounds.y1 - 0.5, c1[1] + PAD.top - 1)
   };
 }
@@ -724,10 +741,51 @@ function viewportRectFor(view: View, at: Map2, bounds: DrawArea): ViewportRect {
 const titleHeight = (size: PaperSize) => (size === 'A4' ? 46 : 54);
 const revHeight = (size: PaperSize) => (size === 'A4' ? 13 : 14);
 const noteLine = (size: PaperSize) => (size === 'A4' ? 2.6 : 2.9);
+const noteSize = (size: PaperSize) => (size === 'A4' ? 1.55 : 1.75);
 const maxNotes = (size: PaperSize) => (size === 'A4' ? 5 : 7);
 const keyHeight = (size: PaperSize) => (size === 'A4' ? 26 : 36);
 /** Alto de la franja de abajo en las láminas sin columna de tablas */
 const stripHeight = (size: PaperSize) => (size === 'A4' ? 22 : 27);
+
+/** Notas numeradas, partidas en los renglones que hagan falta: una lista de líneas cortada con puntos suspensivos no sirve */
+function noteLines(notes: string[], size: PaperSize, width: number): string[] {
+  const s = noteSize(size);
+  const out: string[] = [];
+  notes.forEach((note, i) => {
+    let row = `${i + 1}.`;
+    for (const word of note.split(' ')) {
+      if (textWidth(`${row} ${word}`, s) > width - 3.6 && row.trim().length > 3) {
+        out.push(row);
+        row = '   ';
+      }
+      row += ` ${word}`;
+    }
+    out.push(fitText(row, s, width - 3.6));
+  });
+  return out.slice(0, maxNotes(size));
+}
+
+/** Lo que en esta hoja queda sin nombre porque otra pieza lo tapa, y en qué hoja se lo ve */
+function hiddenNotes(views: View[], all: View[], o: OrthoOptions): string[] {
+  if (o.showLineLabels === false) return [];
+  const groups = new Map<string, string[]>();
+  for (const name of new Set(views.flatMap((v) => [...v.hidden]))) {
+    // Si alguna vista de la hoja la muestra (o no la tiene tapada), ahí está su nombre
+    if (views.some((v) => !v.hidden.has(name) && v.names?.has(name))) continue;
+    const other = all.find((v) => !views.includes(v) && !v.hidden.has(name) && v.names?.has(name));
+    const where = other ? `(ver ${TITLE[other.view].split(' ')[0].toLowerCase()})` : '';
+    groups.set(where, [...(groups.get(where) ?? []), name]);
+  }
+  return [...groups]
+    .sort((p, q) => q[0].length - p[0].length)
+    .map(([where, names]) => `Detrás de otras piezas, sin nombre ${where || (all.length > 1 ? 'en ninguna vista' : 'en este plano')}: ${names.sort((p, q) => p.localeCompare(q, 'es', { numeric: true })).join(', ')}.`);
+}
+
+function trialNotes(graph: PipingGraph, views: View[], o: OrthoOptions): string[] {
+  const shown = new Set(views.flatMap((v) => v.bodies.map((x) => x.id)));
+  const names = new Set([...graph.components.values()].filter((c) => o.trial?.has(c.id) && shown.has(c.id)).map((c) => lineName(graph, c)));
+  return names.size ? [`De trazos: trazado simulado, no está en la obra: ${[...names].join(', ')}.`] : [];
+}
 
 /** Quien lee el papel tiene que saber que las cotas no son todas, y si falta alguna de las elegidas */
 function pickedNotes(dims: DimPick[], targets: DimTargets[]): string[] {
@@ -741,7 +799,7 @@ function pickedNotes(dims: DimPick[], targets: DimTargets[]): string[] {
   ];
 }
 
-function generalNotes(views: View[], o: OrthoOptions, omitted: number, omittedDims: ReadonlyMap<string, number>, targets: DimTargets[]): string[] {
+function generalNotes(graph: PipingGraph, views: View[], all: View[], o: OrthoOptions, omitted: string[], omittedDims: ReadonlyMap<string, number>, targets: DimTargets[]): string[] {
   const cutNotes = views
     .filter((v) => o.cuts?.[v.view] !== undefined)
     .map((v) => {
@@ -756,7 +814,9 @@ function generalNotes(views: View[], o: OrthoOptions, omitted: number, omittedDi
     });
   return [
     ...(Array.isArray(o.dims) ? pickedNotes(o.dims, targets) : []),
-    ...(omitted ? [`${omitted} rótulos de línea omitidos: no entran a esta escala. Probá un papel más grande o menos líneas.`] : []),
+    ...trialNotes(graph, views, o),
+    ...hiddenNotes(views, all, o),
+    ...(omitted.length ? [`Sin lugar para el nombre a esta escala: ${omitted.join(', ')}. Probá un papel más grande o menos líneas.`] : []),
     ...(omittedDims.size ? [`Centros de pieza sin cota por falta de lugar: ${[...omittedDims].map(([view, n]) => `vista ${view} (${n})`).join(', ')}. Ampliá con un detalle.`] : []),
     ...cutNotes,
     ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
@@ -770,17 +830,17 @@ function generalNotes(views: View[], o: OrthoOptions, omitted: number, omittedDi
       ? []
       : [o.showBop ? 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones BOP EL. a fondo de caño.' : 'Cotas en mm a centro de accesorio, válvula y soporte. Elevaciones al eje.']),
     'Proyección primer diedro (ISO-E).'
-  ].slice(0, maxNotes(o.paper ?? 'A3'));
+  ];
 }
 
 /** Borde de arriba de las notas: hasta ahí llegan las tablas de la columna */
 const notesTop = (size: PaperSize, notes: number) => MARGIN + titleHeight(size) + revHeight(size) + 2.2 + notes * noteLine(size) + 4;
 
 /** ¿Entran todas las tablas, completas, en la columna? Reserva los renglones de rótulos y cotas omitidos, que recién se saben al dibujar */
-function sideFits(tables: TableSpec[], views: View[], o: OrthoOptions, key: boolean): boolean {
+function sideFits(graph: PipingGraph, tables: TableSpec[], views: View[], all: View[], o: OrthoOptions, key: boolean): boolean {
   const size = o.paper ?? 'A3';
   const used = tables.reduce((n, t) => n + specHeight(t) + TABLE_GAP, 0) + (key ? keyHeight(size) + 2.4 : 0);
-  return PAPER[size].height - MARGIN - used >= notesTop(size, generalNotes(views, o, 1, new Map(Array.isArray(o.dims) ? [] : [['1', 1]]), [{ view: 'PLANTA', points: [], drawn: [], lost: ['1'], crowded: ['1'] }]).length);
+  return PAPER[size].height - MARGIN - used >= notesTop(size, noteLines(generalNotes(graph, views, all, o, ['1'], new Map(Array.isArray(o.dims) ? [] : [['1', 1]]), [{ view: 'PLANTA', points: [], drawn: [], lost: ['1'], crowded: ['1'] }]), size, orthoColumnWidth(size)).length);
 }
 
 /** Tablas de lo que se ve en esas vistas, para una columna de ese ancho */
@@ -788,6 +848,10 @@ function orthoTables(graph: PipingGraph, views: View[], o: OrthoOptions, width: 
   const shows = (id: OrthoTableId) => !o.hiddenTables?.includes(id) && (id !== 'materials' || !!o.showBom);
   const shown = new Set(views.flatMap((v) => v.bodies.map((x) => x.id)));
   const comps = [...graph.components.values()].filter((c) => shown.has(c.id));
+  // Lo simulado va aparte: mezclado, la lista de lo que hay no serviría
+  const own = comps.filter((c) => !o.trial?.has(c.id));
+  const trial = comps.filter((c) => o.trial?.has(c.id));
+  const trialNames = new Set(trial.map((c) => c.parameters.lineNumber || graph.activeLineNumber || '—'));
   const lines = new Map<string, { nd: Set<number>; n: number }>();
   for (const c of comps) {
     const id = c.parameters.lineNumber || graph.activeLineNumber || '—';
@@ -811,7 +875,7 @@ function orthoTables(graph: PipingGraph, views: View[], o: OrthoOptions, width: 
       ],
       rows: [...lines]
         .sort((p, q) => p[0].localeCompare(q[0], 'es', { numeric: true }))
-        .map(([id, l]) => [id, [...l.nd].sort((p, q) => q - p).map(fmtNd).join(', '), String(l.n)])
+        .map(([id, l]) => [trialNames.has(id) ? `${id} (simulada)` : id, [...l.nd].sort((p, q) => q - p).map(fmtNd).join(', '), String(l.n)])
     },
     {
       id: 'equipment',
@@ -861,7 +925,7 @@ function orthoTables(graph: PipingGraph, views: View[], o: OrthoOptions, width: 
         { h: 'Largo mm', w: 18, align: 'r' },
         { h: 'Descripción', w: width - 42, align: 'l' }
       ],
-      rows: valveRows(comps).map((v) => [String(v.qty), v.nd, v.length, v.description])
+      rows: valveRows(own).map((v) => [String(v.qty), v.nd, v.length, v.description])
     }
   ];
   if (shows('materials')) {
@@ -876,15 +940,19 @@ function orthoTables(graph: PipingGraph, views: View[], o: OrthoOptions, width: 
         { h: 'ND', w: 15, align: 'c' },
         { h: 'Cant', w: 15, align: 'r' }
       ],
-      rows: buildBom(graph, comps, supports, (p, z) => shown.has(p) || shown.has(z)).map((q) => [String(q.item), q.description, q.nd, q.qty])
+      rows: buildBom(graph, own, supports, (p, z) => shown.has(p) || shown.has(z)).map((q) => [String(q.item), q.description, q.nd, q.qty])
     });
+  }
+  if (shows('materials') && trial.length) {
+    const base = tables[tables.length - 1];
+    tables.push({ ...base, title: 'MATERIALES DEL TRAZADO SIMULADO', rows: buildBom(graph, trial, [], (p, z) => !!o.trial?.has(p) || !!o.trial?.has(z)).map((q) => [String(q.item), q.description, q.nd, q.qty]) });
   }
   return tables.filter((t) => shows(t.id) && t.rows.length > 0);
 }
 
 /** Tablas, notas, revisiones y cajetín: en la columna derecha, o en la franja de abajo si las tablas no van al lado */
-function drawTechnical(b: SheetBuilder, graph: PipingGraph, views: View[], o: OrthoOptions, place: TablePlace, title: string, scale: string) {
-  const notes = generalNotes(views, o, b.omitted, b.omittedDims, b.dimTargets);
+function drawTechnical(b: SheetBuilder, graph: PipingGraph, views: View[], all: View[], o: OrthoOptions, place: TablePlace, title: string, scale: string) {
+  const notes = generalNotes(graph, views, all, o, b.omitted, b.omittedDims, b.dimTargets);
   if (!place.side) {
     drawStrip(b, graph, o, { where: place.where, notes, key: place.key, title, scale });
     return;
@@ -893,10 +961,10 @@ function drawTechnical(b: SheetBuilder, graph: PipingGraph, views: View[], o: Or
   const small = size === 'A4';
   const rightW = orthoColumnWidth(size);
   const tx = b.width - MARGIN - rightW;
-  const top = notesTop(size, notes.length);
-  const noteSize = small ? 1.55 : 1.75;
+  const rows = noteLines(notes, size, rightW);
+  const top = notesTop(size, rows.length);
   b.text([tx + 1.8, top - 2.3], 'NOTAS GENERALES', small ? 1.7 : 1.9, 'TABLE', { bold: true });
-  notes.forEach((n, i) => b.text([tx + 1.8, top - 4 - (i + 1) * noteLine(size)], fitText(`${i + 1}. ${n}`, noteSize, rightW - 3.6), noteSize, 'TEXT'));
+  rows.forEach((n, i) => b.text([tx + 1.8, top - 4 - (i + 1) * noteLine(size)], n, noteSize(size), 'TEXT'));
 
   let y = b.height - MARGIN;
   if (place.key) {
@@ -923,11 +991,10 @@ function drawStrip(
   const h = stripHeight(size);
   const top = MARGIN + h;
   const notesW = small ? 74 : 104;
-  const noteSize = small ? 1.55 : 1.75;
   let x = MARGIN;
   b.line([MARGIN, top], [b.width - MARGIN, top], 0.4, 'FRAME');
   b.text([x + 1.8, top - 4.4], fitText(where, 2.6, notesW - 3.6, true), 2.6, 'TEXT', { bold: true });
-  notes.forEach((n, i) => b.text([x + 1.8, top - 8 - i * noteLine(size)], fitText(`${i + 1}. ${n}`, noteSize, notesW - 3.6), noteSize, 'TEXT'));
+  noteLines(notes, size, notesW).forEach((n, i) => b.text([x + 1.8, top - 8 - i * noteLine(size)], n, noteSize(size), 'TEXT'));
   x += notesW;
   if (key) {
     const w = small ? 34 : 44;
@@ -1080,7 +1147,7 @@ function drawIsoReferenceBox(b: SheetBuilder, graph: PipingGraph, o: OrthoOption
   for (const c of graph.components.values()) {
     if (o.ids && !o.ids.has(c.id)) continue;
     if (c.ports.length >= 2) {
-      pushSeg(c.ports[0].position, c.ports[1].position, c.type === 'PIPE' ? 'PIPE' : 'SYMBOL', c.type === 'PIPE' ? 0.34 : 0.28);
+      pushSeg(c.ports[0].position, c.ports[1].position, o.trial?.has(c.id) ? 'SIMULADO' : c.type === 'PIPE' ? 'PIPE' : 'SYMBOL', c.type === 'PIPE' ? 0.34 : 0.28);
     } else if (c.centerline.length >= 2) {
       for (let i = 1; i < c.centerline.length; i++) {
         pushSeg(c.centerline[i - 1], c.centerline[i], 'PIPE', 0.3);
@@ -1231,7 +1298,7 @@ function drawView(
   all: View[],
   tagged: (key: string) => boolean,
   meta: DrawViewMeta
-) {
+): () => void {
   const { u, v, near, eye } = PROJ[view.view];
   const { ext } = view;
   const P = (p: THREE.Vector3): Pt => at(u(p), v(p));
@@ -1241,6 +1308,9 @@ function drawView(
 
   // 1) Marco de ventana gráfica MVPORT, marcas de corte/empalme y línea de terreno
   b.rect(vp.x0, vp.y0, vp.x1 - vp.x0, vp.y1 - vp.y0, 0.16, 'FADED');
+  // Un nombre va adentro o afuera del marco, no partido por la línea
+  for (const x of [vp.x0, vp.x1]) b.keepTextOff(obb([x, (vp.y0 + vp.y1) / 2], 0.2, (vp.y1 - vp.y0) / 2));
+  for (const y of [vp.y0, vp.y1]) b.keepTextOff(obb([(vp.x0 + vp.x1) / 2, y], (vp.x1 - vp.x0) / 2, 0.2));
   drawViewportTicks(b, view, at, vp);
   if (view.clipBox) drawMatchLines(b, view, vp, o);
   if (o.showGrid !== false) drawStructuralGrid(b, view, at, vp, o);
@@ -1264,7 +1334,8 @@ function drawView(
     .map((body) => ({ body, d: Math.max(...body.solids.flat().map(near)) }))
     .sort((x, y) => x.d - y.d);
   for (const { body } of order) {
-    const layer: Layer = body.kind === 'pipe' ? 'PIPE' : body.kind === 'fitting' ? 'SYMBOL' : 'SUPPORT';
+    const trial = !!o.trial?.has(body.id);
+    const layer: Layer = trial ? 'SIMULADO' : body.kind === 'pipe' ? 'PIPE' : body.kind === 'fitting' ? 'SYMBOL' : 'SUPPORT';
     const w = body.kind === 'pipe' ? 0.3 : body.kind === 'fitting' ? 0.26 : 0.22;
 
     if (useSingleLine(body, o.pipeStyle) && body.singleLine?.length) {
@@ -1273,7 +1344,7 @@ function drawView(
         for (let i = 1; i < pts.length; i++) drawMaskStrip(b, pts[i - 1], pts[i], 0.45);
       }
       for (const pts of lines2d) {
-        if (pts.length >= 2) b.poly(pts, false, body.kind === 'pipe' ? 0.48 : 0.42, layer);
+        if (pts.length >= 2) b.poly(pts, false, body.kind === 'pipe' ? 0.48 : 0.42, layer, false, trial);
       }
       const first = lines2d[0];
       if (first && first.length >= 2) {
@@ -1287,13 +1358,13 @@ function drawView(
           const ny = dx;
           const mid: Pt = [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2];
           if (body.compType === 'FLANGE') {
-            b.line([mid[0] + nx, mid[1] + ny], [mid[0] - nx, mid[1] - ny], 0.4, 'SYMBOL');
+            b.line([mid[0] + nx, mid[1] + ny], [mid[0] - nx, mid[1] - ny], 0.4, trial ? layer : 'SYMBOL');
           } else if (body.compType === 'VALVE' && segLen >= 2.2) {
             const hl = Math.min(1.6, segLen * 0.42);
             const a1: Pt = [mid[0] - dx * hl, mid[1] - dy * hl];
             const z1: Pt = [mid[0] + dx * hl, mid[1] + dy * hl];
-            b.poly([[a1[0] + nx, a1[1] + ny], [a1[0] - nx, a1[1] - ny], mid], true, 0.25, 'SYMBOL', false);
-            b.poly([[z1[0] + nx, z1[1] + ny], [z1[0] - nx, z1[1] - ny], mid], true, 0.25, 'SYMBOL', false);
+            b.poly([[a1[0] + nx, a1[1] + ny], [a1[0] - nx, a1[1] - ny], mid], true, 0.25, trial ? layer : 'SYMBOL', false);
+            b.poly([[z1[0] + nx, z1[1] + ny], [z1[0] - nx, z1[1] - ny], mid], true, 0.25, trial ? layer : 'SYMBOL', false);
           }
         }
       }
@@ -1324,9 +1395,12 @@ function drawView(
     }
 
     const flat = body.solids.filter((x) => x.length === 3);
-    const hulls = [...body.solids.filter((x) => x.length !== 3).map((x) => convexHull(x.map(P))), ...(flat.length ? meshOutline(flat, P) : [])];
-    for (const h of hulls) b.poly(h, true, w * 2, layer, true);
+    const convex = body.solids.filter((x) => x.length !== 3).map((x) => convexHull(x.map(P)));
+    const hulls = [...convex, ...(flat.length ? meshOutline(flat, P) : [])];
+    // De trazos no puede ir relleno: la máscara de abajo tapa igual
+    for (const h of hulls) b.poly(h, true, w * 2, layer, !trial, trial);
     for (const h of hulls) b.poly(h, true, 0, 'MASK', true);
+    for (const h of convex) b.hideUnder(h);
     if (body.axis) {
       const { a, b: z, r, cutA, cutB } = body.axis;
       const dir = z.clone().sub(a).normalize();
@@ -1377,8 +1451,8 @@ function drawView(
   }
   drawScaleBar(b, vp, meta.den, ty - 0.3);
 
-  // 7) Etiquetas de equipos, estructuras y líneas
-  drawViewLabels(b, graph, view, P, o, tagged);
+  // 7) Etiquetas de equipos, estructuras y líneas: cuando ya están las otras vistas de la hoja, para no pisar sus cotas
+  return () => drawViewLabels(b, graph, view, P, meta.den, o, tagged);
 }
 
 function drawSupportSymbol2D(b: SheetBuilder, kind: SupportKind, [x, y]: Pt) {
@@ -1977,19 +2051,134 @@ function drawCutMarks(b: SheetBuilder, view: View, all: View[], at: Map2, o: Ort
 /** A menos de esto de otro caño (mm de papel), un rótulo sin guía se lee como si fuera de ese caño */
 const LABEL_CLEAR = 6;
 
-/** Si en esta vista un punto de una línea queda tapado por una pieza de otra que está más adelante */
-function coverTest(graph: PipingGraph, view: View, P: (p: THREE.Vector3) => Pt): (point: THREE.Vector3, key: string) => boolean {
-  const { near } = PROJ[view.view];
-  const solids = view.bodies.filter((x) => x.kind !== 'civil').flatMap((x) => {
-    const c = graph.components.get(x.id);
-    const key = c ? lineKey(graph, c) : '';
-    return x.solids.map((s) => ({ key, front: Math.max(...s.map(near)), hull: convexHull(s.map(P)) }));
-  });
-  return (point, key) => {
-    const p = P(point);
-    const d = near(point);
-    return solids.some((s) => s.key !== key && s.front > d + 1 && insideHull(p, s.hull));
+/** Cuánto se aparta la punta de una guía del borde de lo que tapa a su caño (mm de papel) */
+const EDGE = 0.6;
+
+/** Tag de cada cuerpo que no es cañería: el de su equipo o el de la pieza de la maqueta */
+const tagOf = (o: OrthoOptions) =>
+  new Map<string, string>([...(o.equipment ?? []), ...(o.structures ?? []), ...(o.reference ?? [])].flatMap((x) => (x.tag ? [[x.id, x.tag] as const] : [])));
+
+/** Lado de cada zona del índice de cuerpos que tapan, en mm de papel */
+const COVER_CELL = 5;
+
+/** Si en esta vista, a escala `k`, un punto de una línea o de un equipo queda tapado por una pieza de otra que está más adelante */
+function coverTest(graph: PipingGraph, view: View, k: number, o: OrthoOptions): Covered {
+  const known = view.cover.get(k);
+  if (known) return known;
+  const { u, v, near } = PROJ[view.view];
+  const tags = tagOf(o);
+  type Solid = { key: string; front: number; hull: Pt[]; box: [number, number, number, number] };
+  const cells = new Map<number, Solid[]>();
+  const cell = (x: number, y: number) => Math.floor(x / COVER_CELL) * 65536 + Math.floor(y / COVER_CELL);
+  for (const body of view.bodies) {
+    if (body.kind === 'civil') continue;
+    const c = graph.components.get(body.id);
+    const key = c ? lineName(graph, c) : tags.get(body.id) ?? '';
+    for (const points of body.solids) {
+      const hull = convexHull(points.map((p): Pt => [u(p) * k, v(p) * k]));
+      // Los puntos encimados o en fila no tapan nada
+      if (hull.length < 3) continue;
+      const box: Solid['box'] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of hull) {
+        box[0] = Math.min(box[0], x - EDGE);
+        box[1] = Math.min(box[1], y - EDGE);
+        box[2] = Math.max(box[2], x + EDGE);
+        box[3] = Math.max(box[3], y + EDGE);
+      }
+      const solid: Solid = { key, front: points.reduce((m, p) => Math.max(m, near(p)), -Infinity), hull, box };
+      for (let x = Math.floor(box[0] / COVER_CELL); x <= Math.floor(box[2] / COVER_CELL); x++) {
+        for (let y = Math.floor(box[1] / COVER_CELL); y <= Math.floor(box[3] / COVER_CELL); y++) {
+          const list = cells.get(x * 65536 + y);
+          if (list) list.push(solid);
+          else cells.set(x * 65536 + y, [solid]);
+        }
+      }
+    }
+  }
+  for (const list of cells.values()) list.sort((p, q) => q.front - p.front);
+  const test: Covered = (point, key) => {
+    const [x, y] = [u(point) * k, v(point) * k];
+    const d = near(point) + 1;
+    for (const s of cells.get(cell(x, y)) ?? []) {
+      if (s.front <= d) return false;
+      if (s.key === key || x < s.box[0] || x > s.box[2] || y < s.box[1] || y > s.box[3]) continue;
+      // Con un margen: un punto pegado al borde de lo que tapa no se distingue
+      if (insideHull([x, y], s.hull) || insideHull([x - EDGE, y], s.hull) || insideHull([x + EDGE, y], s.hull) || insideHull([x, y - EDGE], s.hull) || insideHull([x, y + EDGE], s.hull)) return true;
+    }
+    return false;
   };
+  view.cover.set(k, test);
+  return test;
+}
+
+/** Partes de una pieza donde se prueba apoyar la guía de su nombre */
+const MAX_PARTS = 80;
+/** Lugar libre que se busca alrededor de esa punta (mm de papel) */
+const ROOM = 6;
+
+/** Punto a la vista de una pieza de la maqueta, el más cercano al que se prefiere; null = la tapan entera */
+function visibleSpot(view: View, ids: ReadonlySet<string>, tag: string, P: (p: THREE.Vector3) => Pt, covered: Covered, want?: THREE.Vector3): Pt | null {
+  const { near, eye } = PROJ[view.view];
+  const parts = view.bodies.filter((x) => ids.has(x.id));
+  if (!parts.length) return null;
+  const spots = parts.flatMap((x) => x.solids).map((s) => {
+    const mid = s.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(s.length);
+    // Sobre la cara de adelante de la parte
+    return { s, p: mid.clone().addScaledVector(eye, Math.max(...s.map(near)) - near(mid)), size: new THREE.Box3().setFromPoints(s).getSize(new THREE.Vector3()).length() };
+  });
+  const all = spots.map((s) => P(s.p));
+  const lo: Pt = [all.reduce((m, p) => Math.min(m, p[0]), Infinity), all.reduce((m, p) => Math.min(m, p[1]), Infinity)];
+  const hi: Pt = [all.reduce((m, p) => Math.max(m, p[0]), -Infinity), all.reduce((m, p) => Math.max(m, p[1]), -Infinity)];
+  const c: Pt = want ? P(want) : [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+  // Con lugar alrededor: la punta de la guía pegada a otra pieza se lee como si señalara a esa
+  const right = new THREE.Vector3().crossVectors(view.view === 'PLANTA' ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1), eye);
+  const up = new THREE.Vector3().crossVectors(eye, right);
+  const unit = Math.hypot(...sub(P(right), P(new THREE.Vector3())));
+  const crowd = (q: THREE.Vector3) => [right, up].flatMap((d) => [1, -1].map((s) => q.clone().addScaledVector(d, (s * ROOM) / unit))).filter((x) => covered(x, tag)).length;
+  const score = (q: THREE.Vector3) => Math.hypot(...sub(P(q), c)) + crowd(q) * 25;
+  const free = spots
+    .sort((x, y) => y.size - x.size)
+    .slice(0, MAX_PARTS)
+    // En el medio o, si algo pasa por delante, a mitad de camino de alguna punta
+    .flatMap(({ s, p }, i) => (i < 12 ? [p, ...(s.length > 24 ? s.filter((_, n) => n % Math.ceil(s.length / 24) === 0) : s).map((q) => q.clone().lerp(p, 0.5)).map((q) => q.addScaledVector(eye, near(p) - near(q)))] : [p]))
+    .filter((q) => !covered(q, tag))
+    .map((q) => ({ p: P(q), cost: score(q) }))
+    .sort((x, y) => x.cost - y.cost);
+  return free[0]?.p ?? null;
+}
+
+/** Líneas y equipos que en esta vista no se ven. Se mide a la escala que tendría sola en la hoja */
+function findHidden(graph: PipingGraph, view: View, o: OrthoOptions) {
+  const { width, height } = PAPER[o.paper ?? 'A3'];
+  const { ext } = view;
+  const k = 1 / pickScale(Math.max((ext.u1 - ext.u0) / (width - 60), (ext.v1 - ext.v0) / (height - 77), 1));
+  const { u, v } = PROJ[view.view];
+  const P = (p: THREE.Vector3): Pt => [u(p) * k, v(p) * k];
+  const covered = coverTest(graph, view, k, o);
+  view.names = new Set();
+  for (const t of lineTags(graph, view.bodies, P, { covered })) {
+    view.names.add(t.key);
+    if (t.hidden) view.hidden.add(t.key);
+  }
+  for (const [tag, it] of referenceTags(o)) {
+    const there = view.bodies.filter((x) => it.ids.has(x.id));
+    if (!there.length) continue;
+    view.names.add(tag);
+    if (there[0].kind !== 'civil' && !visibleSpot(view, it.ids, tag, P, covered)) view.hidden.add(tag);
+  }
+}
+
+/** Piezas de la maqueta con nombre: sus cuerpos y dónde se prefiere el rótulo */
+function referenceTags(o: OrthoOptions): Map<string, { ids: Set<string>; spot?: THREE.Vector3 }> {
+  const tags = new Map<string, { ids: Set<string>; spot?: THREE.Vector3 }>();
+  for (const it of o.reference ?? []) {
+    if (!it.tag) continue;
+    const t = tags.get(it.tag) ?? { ids: new Set<string>() };
+    t.ids.add(it.id);
+    if (it.labelAt) t.spot = new THREE.Vector3(...it.labelAt);
+    tags.set(it.tag, t);
+  }
+  return tags;
 }
 
 /** Número de cada línea sobre su tramo más largo y tag de cada equipo / estructura */
@@ -1998,6 +2187,7 @@ function drawViewLabels(
   graph: PipingGraph,
   view: View,
   P: (p: THREE.Vector3) => Pt,
+  den: number,
   o: OrthoOptions,
   tagged: (text: string) => boolean
 ) {
@@ -2007,7 +2197,7 @@ function drawViewLabels(
     const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28, 35, 43], leaderFrom: 3.5, anchors, anchorsLast: true, lineOnText: 500 };
     const spot = optional ? b.placeIfFits(p, hw, size / 2 + 0.4, opts) : b.place(p, hw, size / 2 + 0.4, opts);
     if (!spot) {
-      b.omitted++;
+      b.omitted.push(text);
       return;
     }
     const { c, edge, from } = spot;
@@ -2042,19 +2232,18 @@ function drawViewLabels(
     if (!hidden) label(c, e.tag, 2.6);
   }
 
-  const tags = new Map<string, Set<string>>();
-  const spots = new Map((o.reference ?? []).flatMap((it) => (it.tag && it.labelAt ? [[it.tag, new THREE.Vector3(...it.labelAt)] as const] : [])));
-  for (const it of o.reference ?? []) if (it.tag) (tags.get(it.tag) ?? tags.set(it.tag, new Set()).get(it.tag)!).add(it.id);
-  for (const [tag, ids] of tags) {
-    const pts = view.bodies.filter((x) => ids.has(x.id)).flatMap((x) => x.solids.flat()).map(P);
-    if (!pts.length) continue;
+  const covered = coverTest(graph, view, 1 / den, o);
+  for (const [tag, { ids, spot }] of referenceTags(o)) {
+    const parts = view.bodies.filter((x) => ids.has(x.id));
+    if (!parts.length || view.hidden.has(tag)) continue;
+    const pts = parts.flatMap((x) => x.solids.flat()).map(P);
     // Una bomba trae miles de puntos: con Math.min(...puntos) el teléfono se puede quedar sin pila
     const lo = pts.reduce<Pt>((m, p) => [Math.min(m[0], p[0]), Math.min(m[1], p[1])], [Infinity, Infinity]);
     const hi = pts.reduce<Pt>((m, p) => [Math.max(m[0], p[0]), Math.max(m[1], p[1])], [-Infinity, -Infinity]);
-    const own = spots.get(tag);
-    const spot = own && P(own);
-    const visible = spot && spot[0] >= lo[0] && spot[0] <= hi[0] && spot[1] >= lo[1] - 0.1 && spot[1] <= hi[1] + 0.1;
-    label(visible ? spot : [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2], tag, 2.6);
+    const own = spot && P(spot);
+    const inside = own && own[0] >= lo[0] && own[0] <= hi[0] && own[1] >= lo[1] - 0.1 && own[1] <= hi[1] + 0.1;
+    const mid: Pt = inside ? own : [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+    label((parts[0].kind !== 'civil' && visibleSpot(view, ids, tag, P, covered, spot)) || mid, tag, 2.6);
   }
 
   for (const st of o.structures ?? []) {
@@ -2076,13 +2265,14 @@ function drawViewLabels(
     if (!hidden) label(c, st.tag, 2.0);
   }
 
+  const trialNames = new Set([...graph.components.values()].filter((c) => o.trial?.has(c.id)).map((c) => lineName(graph, c)));
   const pipes = view.bodies.flatMap((x) => {
     const c = x.axis && graph.components.get(x.id);
-    return c ? [{ key: lineKey(graph, c), seg: [P(x.axis!.a), P(x.axis!.b)] as [Pt, Pt] }] : [];
+    return c ? [{ key: lineName(graph, c), seg: [P(x.axis!.a), P(x.axis!.b)] as [Pt, Pt] }] : [];
   });
-  const covered = coverTest(graph, view, P);
-  if (o.showLineLabels !== false) for (const { key, text, at, anchors, hidden } of lineTags(graph, view.bodies, P, { showBop: o.showBop, covered })) {
-    if (tagged(key)) label(at, hidden ? `${text} (detrás)` : text, 2.2, true, pipes.filter((x) => x.key !== key).map((x) => x.seg), anchors);
+  if (o.showLineLabels !== false) for (const { key, text, at, anchors } of lineTags(graph, view.bodies, P, { showBop: o.showBop, covered })) {
+    if (view.hidden.has(key) || !tagged(key)) continue;
+    label(at, trialNames.has(key) ? `${text} (simulado)` : text, 2.2, true, pipes.filter((x) => x.key !== key).map((x) => x.seg), anchors);
   }
 
   // Marca de cada soporte; si en esta vista no hay lugar, sus coordenadas están en la tabla

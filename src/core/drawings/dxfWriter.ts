@@ -15,6 +15,7 @@ const DXF_LAYERS: Array<{ name: Exclude<Layer, 'MASK'>; color: number }> = [
   { name: 'WELD', color: 2 },
   { name: 'FIELD', color: 6 },
   { name: 'SUPPORT', color: 4 },
+  { name: 'SIMULADO', color: 6 },
   { name: 'CIVIL', color: 8 },
   { name: 'HATCH', color: 8 },
   { name: 'TABLE', color: 5 },
@@ -23,7 +24,7 @@ const DXF_LAYERS: Array<{ name: Exclude<Layer, 'MASK'>; color: number }> = [
   { name: 'REVISION', color: 6 }
 ];
 
-const MODEL_LAYERS = new Set<Layer>(['PIPE', 'SYMBOL', 'SUPPORT', 'CIVIL', 'HATCH', 'FADED', 'WELD']);
+const MODEL_LAYERS = new Set<Layer>(['PIPE', 'SYMBOL', 'SUPPORT', 'SIMULADO', 'CIVIL', 'HATCH', 'FADED', 'WELD']);
 const MASK_EDGE_EPS = 0.015;
 
 interface MaskPoly {
@@ -319,13 +320,14 @@ export function sheetsToDxf(sheets: Sheet[], options: DxfWriterOptions = {}): st
             visibleEdges.push(...res.segs);
           }
           if (anyClipped) {
-            for (const [sa, sb] of visibleEdges) emitLine(p.layer, sa, sb, xOff);
+            for (const [sa, sb] of visibleEdges) emitLine(p.layer, sa, sb, xOff, p.dash);
             return;
           }
         }
         out.push(
           '0', 'POLYLINE',
           '8', p.layer,
+          ...(p.dash ? ['6', 'DASHED'] : []),
           '66', '1',
           '70', closed ? '1' : '0'
         );
