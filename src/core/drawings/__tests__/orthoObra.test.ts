@@ -5,6 +5,7 @@ import { PcfImporter } from '../../importers/PcfImporter';
 import { listFixtures, loadSpec, readFixtureText } from '../../../__tests__/fixtures';
 import { buildOrthoSheets } from '../orthoSheet';
 import { sheetsToDxf, sheetsToDxfBytes } from '../dxfWriter';
+import { sheetsToPdf } from '../pdfWriter';
 import { Prim, Sheet, textWidth } from '../sheet';
 
 /** Errores que aparecieron al sacar los planos del skid de soda de la obra AES (31/12/2026) */
@@ -135,6 +136,16 @@ describe('Nombres del skid real, una hoja por vista', () => {
     expect(cells(mixed)).toContain('MATERIALES DEL TRAZADO SIMULADO');
     const dxf = sheetsToDxf(mixed);
     expect(dxf).toMatch(/\n8\nSIMULADO\n6\nDASHED\n/);
+  });
+});
+
+describe('Máscaras en el PDF', () => {
+  it('se rellenan sin borde: con la hoja chica en el teléfono, un borde de ancho 0 borra el contorno de la pieza', () => {
+    const pts: [number, number][] = [[10, 10], [40, 10], [40, 20], [10, 20]];
+    const sheet: Sheet = { name: 'x', width: 100, height: 50, prims: [{ k: 'poly', pts, closed: true, w: 0, layer: 'MASK', fill: true }, { k: 'poly', pts, closed: true, w: 0.3, layer: 'PIPE', fill: true }] };
+    const pdf = new TextDecoder('latin1').decode(sheetsToPdf([sheet]));
+    const ops = [...pdf.matchAll(/ 0 d .*? l (\w)\n/g)].map((m) => m[1]);
+    expect(ops).toEqual(['f', 'b']);
   });
 });
 
