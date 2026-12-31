@@ -756,7 +756,7 @@ function generalNotes(views: View[], o: OrthoOptions, omitted: number, omittedDi
     });
   return [
     ...(Array.isArray(o.dims) ? pickedNotes(o.dims, targets) : []),
-    ...(omitted ? [`${omitted} rótulos de línea omitidos: no entran a esta escala. Recortá la zona.`] : []),
+    ...(omitted ? [`${omitted} rótulos de línea omitidos: no entran a esta escala. Probá un papel más grande o menos líneas.`] : []),
     ...(omittedDims.size ? [`Centros de pieza sin cota por falta de lugar: ${[...omittedDims].map(([view, n]) => `vista ${view} (${n})`).join(', ')}. Ampliá con un detalle.`] : []),
     ...cutNotes,
     ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
@@ -2004,7 +2004,7 @@ function drawViewLabels(
   /** `others`: caños de otras líneas; si alguno queda cerca del rótulo, la guía dice a cuál señala */
   const label = (p: Pt, text: string, size: number, optional = false, others: [Pt, Pt][] = [], anchors: Pt[] = []) => {
     const hw = textWidth(text, size, true) / 2 + 0.6;
-    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5, anchors, anchorsLast: true };
+    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28, 35, 43], leaderFrom: 3.5, anchors, anchorsLast: true, lineOnText: 500 };
     const spot = optional ? b.placeIfFits(p, hw, size / 2 + 0.4, opts) : b.place(p, hw, size / 2 + 0.4, opts);
     if (!spot) {
       b.omitted++;
@@ -2015,8 +2015,12 @@ function drawViewLabels(
     if (spot.leader || others.some(([a, z]) => segmentHitsObb(a, z, around))) {
       b.line(edge, from, 0.14, 'TEXT');
       b.circle(from, 0.4, 0.1, 'TEXT', true);
+      // Un rótulo encima de una guía se lee tachado
+      b.keepTextOff(obb([(edge[0] + from[0]) / 2, (edge[1] + from[1]) / 2], Math.hypot(edge[0] - from[0], edge[1] - from[1]) / 2, 0.1, Math.atan2(edge[1] - from[1], edge[0] - from[0])));
     }
     b.text([c[0], c[1] - size * 0.36], text, size, 'TEXT', { align: 'c', bold: true });
+    // El nombre de un equipo cuenta doble: antes de tacharlo con la guía de una línea, esa línea no se rotula
+    if (!optional) b.reserve(obb(c, hw, size / 2 + 0.4));
   };
 
   for (const e of o.equipment ?? []) {
