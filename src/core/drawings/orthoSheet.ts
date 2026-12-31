@@ -30,7 +30,7 @@ export type OrthoView = 'PLANTA' | 'ALZADO' | 'PERFIL';
 export type OrthoPipeStyle = 'double' | 'single' | 'mixed';
 export type OrthoDocKind = 'ga' | 'plan' | 'section' | 'detail';
 
-/** Pieza que viene dibujada de la maqueta: equipos y estructura que no están modelados en la app */
+/** Pieza que no está modelada en la app. La usa la maqueta 3D, que dibuja con este motor (src/maqueta/planos.ts) */
 export interface ReferenceItem {
   id: string;
   /** `civil` es el fondo del dibujo: no tapa nada y se recorta a la ventana */
@@ -64,7 +64,7 @@ export interface OrthoOptions {
   ids?: ReadonlySet<string> | null;
   equipment?: EquipmentRecord[];
   structures?: StructuralElement[];
-  /** Equipos y estructura que vienen dibujados de la maqueta (cuerpos convexos en coordenadas de planta) */
+  /** Equipos, estructura y bateas de la maqueta 3D (cuerpos convexos en coordenadas de planta) */
   reference?: ReferenceItem[];
   /** Una hoja por vista, más grande, en vez de todas juntas */
   separate?: boolean;
@@ -756,7 +756,7 @@ function generalNotes(views: View[], o: OrthoOptions, omitted: number, omittedDi
     });
   return [
     ...(Array.isArray(o.dims) ? pickedNotes(o.dims, targets) : []),
-    ...(omitted ? [`${omitted} rótulos de línea omitidos: no entran a esta escala. Recortá la zona.`] : []),
+    ...(omitted ? [`${omitted} rótulos de línea omitidos: no entran a esta escala. Probá un papel más grande o menos líneas.`] : []),
     ...(omittedDims.size ? [`Centros de pieza sin cota por falta de lugar: ${[...omittedDims].map(([view, n]) => `vista ${view} (${n})`).join(', ')}. Ampliá con un detalle.`] : []),
     ...cutNotes,
     ...(o.box ? ['Recortado con el Cubo Ortho del visor.'] : []),
@@ -975,12 +975,14 @@ function drawRevisionTable(b: SheetBuilder, x: number, yBottom: number, w: numbe
 
 /** Datos del cajetín */
 function titleData(graph: PipingGraph, o: OrthoOptions) {
-  const comps = Array.from(graph.components.values());
+  // Solo lo que está en el plano: con líneas apagadas, el resto no va en el cajetín
+  const comps = Array.from(graph.components.values()).filter((c) => !o.ids || o.ids.has(c.id));
   const lines = new Set(comps.map((c) => c.parameters.lineNumber || graph.activeLineNumber));
   return {
     specs: Array.from(new Set(comps.map((c) => c.specCode).filter(Boolean))).join(', ') || graph.activeSpec,
     line: lines.size > 1 ? `${lines.size} líneas` : [...lines][0] || graph.activeLineNumber || '—',
-    insul: o.insulationMm && o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación',
+    // Sin el dato no se afirma nada
+    insul: o.insulationMm === undefined ? '—' : o.insulationMm > 0 ? `${o.insulationMm} mm` : 'Sin aislación',
     dwgNo: o.drawingNumber?.trim() || `ORT-${o.docKind === 'plan' ? 'PL' : o.docKind === 'section' ? 'SC' : o.docKind === 'detail' ? 'DT' : 'GA'}-001`,
     drawnBy: o.drawnBy || 'Achero Plant 3D',
     date: o.date || new Date().toLocaleDateString('es-AR')
@@ -2002,7 +2004,7 @@ function drawViewLabels(
   /** `others`: caños de otras líneas; si alguno queda cerca del rótulo, la guía dice a cuál señala */
   const label = (p: Pt, text: string, size: number, optional = false, others: [Pt, Pt][] = [], anchors: Pt[] = []) => {
     const hw = textWidth(text, size, true) / 2 + 0.6;
-    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28], leaderFrom: 3.5, anchors, anchorsLast: true };
+    const opts = { gaps: [2.2, 4, 6.5, 9.5, 13, 17, 22, 28, 35, 43], leaderFrom: 3.5, anchors, anchorsLast: true, lineOnText: 500 };
     const spot = optional ? b.placeIfFits(p, hw, size / 2 + 0.4, opts) : b.place(p, hw, size / 2 + 0.4, opts);
     if (!spot) {
       b.omitted++;
@@ -2013,8 +2015,12 @@ function drawViewLabels(
     if (spot.leader || others.some(([a, z]) => segmentHitsObb(a, z, around))) {
       b.line(edge, from, 0.14, 'TEXT');
       b.circle(from, 0.4, 0.1, 'TEXT', true);
+      // Un rótulo encima de una guía se lee tachado
+      b.keepTextOff(obb([(edge[0] + from[0]) / 2, (edge[1] + from[1]) / 2], Math.hypot(edge[0] - from[0], edge[1] - from[1]) / 2, 0.1, Math.atan2(edge[1] - from[1], edge[0] - from[0])));
     }
     b.text([c[0], c[1] - size * 0.36], text, size, 'TEXT', { align: 'c', bold: true });
+    // El nombre de un equipo cuenta doble: antes de tacharlo con la guía de una línea, esa línea no se rotula
+    if (!optional) b.reserve(obb(c, hw, size / 2 + 0.4));
   };
 
   for (const e of o.equipment ?? []) {

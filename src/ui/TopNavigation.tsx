@@ -215,7 +215,7 @@ export const TopNavigation: React.FC = () => {
         title: 'Traer',
         items: [
           { label: 'Proyectos', hint: projectName, Icon: IconProyecto, onClick: toggleProjects },
-          { label: 'Abrir PCF', hint: 'O el ZIP de la maqueta', Icon: IconAbrirPcf, onClick: () => pcfInputRef.current?.click(), tone: 'text-amber-300' },
+          { label: 'Abrir PCF', hint: 'Uno, varios o un ZIP', Icon: IconAbrirPcf, onClick: () => pcfInputRef.current?.click(), tone: 'text-amber-300' },
           { label: 'Cargar spec', hint: '.pspc y .pspx', Icon: IconSpec, onClick: () => fileInputRef.current?.click() }
         ]
       },
@@ -698,7 +698,7 @@ export const TopNavigation: React.FC = () => {
             type="button"
             onClick={() => pcfInputRef.current?.click()}
             className="h-9 px-2 rounded bg-[#2b313d] border border-amber-500/60 hover:border-amber-400 text-[10px] font-mono font-bold text-amber-300 flex items-center space-x-1 transition-colors"
-            title="Abrir PCF de Plant 3D o de esta app, o el ZIP que baja la maqueta"
+            title="Abrir PCF de Plant 3D o de esta app, sueltos o en un ZIP"
           >
             <span>📂</span>
             <span>Abrir PCF</span>

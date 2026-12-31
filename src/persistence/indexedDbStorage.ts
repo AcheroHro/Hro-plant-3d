@@ -43,15 +43,6 @@ export interface ReferenceRecord {
   visible: boolean;
 }
 
-/** Equipos y estructura bajados de la maqueta 3D, para los planos 2D */
-export interface MockupRecord {
-  name: string;
-  /** El archivo tal como vino: guardado como texto no demora cada guardado del proyecto */
-  text: string;
-  /** Clases y lados que no se dibujan */
-  off: string[];
-}
-
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -69,7 +60,6 @@ export interface ProjectRecord {
   equipment?: EquipmentRecord[];
   structures?: StructuralElement[];
   orthoViews?: SavedOrthoView[];
-  mockup?: MockupRecord;
   spoolQa?: SpoolQaRecord[];
   /** Registro de soldaduras de obra */
   weldLog?: WeldRecord[];
@@ -393,7 +383,7 @@ export async function deleteProject(id: string): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 // Modelo del proyecto activo (lo que llaman las acciones de edición)
 
-type ProjectItems = Pick<ProjectRecord, 'equipment' | 'structures' | 'mockup'>;
+type ProjectItems = Pick<ProjectRecord, 'equipment' | 'structures'>;
 
 /** Equipos y estructuras puestos cuando el proyecto todavía no existe: entran en él apenas se crea */
 let itemsWaiting: ProjectItems = {};
@@ -601,7 +591,6 @@ export async function importProjectBundle(text: string): Promise<ProjectRecord> 
       equipment: src.equipment,
       structures: src.structures,
       orthoViews: src.orthoViews,
-      mockup: src.mockup,
       spoolQa: src.spoolQa,
       weldLog: src.weldLog
     })) ?? rec

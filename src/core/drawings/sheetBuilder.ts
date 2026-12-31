@@ -74,6 +74,8 @@ export interface PlaceOptions {
   anchorsLast?: boolean;
   /** Ángulos preferidos primero (grados) */
   prefer?: number[];
+  /** Cuánto molesta que la guía tache otro rótulo, si no es lo de siempre */
+  lineOnText?: number;
 }
 
 /** Hoja en construcción: guarda el dibujo y lo que ya está ocupado (textos y líneas) */
@@ -200,10 +202,10 @@ export class SheetBuilder {
   }
 
   /** Cuánto molesta una línea a-b: textos que tapa y dibujo que cruza. Corta al llegar a `limit` */
-  lineCost(a: Pt, b: Pt, factor = 1, limit = Infinity): number {
+  lineCost(a: Pt, b: Pt, factor = 1, limit = Infinity, onText = LINE_ON_TEXT): number {
     let cost = 0;
     for (const box of this.boxes) {
-      if (segmentHitsObb(a, b, box)) cost += LINE_ON_TEXT;
+      if (segmentHitsObb(a, b, box)) cost += onText;
       if (cost >= limit) return cost;
     }
     this.near(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), (o) => {
@@ -257,7 +259,7 @@ export class SheetBuilder {
           // La guía sale de la pieza: ahí no cuenta cruzarla
           const d = norm(sub(edge, p));
           const start = add(p, mul(d, Math.min(1.5, len(sub(edge, p)) / 2)));
-          cost += this.lineCost(start, edge, 1, limit - cost);
+          cost += this.lineCost(start, edge, 1, limit - cost, opts.lineOnText);
         }
         if (cost < limit) best = { c, edge, leader, from: p, cost };
       }
