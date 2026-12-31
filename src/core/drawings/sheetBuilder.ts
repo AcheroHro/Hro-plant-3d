@@ -1,3 +1,4 @@
+import type { DimTargets } from './orthoDims';
 import { Layer, Prim, Pt } from './sheet';
 import { Obb, add, len, mul, norm, obb, obbCorners, obbOverlap, segmentHitsObb, segmentsCross, sub } from './paperGeometry';
 
@@ -83,6 +84,8 @@ export class SheetBuilder {
   omitted = 0;
   /** Por vista, centros de codos, tes, válvulas, soportes y equipos cuya cota no entró: también se avisa */
   omittedDims = new Map<string, number>();
+  /** Puntos y cotas elegibles de cada ventana */
+  dimTargets: DimTargets[] = [];
   private cells = new Map<number, Obstacle[]>();
   private query = 0;
   constructor(public width: number, public height: number, public area: DrawArea) {}

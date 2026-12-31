@@ -1,11 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { Sheet } from '../core/drawings/sheet';
+import { Pt, Sheet } from '../core/drawings/sheet';
 import { sheetToSvg } from '../core/drawings/svgWriter';
 import { Modal } from './Modal';
 
 /** Con más hojas que estas, las pestañas no alcanzan: se elige de una lista */
 const MAX_TABS = 12;
+const MAX_ZOOM = 8;
+/** Lo que un dedo le puede errar a un punto, en píxeles */
+const FINGER = 22;
+
+/** Herramienta que se usa tocando la lámina ampliada */
+export interface SheetTool {
+  bar: (sheet: Sheet) => React.ReactNode;
+  overlay: (sheet: Sheet) => React.ReactNode;
+  /** `at` y `tol` en mm de papel. null = tocar no hace nada */
+  onTap: ((sheet: Sheet, at: Pt, tol: number) => void) | null;
+}
 
 /** Vista previa de un juego de planos sobre mesa de Espacio Papel (Paper Space), con ampliación y descarga */
 export const SheetPreview: React.FC<{
@@ -16,14 +27,51 @@ export const SheetPreview: React.FC<{
   onPdf: () => void;
   onDxf?: () => void;
   extra?: React.ReactNode;
-}> = ({ names, sheet, onPdf, onDxf, extra }) => {
+  tool?: SheetTool;
+  /** Al subir de número, abre la lámina ampliada */
+  openSignal?: number;
+}> = ({ names, sheet, onPdf, onDxf, extra, tool, openSignal = 0 }) => {
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [zoom, setZoom] = useState(1);
   const index = Math.min(page, Math.max(0, names.length - 1));
   const current = useMemo(() => (names.length ? sheet(index) : null), [names, sheet, index]);
   const svg = useMemo(() => (current ? sheetToSvg(current) : ''), [current]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const seenSignal = useRef(openSignal);
+  const middle = useRef<Pt | null>(null);
+  useEffect(() => {
+    if (openSignal === seenSignal.current) return;
+    seenSignal.current = openSignal;
+    // En el teléfono la hoja entera es muy chica para tocar un punto: abre acercada, en el medio del dibujo
+    const small = window.innerWidth < 640;
+    middle.current = small ? [0.42, 0.5] : null;
+    setZoom(small ? 3 : 1);
+    setExpanded(true);
+  }, [openSignal]);
+
+  // Al acercar o alejar, lo que estaba en el medio de la pantalla sigue en el medio
+  const zoomTo = (next: (z: number) => number) => {
+    const el = scroller.current;
+    if (el) middle.current = [(el.scrollLeft + el.clientWidth / 2) / el.scrollWidth, (el.scrollTop + el.clientHeight / 2) / el.scrollHeight];
+    setZoom((z) => Math.max(0.5, Math.min(MAX_ZOOM, next(z))));
+  };
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !middle.current) return;
+    el.scrollLeft = middle.current[0] * el.scrollWidth - el.clientWidth / 2;
+    el.scrollTop = middle.current[1] * el.scrollHeight - el.clientHeight / 2;
+    middle.current = null;
+  }, [zoom, expanded]);
   if (!current) return null;
+
+  const tap = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!tool?.onTap) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    if (!box.width) return;
+    const mm = current.width / box.width;
+    tool.onTap(current, [(e.clientX - box.left) * mm, current.height - (e.clientY - box.top) * mm], FINGER * mm);
+  };
 
   const icon = 'h-8 w-8 rounded bg-[#212631] border border-[#343b48] text-slate-200 flex items-center justify-center';
   const open = () => {
@@ -128,18 +176,18 @@ export const SheetPreview: React.FC<{
             </div>
             <div className="flex items-center gap-1.5">
               {extra}
-              <button type="button" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} className={icon} aria-label="Alejar">
+              <button type="button" onClick={() => zoomTo((z) => z - (z > 2 ? 1 : 0.25))} className={icon} aria-label="Alejar">
                 <ZoomOut size={14} />
               </button>
               <button
                 type="button"
-                onClick={() => setZoom(1)}
+                onClick={() => zoomTo(() => 1)}
                 className="h-8 px-2 rounded bg-[#212631] border border-[#343b48] text-[11px] font-mono font-bold text-slate-200"
                 title="Tamaño normal"
               >
                 {Math.round(zoom * 100)}%
               </button>
-              <button type="button" onClick={() => setZoom((z) => Math.min(4, z + 0.25))} className={icon} aria-label="Acercar">
+              <button type="button" onClick={() => zoomTo((z) => z + (z >= 2 ? 1 : 0.25))} className={icon} aria-label="Acercar">
                 <ZoomIn size={14} />
               </button>
               {onDxf && (
@@ -159,12 +207,16 @@ export const SheetPreview: React.FC<{
               </button>
             </div>
           </div>
-          <div className={`flex-1 bg-[#12161f] border-x border-b border-[#323946] rounded-b-xl overflow-auto p-3 sm:p-5 flex items-start ${zoom > 1 ? 'justify-start' : 'justify-center'}`}>
+          {tool?.bar(current)}
+          <div ref={scroller} className={`flex-1 bg-[#12161f] border-x border-b border-[#323946] rounded-b-xl overflow-auto p-3 sm:p-5 flex items-start ${zoom > 1 ? 'justify-start' : 'justify-center'}`}>
             <div
               style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: zoom === 1 ? '1200px' : 'none' }}
-              className="bg-white shadow-[0_10px_36px_rgba(0,0,0,0.65)] ring-1 ring-black/25 rounded-[2px] overflow-hidden shrink-0"
-              dangerouslySetInnerHTML={{ __html: svg }}
-            />
+              className="relative bg-white shadow-[0_10px_36px_rgba(0,0,0,0.65)] ring-1 ring-black/25 rounded-[2px] overflow-hidden shrink-0"
+              onClick={tap}
+            >
+              <div dangerouslySetInnerHTML={{ __html: svg }} />
+              {tool?.overlay(current)}
+            </div>
           </div>
         </Modal>
       )}

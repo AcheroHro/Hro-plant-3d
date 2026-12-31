@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Layers, LayoutGrid, Scissors, Search, Trash2 } from 'lucide-react';
+import { Layers, LayoutGrid, Ruler, Scissors, Search, Trash2 } from 'lucide-react';
 import {
   buildOrthoSheets,
   computeAutoDetailBox,
@@ -20,6 +20,7 @@ import { downloadBytes, shareBytes } from '../utils/fileDownloader';
 import { vibrate } from './useIsPhone';
 import type { Saved } from './DrawingsSection';
 import { SheetPreview } from './SheetPreview';
+import { useOrthoDimTool } from './OrthoDimTool';
 
 const DOC_KINDS: { id: OrthoDocKind; label: string; hint: string; Icon: React.FC<{ size?: number; className?: string }> }[] = [
   { id: 'ga', label: 'Disposición General', hint: 'Planta + Alzado + Perfil + 3D', Icon: LayoutGrid },
@@ -83,6 +84,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   const selectedStructureId = useStructureStore((s) => s.selectedStructureId);
   const savedViews = useOrthoViewsStore((s) => s.items);
   const activePresetId = useOrthoViewsStore((s) => s.activePresetId);
+  const dims = useOrthoViewsStore((s) => s.dims);
+  const setDims = useOrthoViewsStore((s) => s.setDims);
 
   const [open, setOpen] = useState(embedded);
   const [docKind, setDocKind] = useState<OrthoDocKind>('ga');
@@ -91,6 +94,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   const [useBox, setUseBox] = useState(true);
   const [pipeStyle, setPipeStyle] = useState<OrthoPipeStyle>('double');
   const [showBop, setShowBop] = useState(false);
+  const [showLineLabels, setShowLineLabels] = useState(true);
+  const [openSignal, setOpenSignal] = useState(0);
   const [showGrid, setShowGrid] = useState(true);
   const [showIsoViewport, setShowIsoViewport] = useState(true);
   const [fixedScale, setFixedScale] = useState<number | null>(null);
@@ -183,6 +188,13 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKind, detailFocus, sectionBox, selectedComponentId, selectedEquipmentId, selectedStructureId, graph, version, equipment, structures, ids]);
 
+  // Tocando varias cotas seguidas, la lámina se arma una sola vez, al parar
+  const [drawnDims, setDrawnDims] = useState(dims);
+  useEffect(() => {
+    const timer = setTimeout(() => setDrawnDims(dims), 700);
+    return () => clearTimeout(timer);
+  }, [dims]);
+
   const drawSheets = useCallback(
     (): Sheet[] =>
       isExpanded
@@ -198,6 +210,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
             box: useBox ? sectionBox : null,
             cuts,
             pipeStyle,
+            dims: drawnDims,
+            showLineLabels,
             showBop,
             showGrid,
             showIsoViewport,
@@ -228,6 +242,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       sectionBox,
       cuts,
       pipeStyle,
+      drawnDims,
+      showLineLabels,
       showBop,
       showGrid,
       showIsoViewport,
@@ -242,7 +258,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
   // La lámina se arma después de pintar el panel: con una planta entera tarda segundos y, si no,
   // el toque que abre "Planos" parece no haber hecho nada
   const [drawn, setDrawn] = useState<{ from: () => Sheet[]; sheets: Sheet[] } | null>(null);
-  const drawing = isExpanded && drawn?.from !== drawSheets;
+  const drawing = isExpanded && (drawn?.from !== drawSheets || dims !== drawnDims);
+  const dimTool = useOrthoDimTool(dims, setDims, drawing, activePresetId);
   useEffect(() => {
     if (!isExpanded) return;
     const timer = setTimeout(() => {
@@ -309,6 +326,8 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       cuts: { ...cuts },
       pipeStyle,
       showBop,
+      dims,
+      showLineLabels,
       fixedScale,
       docKind,
       paper: saved.paper,
@@ -329,6 +348,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
     setCuts({ ...preset.cuts });
     setPipeStyle(preset.pipeStyle);
     setShowBop(preset.showBop);
+    setShowLineLabels(preset.showLineLabels ?? true);
     if (preset.showGrid !== undefined) setShowGrid(preset.showGrid);
     if (preset.detailZoom !== undefined) setDetailZoom(preset.detailZoom);
     if (preset.drawingNumber !== undefined) setDrawingNumber(preset.drawingNumber);
@@ -389,7 +409,7 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
 
       {/* 2. Vista previa interactiva de Espacio Papel */}
       {sheets.length ? (
-        <SheetPreview names={sheetNames} sheet={sheetAt} onPdf={drawing ? stillDrawing : downloadPdf} onDxf={drawing ? stillDrawing : downloadDxf} />
+        <SheetPreview names={sheetNames} sheet={sheetAt} onPdf={drawing ? stillDrawing : downloadPdf} onDxf={drawing ? stillDrawing : downloadDxf} tool={dimTool} openSignal={openSignal} />
       ) : drawing ? (
         <div role="status" className="rounded-lg border border-[#343b48] bg-[#12161f] p-6 text-center text-xs text-slate-300">
           Armando la lámina…
@@ -397,6 +417,27 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       ) : (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-center text-xs text-amber-200">
           No queda geometría visible para dibujar: elegí al menos una vista o quitá el recorte de corte.
+        </div>
+      )}
+
+      {/* Cotas: el plano sale limpio y se elige cuáles mostrar */}
+      {sheets.length > 0 && (
+        <div className="rounded-lg border border-sky-500/40 bg-[#1c2028] p-2.5 flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              dimTool.start();
+              setOpenSignal((n) => n + 1);
+            }}
+            className="h-11 px-3.5 rounded-lg bg-[#0b3550] border border-[#38bdf8] text-white font-extrabold text-xs flex items-center gap-1.5 shrink-0"
+          >
+            <Ruler size={14} />
+            Elegir cotas
+          </button>
+          <span className="text-[11px] text-slate-300 leading-snug">
+            {dims === 'all' ? 'Salen todas las cotas.' : dims.length ? `${dims.length} elegida${dims.length === 1 ? '' : 's'}.` : 'El plano sale sin cotas.'}{' '}
+            {activePreset ? `Se guardan en la vista “${activePreset.name}”.` : dims.length ? 'Guardá la vista para no perderlas.' : ''}
+          </span>
         </div>
       )}
 
@@ -691,6 +732,9 @@ export const OrthoSection: React.FC<OrthoSectionProps> = ({
       <div className="flex flex-wrap gap-1.5">
         <button type="button" onClick={() => setShowGrid((x) => !x)} className={chip(showGrid)}>
           Ejes y grilla
+        </button>
+        <button type="button" onClick={() => setShowLineLabels((x) => !x)} className={chip(showLineLabels)}>
+          Nombres de línea
         </button>
         <button type="button" onClick={() => setShowBop((x) => !x)} className={chip(showBop)}>
           Cotas BOP EL.
