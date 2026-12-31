@@ -6,11 +6,11 @@ import { IsoNorth, IsoSheetOptions, IsoSheetSet, piecesByLine, planIsoSheets } f
 import { ISO_TABLES, IsoTableId } from '../core/drawings/isoTableSheet';
 import type { OrthoTableId } from '../core/drawings/orthoSheet';
 import { sheetsToPdf } from '../core/drawings/pdfWriter';
-import { sheetsToDxf } from '../core/drawings/dxfWriter';
+import { sheetsToDxfBytes } from '../core/drawings/dxfWriter';
 import { IsoTheme, PaperSize, Sheet } from '../core/drawings/sheet';
 import { OrthoSection } from './OrthoSection';
 import { SheetPreview } from './SheetPreview';
-import { downloadBytes, downloadFile, shareBytes } from '../utils/fileDownloader';
+import { downloadBytes, shareBytes } from '../utils/fileDownloader';
 
 const STORE_KEY = 'achero.drawing';
 
@@ -187,7 +187,7 @@ export const DrawingsSection: React.FC<DrawingsSectionProps> = ({
   };
   const download = () => withSheets(savePdf);
   const downloadDxf = () => withSheets((sheets) => {
-    downloadFile(dxfFileName, sheetsToDxf(sheets), 'application/dxf');
+    downloadBytes(dxfFileName, sheetsToDxfBytes(sheets), 'application/dxf');
     usePipingStore.setState({ statusMessage: `Planos DXF exportados: ${dxfFileName} (${sheets.length} hojas).` });
   });
   const share = () => withSheets(async (sheets) => {

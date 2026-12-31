@@ -26,14 +26,18 @@ export function pdfSafeText(s: string): string {
   return ASCII_FALLBACK.reduce((t, [re, rep]) => t.replace(re, rep), s);
 }
 
+/** Código WinAnsi (Windows-1252) de un carácter; lo que no existe ahí va sin acento o como `?` */
+export function winAnsiCode(ch: string): number {
+  let code = WIN_ANSI[ch] ?? ch.charCodeAt(0);
+  if (code > 0xff) code = ch.normalize('NFD').charCodeAt(0);
+  return code > 0xff ? 0x3f : code;
+}
+
 function pdfString(raw: string): string {
   const s = pdfSafeText(raw);
   let out = '';
   for (const ch of s) {
-    let code = WIN_ANSI[ch] ?? ch.charCodeAt(0);
-    if (code > 0xff) code = ch.normalize('NFD').charCodeAt(0);
-    if (code > 0xff) code = 0x3f;
-    const c = String.fromCharCode(code);
+    const c = String.fromCharCode(winAnsiCode(ch));
     out += c === '(' || c === ')' || c === '\\' ? `\\${c}` : c;
   }
   return `(${out})`;
