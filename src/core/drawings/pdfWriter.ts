@@ -69,8 +69,9 @@ function primOps(p: Prim, theme: IsoTheme): string {
       return `${color(c, true)} ${f(p.w)} w ${p.dash ? '[2.4 1.6] 0 d' : '[] 0 d'} ${f(p.a[0])} ${f(p.a[1])} m ${f(p.b[0])} ${f(p.b[1])} l S`;
     case 'poly': {
       const path = p.pts.map((pt, i) => `${f(pt[0])} ${f(pt[1])} ${i ? 'l' : 'm'}`).join(' ');
-      const op = p.fill ? 'b' : p.closed ? 's' : 'S';
-      return `${color(c, true)} ${color(c, false)} ${f(p.w)} w [] 0 d ${path} ${op}`;
+      // Ancho 0 no es «sin borde»: el visor dibuja la línea más fina que puede y, con la hoja chica en el teléfono, la máscara borra el contorno
+      const op = p.fill ? (p.w > 0 ? 'b' : 'f') : p.closed ? 's' : 'S';
+      return `${color(c, true)} ${color(c, false)} ${f(p.w)} w ${p.dash ? '[2.4 1.6] 0 d' : '[] 0 d'} ${path} ${op}`;
     }
     case 'circle':
       return `${color(c, true)} ${color(c, false)} ${f(p.w)} w [] 0 d ${circlePath(p.c[0], p.c[1], p.r)} ${p.fill ? 'b' : 's'}`;
