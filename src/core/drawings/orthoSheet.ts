@@ -30,7 +30,7 @@ export type OrthoView = 'PLANTA' | 'ALZADO' | 'PERFIL';
 export type OrthoPipeStyle = 'double' | 'single' | 'mixed';
 export type OrthoDocKind = 'ga' | 'plan' | 'section' | 'detail';
 
-/** Pieza que viene dibujada de la maqueta: equipos y estructura que no están modelados en la app */
+/** Pieza que no está modelada en la app. La usa la maqueta 3D, que dibuja con este motor (src/maqueta/planos.ts) */
 export interface ReferenceItem {
   id: string;
   /** `civil` es el fondo del dibujo: no tapa nada y se recorta a la ventana */
@@ -64,7 +64,7 @@ export interface OrthoOptions {
   ids?: ReadonlySet<string> | null;
   equipment?: EquipmentRecord[];
   structures?: StructuralElement[];
-  /** Equipos y estructura que vienen dibujados de la maqueta (cuerpos convexos en coordenadas de planta) */
+  /** Equipos, estructura y bateas de la maqueta 3D (cuerpos convexos en coordenadas de planta) */
   reference?: ReferenceItem[];
   /** Una hoja por vista, más grande, en vez de todas juntas */
   separate?: boolean;
