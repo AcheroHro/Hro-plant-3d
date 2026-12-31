@@ -117,7 +117,7 @@ describe('Etapa 3: Cubo Ortho, ortos avanzados (unifilar/BOP/DXF) y mejoras ISO 
     expect(createEquipmentFromPreset('vertical_tank', 0).tag).toBe('TK-101');
   });
 
-  it('sheetsToDxf exporta DXF AC1009 multi-hoja en mm con 13 capas y sin MASK', async () => {
+  it('sheetsToDxf exporta DXF AC1009 multi-hoja en mm con 14 capas y sin MASK', async () => {
     const spec = await loadSpec('AES-CS150-A53');
     const g = new PipingGraph('AES-CS150-A53', 4);
     const p4 = spec.findPipe(4)!;

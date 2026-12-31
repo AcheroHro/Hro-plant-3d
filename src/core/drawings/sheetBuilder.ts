@@ -18,6 +18,7 @@ const TEXT_OVER: Partial<Record<Layer, number>> = {
   SUPPORT: 60,
   DIM: 85,
   TEXT: 45,
+  CIVIL: 30,
   FADED: 14,
   HATCH: 5,
   REVISION: 40
@@ -31,6 +32,7 @@ const LINE_OVER: Partial<Record<Layer, number>> = {
   SUPPORT: 5,
   DIM: 3,
   TEXT: 5,
+  CIVIL: 2,
   FADED: 1,
   HATCH: 0.5,
   REVISION: 4

@@ -16,7 +16,7 @@ import { StructuralElement, footingDimensions } from '../structure/structureCata
 
 export interface Body {
   id: string;
-  kind: 'pipe' | 'fitting' | 'equipment' | 'steel';
+  kind: 'pipe' | 'fitting' | 'equipment' | 'steel' | 'civil';
   solids: THREE.Vector3[][];
   /** Eje y radio de los caños, para dibujar la cara cortada */
   axis?: { a: THREE.Vector3; b: THREE.Vector3; r: number; cutA: boolean; cutB: boolean };
@@ -32,6 +32,24 @@ export interface Body {
 export interface ClipBox {
   min: [number, number, number];
   max: [number, number, number];
+}
+
+/** Recorta un cuerpo convexo a la caja; null si queda afuera. Una batea mide 8 m: sin esto, un detalle se achica para mostrarla entera */
+export function clipConvex(solid: THREE.Vector3[], box: ClipBox): THREE.Vector3[] | null {
+  let pts = solid;
+  for (let i = 0; i < 3; i++) {
+    for (const [limit, sign] of [[box.min[i], 1], [box.max[i], -1]] as const) {
+      if (!Number.isFinite(limit)) continue;
+      const d = pts.map((p) => (p.getComponent(i) - limit) * sign);
+      if (!d.some((x) => x > 1e-6)) return null;
+      if (d.every((x) => x >= 0)) continue;
+      const out = pts.filter((_, k) => d[k] >= 0);
+      // Entre todos los pares de puntos sale el contorno del corte, y lo de adentro no molesta: el cuerpo es convexo
+      pts.forEach((a, k) => pts.forEach((b, j) => d[k] > 0 && d[j] < 0 && out.push(a.clone().lerp(b, d[k] / (d[k] - d[j])))));
+      pts = out;
+    }
+  }
+  return pts;
 }
 
 const SIDES = 20;

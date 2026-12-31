@@ -141,7 +141,7 @@ describe('Planos Ortogonales 2D en Espacio Papel (Paper Space)', () => {
     }
   });
 
-  it('sheetsToDxf recorta en 2D líneas ocultas detrás de máscaras MASK y conserva las 13 capas', () => {
+  it('sheetsToDxf recorta en 2D líneas ocultas detrás de máscaras MASK y conserva las 14 capas', () => {
     const sheet: Sheet = {
       name: 'Prueba Ocultas',
       width: 200,

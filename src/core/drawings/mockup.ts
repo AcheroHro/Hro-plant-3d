@@ -32,10 +32,24 @@ interface MockupPart {
   s: number[][];
 }
 
+type BateaPart = 'tapial' | 'piso' | 'canaleta' | 'resumidero';
+/** Orden en que se dibujan, como en un corte: el tapial atrás y lo de adentro a la vista */
+const BATEA_PARTS: BateaPart[] = ['tapial', 'piso', 'canaleta', 'resumidero'];
+
+interface Batea {
+  lado: MockupSide;
+  rotulo: string;
+  partes: { que: BateaPart; v: number[]; s: number[][] }[];
+  /** Puntos que se pueden acotar, en mm */
+  puntos: { id: string; p: [number, number, number] }[];
+}
+
 export interface Mockup {
   creado: string;
   equipos: { tag: string; centro: [number, number, number] }[];
   piezas: MockupPart[];
+  /** Vacío en los archivos bajados antes de que la maqueta las incluyera */
+  bateas: Batea[];
 }
 
 const isNumbers = (a: unknown, n?: number): a is number[] => Array.isArray(a) && (n === undefined || a.length === n) && a.every((x) => Number.isFinite(x));
@@ -52,18 +66,61 @@ export function parseMockup(text: string): Mockup {
   if (raw.version !== 1) throw new Error('El archivo es de una versión más nueva de la maqueta. Actualizá esta app y volvé a probar.');
   const classes = new Set<string>(MOCKUP_CLASSES.map((c) => c.id));
   const parts = Array.isArray(raw.piezas) ? raw.piezas : [];
-  const good = (p: MockupPart) =>
-    classes.has(p?.clase) &&
-    (p.lado === 'A' || p.lado === 'S') &&
+  const solidsOk = (p: { v: number[]; s: number[][] }) =>
     isNumbers(p.v) &&
     p.v.length % 3 === 0 &&
     Array.isArray(p.s) &&
     p.s.every((l) => isNumbers(l) && l.length > 2 && l.every((k) => Number.isInteger(k) && k >= 0 && k * 3 + 2 < p.v.length));
+  const sideOk = (x: { lado: MockupSide }) => x?.lado === 'A' || x?.lado === 'S';
+  const good = (p: MockupPart) => classes.has(p?.clase) && sideOk(p) && solidsOk(p);
   if (!parts.length) throw new Error('El archivo no trae ninguna pieza.');
   const bad = parts.find((p) => !good(p));
   if (bad) throw new Error(`El archivo está dañado en «${bad?.nombre || 'una pieza'}». Bajalo de nuevo de la maqueta.`);
+  const bateas = raw.bateas ?? [];
+  const goodBatea = (b: Batea) =>
+    sideOk(b) &&
+    typeof b.rotulo === 'string' &&
+    Array.isArray(b.partes) &&
+    BATEA_PARTS.every((que) => b.partes.some((p) => p?.que === que)) &&
+    b.partes.every((p) => BATEA_PARTS.includes(p?.que) && solidsOk(p)) &&
+    Array.isArray(b.puntos) &&
+    b.puntos.every((q) => typeof q?.id === 'string' && isNumbers(q.p, 3));
+  if (!Array.isArray(bateas) || !bateas.every(goodBatea)) throw new Error('El archivo está dañado en las bateas. Bajalo de nuevo de la maqueta.');
   const equipos = (Array.isArray(raw.equipos) ? raw.equipos : []).filter((e) => typeof e?.tag === 'string' && isNumbers(e.centro, 3));
-  return { creado: String(raw.creado ?? ''), equipos, piezas: parts };
+  return { creado: String(raw.creado ?? ''), equipos, piezas: parts, bateas };
+}
+
+const toPoints = (v: number[]): THREE.Vector3[] => {
+  const pts: THREE.Vector3[] = [];
+  for (let k = 0; k < v.length; k += 3) pts.push(new THREE.Vector3(v[k] / 10, v[k + 1] / 10, v[k + 2] / 10));
+  return pts;
+};
+
+/** Nombre con el que se apagan las bateas, junto con las clases y los lados */
+export const MOCKUP_BATEAS = { id: 'batea', label: 'Bateas' };
+
+/** Una parte por cuerpo: así las uniones del hormigón entre tramos del piso no salen como líneas */
+function bateaItems(b: Batea): ReferenceItem[] {
+  const at = (id: string) => b.puntos.find((q) => q.id === id)?.p;
+  const [a, z] = [at('int1'), at('int2')];
+  return BATEA_PARTS.map((que, i): ReferenceItem => ({
+    id: `batea-${b.lado}-${que}`,
+    kind: 'civil',
+    solids: b.partes.filter((p) => p.que === que).flatMap((p) => {
+      const pts = toPoints(p.v);
+      return p.s.map((l) => l.map((k) => pts[k]));
+    }),
+    // De costado la canaleta corre por adentro del piso: ahí no se ve
+    ...(que === 'canaleta' ? { notIn: ['PERFIL' as const] } : {}),
+    ...(i === 0
+      ? {
+          tag: b.rotulo,
+          // En la punta libre de la batea, lejos del tanque y del eje del skid
+          ...(a && z ? { labelAt: [a[0] + (z[0] - a[0]) * 0.18, a[1] + 250, a[2]] as [number, number, number] } : {}),
+          points: b.puntos.map((q) => ({ key: `b:${b.lado}:${q.id}`, p: q.p }))
+        }
+      : {})
+  }));
 }
 
 /** Piezas a dibujar, sin las clases y lados apagados */
@@ -78,8 +135,7 @@ export function mockupItems(m: Mockup, off: readonly string[]): ReferenceItem[] 
   });
   m.piezas.forEach((p, i) => {
     if (hidden.has(p.clase) || hidden.has(p.lado)) return;
-    const pts: THREE.Vector3[] = [];
-    for (let k = 0; k < p.v.length; k += 3) pts.push(new THREE.Vector3(p.v[k] / 10, p.v[k + 1] / 10, p.v[k + 2] / 10));
+    const pts = toPoints(p.v);
     out.push({
       id: `maqueta-${i}`,
       kind: p.clase === 'estructura' ? 'steel' : 'equipment',
@@ -88,6 +144,7 @@ export function mockupItems(m: Mockup, off: readonly string[]): ReferenceItem[] 
       ...(p.rotulo && main.get(p.rotulo) === i ? { center: centers.get(p.rotulo)! } : {})
     });
   });
+  if (!hidden.has(MOCKUP_BATEAS.id)) for (const b of m.bateas) if (!hidden.has(b.lado)) out.push(...bateaItems(b));
   return out;
 }
 
